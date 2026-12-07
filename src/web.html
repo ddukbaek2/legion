@@ -14,27 +14,37 @@
   input, button { background: #0f1219; color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 6px 9px; font-size: 12px; }
   button { background: var(--accent); border-color: var(--accent); color: #fff; cursor: pointer; font-weight: 600; }
   button.ghost { background: transparent; border-color: var(--border); color: var(--muted); }
+  button.secondary { background: transparent; border-color: var(--border); color: var(--text); padding: 2px 6px; font-size: 11px; }
   button.danger { background: transparent; border-color: var(--danger); color: var(--danger); padding: 2px 6px; font-size: 11px; }
   .status-banner { display: none; padding: 7px 16px; background: rgba(248, 113, 113, 0.14); border-bottom: 1px solid var(--danger); color: #fecaca; font-size: 12px; }
   .status-banner.visible { display: block; }
-  main { flex: 1; display: grid; grid-template-columns: 280px 300px 1fr; overflow: hidden; }
+  main { flex: 1; display: grid; grid-template-columns: 285px 300px 1fr; overflow: hidden; }
   aside { border-right: 1px solid var(--border); padding: 12px; overflow-y: auto; background: var(--panel); display: flex; flex-direction: column; gap: 10px; }
   h2 { margin: 0; font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.6px; }
   .card { padding: 9px; border: 1px solid var(--border); border-radius: 8px; background: var(--card); font-size: 12px; }
   .session-card { cursor: grab; }
   .session-card:active { cursor: grabbing; opacity: 0.7; }
-  .session-head { display: flex; justify-content: space-between; align-items: center; }
-  .session-id { font-weight: 700; color: #9db4ff; }
+  .session-head { display: flex; justify-content: space-between; align-items: center; gap: 6px; }
+  .session-actions { display: flex; gap: 4px; align-items: center; flex-shrink: 0; }
+  .session-id { font-weight: 700; color: #9db4ff; word-break: break-word; }
   .agent-rooms { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 5px; }
   .room-pill { background: #1e293b; color: #93c5fd; padding: 2px 6px; border-radius: 10px; font-size: 10px; }
   .badge-unassigned { background: rgba(251, 191, 36, 0.14); border: 1px solid rgba(251, 191, 36, 0.55); color: var(--warn); padding: 2px 6px; border-radius: 10px; font-size: 10px; font-weight: 600; }
   .key-box { margin-top: 6px; font-family: ui-monospace, monospace; font-size: 11px; background: #0b0d13; padding: 4px 6px; border-radius: 4px; display: flex; justify-content: space-between; align-items: center; color: #cbd5e1; }
-  .room-card { border: 1px dashed var(--border); transition: border-color 0.15s, background 0.15s; }
-  .room-card.drag-over { border-color: var(--accent); background: #1a2136; }
+  .view-card { cursor: pointer; border: 1px solid var(--border); transition: border-color 0.15s, background 0.15s; }
+  .view-card.selected { border-color: var(--accent); background: #182036; }
+  .view-tag { font-size: 10px; color: var(--muted); border: 1px solid var(--border); padding: 1px 6px; border-radius: 10px; }
+  .section-divider { font-size: 10px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.6px; margin-top: 2px; padding-top: 6px; border-top: 1px solid var(--border); }
+  .room-card { cursor: pointer; border: 1px dashed var(--border); transition: border-color 0.15s, background 0.15s; }
+  .room-card.selected { border-style: solid; border-color: var(--accent); background: #182036; }
+  .room-card.drag-over { border-color: var(--green); background: #172726; }
   .members { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 8px; }
   .chip { background: #1e263b; color: #c7d2fe; padding: 3px 7px; border-radius: 12px; font-size: 11px; display: inline-flex; align-items: center; gap: 5px; }
   .chip button.remove-member { background: transparent; border: none; padding: 0 2px; cursor: pointer; color: var(--danger); font-weight: 700; font-size: 12px; line-height: 1; }
   .feed { display: flex; flex-direction: column; overflow: hidden; }
+  .feed-header { padding: 9px 16px; border-bottom: 1px solid var(--border); background: #11141c; display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+  .feed-title { font-size: 13px; font-weight: 700; color: var(--text); }
+  .feed-subtitle { font-size: 11px; color: var(--muted); }
   #logs { flex: 1; overflow-y: auto; padding: 12px 16px; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 13px; line-height: 1.5; }
   .msg { padding: 5px 8px; border-bottom: 1px solid #1b1f2b; display: flex; gap: 10px; }
   .msg .num { color: var(--muted); min-width: 38px; }
@@ -44,6 +54,14 @@
   form.composer { display: flex; gap: 8px; padding: 10px 14px; border-top: 1px solid var(--border); background: var(--card); }
   form.composer input[name="payload"] { flex: 1; }
   .hint { font-size: 11px; color: var(--muted); }
+  .modal-backdrop { display: none; position: fixed; inset: 0; background: rgba(7, 9, 14, 0.72); align-items: center; justify-content: center; z-index: 50; }
+  .modal-backdrop.open { display: flex; }
+  .modal-card { width: 340px; max-width: 92vw; background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 16px; display: flex; flex-direction: column; gap: 10px; box-shadow: 0 18px 40px rgba(0, 0, 0, 0.5); }
+  .modal-card h3 { margin: 0; font-size: 14px; }
+  .modal-field { display: flex; flex-direction: column; gap: 4px; }
+  .modal-field label { font-size: 11px; color: var(--muted); }
+  .modal-readonly { font-family: ui-monospace, monospace; font-size: 11px; background: #0b0d13; border: 1px solid var(--border); border-radius: 6px; padding: 6px 8px; color: #cbd5e1; }
+  .modal-actions { display: flex; justify-content: flex-end; gap: 6px; margin-top: 4px; }
 </style>
 </head>
 <body>
@@ -57,9 +75,9 @@
 </header>
 <div id="statusBanner" class="status-banner" role="alert"></div>
 <main>
-  <!-- 1. Agents Panel (Create + Issue LEGION_AGENT_ID + Draggable Cards) -->
+  <!-- 1. Agents Panel (Create + Issue LEGION_AGENT_ID + Edit + Draggable Cards) -->
   <aside>
-    <h2>1. Agents (생성 · ID 발급 &amp; 드래그)</h2>
+    <h2>1. Agents (생성 · 수정 · 드래그)</h2>
     <form id="addSessionForm" class="card" style="display:flex;flex-direction:column;gap:6px;">
       <input name="id" placeholder="에이전트 이름 (예: claude_ui)" required />
       <input name="role" placeholder="역할 (예: UI, 서버, 기획)" />
@@ -69,31 +87,70 @@
     <div id="sessions" style="display:flex;flex-direction:column;gap:8px;"></div>
   </aside>
 
-  <!-- 2. Rooms Panel (Create Room + Drop Zones) -->
+  <!-- 2. Rooms Panel (All Messages view + Room List + Drop Zones) -->
   <aside>
-    <h2>2. Rooms (방 생성 &amp; 드롭존)</h2>
+    <h2>2. Rooms (전체 보기 · 방 선택 &amp; 드롭존)</h2>
+    <div id="allMessagesItem" class="card view-card selected">
+      <div class="session-head">
+        <strong>전체 메시지</strong>
+        <span class="view-tag">통합 보기</span>
+      </div>
+      <div class="hint" style="margin-top:4px;">방 아님 · 모든 방과 DM 대화를 함께 표시</div>
+    </div>
     <form id="addRoomForm" class="card" style="display:flex;flex-direction:column;gap:6px;">
       <input name="name" placeholder="방 이름 (예: #ui, #combat)" required />
       <input name="description" placeholder="설명 (선택)" />
       <button type="submit">+ 방 만들기</button>
     </form>
+    <div class="section-divider">방 목록 (클릭하여 대화 필터)</div>
     <div id="rooms" style="display:flex;flex-direction:column;gap:8px;"></div>
   </aside>
 
   <!-- 3. Live Feed & Human Direct Command -->
   <section class="feed">
+    <div class="feed-header">
+      <span id="feedTitle" class="feed-title">전체 메시지</span>
+      <span id="feedSubtitle" class="feed-subtitle">모든 방과 DM 대화를 표시 중입니다.</span>
+    </div>
     <div id="logs"></div>
     <form class="composer" id="sendForm">
       <input name="sender" value="human" style="width:80px" />
-      <input name="target" value="#all" style="width:110px" placeholder="대상ID / #방" />
+      <input id="composerTarget" name="target" value="*" style="width:110px" placeholder="대상ID / #방" />
       <input name="payload" placeholder="에이전트들에게 직접 지시 보내기..." required />
       <button type="submit">전송</button>
     </form>
   </section>
 </main>
+
+<div id="editAgentModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="editModalTitle">
+  <form id="editAgentForm" class="modal-card">
+    <h3 id="editModalTitle">에이전트 정보 수정</h3>
+    <div class="modal-field">
+      <label for="editAgentName">에이전트 이름</label>
+      <input id="editAgentName" name="id" required />
+    </div>
+    <div class="modal-field">
+      <label for="editAgentRole">역할</label>
+      <input id="editAgentRole" name="role" placeholder="역할 (예: UI, 서버, 기획)" />
+    </div>
+    <div class="modal-field">
+      <label>LEGION_AGENT_ID (유지됨)</label>
+      <div id="editAgentKeyPreview" class="modal-readonly"></div>
+    </div>
+    <div class="modal-actions">
+      <button id="cancelEditBtn" type="button" class="ghost">취소</button>
+      <button type="submit">저장</button>
+    </div>
+  </form>
+</div>
+
 <script>
   let lastId = 0;
   let allLogs = [];
+  let cachedSessions = [];
+  let cachedRooms = [];
+  let selectedRoom = null;
+  let editingOriginalId = null;
   let isDragging = false;
   let lastSessionsJson = '';
   let lastRoomsJson = '';
@@ -103,7 +160,16 @@
   const logsEl = document.getElementById('logs');
   const sessionsEl = document.getElementById('sessions');
   const roomsEl = document.getElementById('rooms');
+  const allMessagesItem = document.getElementById('allMessagesItem');
+  const feedTitleEl = document.getElementById('feedTitle');
+  const feedSubtitleEl = document.getElementById('feedSubtitle');
+  const composerTargetInput = document.getElementById('composerTarget');
   const statusBanner = document.getElementById('statusBanner');
+  const editAgentModal = document.getElementById('editAgentModal');
+  const editAgentForm = document.getElementById('editAgentForm');
+  const editAgentNameInput = document.getElementById('editAgentName');
+  const editAgentRoleInput = document.getElementById('editAgentRole');
+  const editAgentKeyPreview = document.getElementById('editAgentKeyPreview');
 
   serverPasswordInput.value = localStorage.getItem('legion_server_password') || '';
 
@@ -146,6 +212,62 @@
     }[character]));
   }
 
+  function selectRoomView(roomName) {
+    selectedRoom = roomName;
+    if (selectedRoom === null) {
+      allMessagesItem.classList.add('selected');
+      composerTargetInput.value = '*';
+    }
+    else {
+      allMessagesItem.classList.remove('selected');
+      composerTargetInput.value = selectedRoom;
+    }
+    renderRooms(cachedRooms);
+    updateFeedHeader();
+    renderLogs();
+  }
+
+  function updateFeedHeader() {
+    if (selectedRoom === null) {
+      feedTitleEl.textContent = '전체 메시지';
+      feedSubtitleEl.textContent = '모든 방과 DM 대화를 표시 중입니다.';
+      return;
+    }
+    feedTitleEl.textContent = selectedRoom;
+    const roomInfo = cachedRooms.find((room) => room.name === selectedRoom);
+    if (!roomInfo) {
+      feedSubtitleEl.textContent = '선택된 방의 대화만 표시 중입니다.';
+      return;
+    }
+    const membersText = roomInfo.members.length
+      ? '참여 에이전트: ' + roomInfo.members.join(', ')
+      : '배정된 에이전트 없음';
+    if (roomInfo.description) {
+      feedSubtitleEl.textContent = roomInfo.description + ' · ' + membersText;
+    }
+    else {
+      feedSubtitleEl.textContent = membersText;
+    }
+  }
+
+  function openEditModal(sessionId) {
+    const session = cachedSessions.find((item) => item.id === sessionId);
+    if (!session) {
+      return;
+    }
+    editingOriginalId = session.id;
+    editAgentNameInput.value = session.id;
+    editAgentRoleInput.value = session.role || '';
+    editAgentKeyPreview.textContent = session.api_key;
+    editAgentModal.classList.add('open');
+    editAgentNameInput.focus();
+  }
+
+  function closeEditModal() {
+    editingOriginalId = null;
+    editAgentModal.classList.remove('open');
+  }
+
   async function copyKey(agentIdValue, buttonElement) {
     try {
       await navigator.clipboard.writeText(agentIdValue);
@@ -186,6 +308,9 @@
     if (response.status === 401) {
       showStatusError('서버 비밀번호 인증에 실패했습니다(401). 상단 LEGION_SERVER_PASSWORD를 확인하세요.');
       return;
+    }
+    if (selectedRoom === roomName) {
+      selectRoomView(null);
     }
     refreshAll();
   }
@@ -231,7 +356,10 @@
       <div class="card session-card" draggable="true" data-session-id="${escapeHtml(session.id)}">
         <div class="session-head">
           <span class="session-id">${escapeHtml(session.id)} ${session.role ? `(${escapeHtml(session.role)})` : ''}</span>
-          <button type="button" class="danger" data-action="delete-session" data-session-id="${escapeHtml(session.id)}">삭제</button>
+          <div class="session-actions">
+            <button type="button" class="secondary" data-action="edit-session" data-session-id="${escapeHtml(session.id)}">수정</button>
+            <button type="button" class="danger" data-action="delete-session" data-session-id="${escapeHtml(session.id)}">삭제</button>
+          </div>
         </div>
         <div class="agent-rooms">${renderAgentRooms(session.rooms)}</div>
         <div class="hint" style="margin-top:4px;">cursor #${session.last_read_id}</div>
@@ -244,30 +372,47 @@
   }
 
   function renderRooms(rooms) {
-    roomsEl.innerHTML = rooms.map((room) => `
-      <div class="card room-card" data-room-name="${escapeHtml(room.name)}">
-        <div class="session-head">
-          <strong>${escapeHtml(room.name)}</strong>
-          ${room.name !== '#all' ? `<button type="button" class="danger" data-action="delete-room" data-room-name="${escapeHtml(room.name)}">삭제</button>` : ''}
+    if (!rooms.length) {
+      roomsEl.innerHTML = '<div class="hint">생성된 방이 없습니다. 위에서 방을 만들어 보세요.</div>';
+      return;
+    }
+    roomsEl.innerHTML = rooms.map((room) => {
+      const selectedClass = selectedRoom === room.name ? ' selected' : '';
+      return `
+        <div class="card room-card${selectedClass}" data-room-name="${escapeHtml(room.name)}">
+          <div class="session-head">
+            <strong>${escapeHtml(room.name)}</strong>
+            <button type="button" class="danger" data-action="delete-room" data-room-name="${escapeHtml(room.name)}">삭제</button>
+          </div>
+          ${room.description ? `<div class="hint">${escapeHtml(room.description)}</div>` : ''}
+          <div class="members">
+            ${room.members.length ? room.members.map((member) => `
+              <span class="chip">${escapeHtml(member)} <button type="button" class="remove-member" data-action="unassign-member" data-room-name="${escapeHtml(room.name)}" data-session-id="${escapeHtml(member)}" title="방에서 제외">×</button></span>
+            `).join('') : '<span class="hint">여기로 에이전트를 드래그하세요</span>'}
+          </div>
         </div>
-        ${room.description ? `<div class="hint">${escapeHtml(room.description)}</div>` : ''}
-        <div class="members">
-          ${room.members.length ? room.members.map((member) => `
-            <span class="chip">${escapeHtml(member)} <button type="button" class="remove-member" data-action="unassign-member" data-room-name="${escapeHtml(room.name)}" data-session-id="${escapeHtml(member)}" title="방에서 제외">×</button></span>
-          `).join('') : '<span class="hint">여기로 에이전트를 드래그하세요</span>'}
-        </div>
-      </div>
-    `).join('');
+      `;
+    }).join('');
   }
 
   function renderLogs() {
     const filterText = filterInput.value.trim().toLowerCase();
-    const filteredLogs = filterText ? allLogs.filter((message) =>
-      message.sender.toLowerCase().includes(filterText) ||
-      message.target.toLowerCase().includes(filterText) ||
-      message.payload.toLowerCase().includes(filterText)
-    ) : allLogs;
-    logsEl.innerHTML = filteredLogs.map((message) => `
+    let visibleLogs = allLogs;
+    if (selectedRoom !== null) {
+      visibleLogs = visibleLogs.filter((message) => message.target === selectedRoom);
+    }
+    if (filterText) {
+      visibleLogs = visibleLogs.filter((message) =>
+        message.sender.toLowerCase().includes(filterText) ||
+        message.target.toLowerCase().includes(filterText) ||
+        message.payload.toLowerCase().includes(filterText)
+      );
+    }
+    if (!visibleLogs.length) {
+      logsEl.innerHTML = '<div class="hint">표시할 메시지가 없습니다.</div>';
+      return;
+    }
+    logsEl.innerHTML = visibleLogs.map((message) => `
       <div class="msg">
         <span class="num">#${message.id}</span>
         <span class="route">${escapeHtml(message.sender)} &gt; ${escapeHtml(message.target)}</span>
@@ -277,6 +422,10 @@
     `).join('');
     logsEl.scrollTop = logsEl.scrollHeight;
   }
+
+  allMessagesItem.addEventListener('click', () => {
+    selectRoomView(null);
+  });
 
   sessionsEl.addEventListener('dragstart', (event) => {
     const card = event.target.closest('.session-card');
@@ -297,7 +446,10 @@
       return;
     }
     const action = button.dataset.action;
-    if (action === 'delete-session') {
+    if (action === 'edit-session') {
+      openEditModal(button.dataset.sessionId);
+    }
+    else if (action === 'delete-session') {
       deleteSession(button.dataset.sessionId);
     }
     else if (action === 'copy-key') {
@@ -338,17 +490,64 @@
 
   roomsEl.addEventListener('click', (event) => {
     const button = event.target.closest('button[data-action]');
-    if (!button) {
+    if (button) {
+      event.stopPropagation();
+      const action = button.dataset.action;
+      if (action === 'delete-room') {
+        deleteRoom(button.dataset.roomName);
+      }
+      else if (action === 'unassign-member') {
+        unassignMember(button.dataset.roomName, button.dataset.sessionId);
+      }
       return;
     }
-    const action = button.dataset.action;
-    if (action === 'delete-room') {
-      deleteRoom(button.dataset.roomName);
-    }
-    else if (action === 'unassign-member') {
-      unassignMember(button.dataset.roomName, button.dataset.sessionId);
+    const roomCard = event.target.closest('.room-card');
+    if (roomCard) {
+      selectRoomView(roomCard.dataset.roomName);
     }
   });
+
+  document.getElementById('cancelEditBtn').addEventListener('click', closeEditModal);
+  editAgentModal.addEventListener('click', (event) => {
+    if (event.target === editAgentModal) {
+      closeEditModal();
+    }
+  });
+  document.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && editAgentModal.classList.contains('open')) {
+      closeEditModal();
+    }
+  });
+
+  editAgentForm.onsubmit = async (event) => {
+    event.preventDefault();
+    if (!editingOriginalId) {
+      return;
+    }
+    const response = await fetch('/api/admin/sessions/' + encodeURIComponent(editingOriginalId), {
+      method: 'PUT',
+      headers: buildHeaders(),
+      body: JSON.stringify({
+        id: editAgentNameInput.value,
+        role: editAgentRoleInput.value || ''
+      })
+    });
+    if (response.status === 401) {
+      showStatusError('서버 비밀번호 인증에 실패했습니다(401). 상단 LEGION_SERVER_PASSWORD를 확인하세요.');
+      return;
+    }
+    if (!response.ok) {
+      const errorData = await response.json().catch(() => ({}));
+      showStatusError(errorData.error || '에이전트 정보 수정에 실패했습니다.');
+      return;
+    }
+    closeEditModal();
+    lastId = 0;
+    allLogs = [];
+    lastSessionsJson = '';
+    lastRoomsJson = '';
+    refreshAll();
+  };
 
   async function refreshAll() {
     try {
@@ -370,8 +569,8 @@
         const sessionsText = await sessionsResponse.text();
         if (sessionsText !== lastSessionsJson) {
           lastSessionsJson = sessionsText;
-          const sessions = JSON.parse(sessionsText);
-          renderSessions(sessions);
+          cachedSessions = JSON.parse(sessionsText);
+          renderSessions(cachedSessions);
         }
       }
 
@@ -379,8 +578,14 @@
         const roomsText = await roomsResponse.text();
         if (roomsText !== lastRoomsJson) {
           lastRoomsJson = roomsText;
-          const rooms = JSON.parse(roomsText);
-          renderRooms(rooms);
+          cachedRooms = JSON.parse(roomsText);
+          if (selectedRoom !== null && !cachedRooms.some((room) => room.name === selectedRoom)) {
+            selectedRoom = null;
+            allMessagesItem.classList.add('selected');
+            composerTargetInput.value = '*';
+          }
+          renderRooms(cachedRooms);
+          updateFeedHeader();
         }
       }
 
@@ -452,7 +657,7 @@
       headers: buildHeaders(),
       body: JSON.stringify({
         sender: formData.get('sender') || 'human',
-        target: formData.get('target') || '#all',
+        target: formData.get('target') || '*',
         payload: formData.get('payload')
       })
     });

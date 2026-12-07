@@ -8,6 +8,7 @@ use uuid::Uuid;
 #[derive(Debug)]
 pub enum StoreError {
     Validation(String),
+    NotFound(String),
     Sqlite(rusqlite::Error),
 }
 
@@ -15,6 +16,9 @@ impl fmt::Display for StoreError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             StoreError::Validation(message) => {
+                write!(formatter, "{}", message)
+            }
+            StoreError::NotFound(message) => {
                 write!(formatter, "{}", message)
             }
             StoreError::Sqlite(error) => {
@@ -80,12 +84,6 @@ impl Store {
         else {
             Self::ensure_v2_schema(&connection)?;
         }
-
-        let now = Utc::now().to_rfc3339();
-        connection.execute(
-            "INSERT OR IGNORE INTO rooms (name, description, created_at) VALUES ('#all', '전체 공용 방', ?1)",
-            params![now],
-        )?;
 
         Ok(Self {
             connection: Arc::new(Mutex::new(connection)),
@@ -263,6 +261,89 @@ impl Store {
         Ok(self.get_session_locked(&connection, trimmed_id)?)
     }
 
+    pub fn update_session(
+        &self,
+        current_id: &str,
+        new_raw_id: &str,
+        new_role: &str,
+    ) -> StoreResult<SessionInfo> {
+        let trimmed_current_id = current_id.trim();
+        let trimmed_new_id = new_raw_id.trim();
+        let trimmed_role = new_role.trim();
+        if trimmed_new_id.is_empty() {
+            return Err(StoreError::Validation(
+                "session id cannot be empty".to_string(),
+            ));
+        }
+
+        let mut connection = self.connection.lock().unwrap();
+        let existing = match self.get_session_locked(&connection, trimmed_current_id) {
+            Ok(session) => session,
+            Err(rusqlite::Error::QueryReturnedNoRows) => {
+                return Err(StoreError::NotFound("agent not found".to_string()));
+            }
+            Err(error) => {
+                return Err(StoreError::Sqlite(error));
+            }
+        };
+
+        if trimmed_new_id == trimmed_current_id {
+            let now = Utc::now().to_rfc3339();
+            connection.execute(
+                "UPDATE sessions SET role = ?1, last_seen = ?2 WHERE id = ?3",
+                params![trimmed_role, now, trimmed_current_id],
+            )?;
+            return Ok(self.get_session_locked(&connection, trimmed_current_id)?);
+        }
+
+        let target_exists = connection
+            .query_row(
+                "SELECT 1 FROM sessions WHERE id = ?1",
+                params![trimmed_new_id],
+                |row| row.get::<_, i64>(0),
+            )
+            .is_ok();
+        if target_exists {
+            return Err(StoreError::Validation(
+                "agent name already exists".to_string(),
+            ));
+        }
+
+        let transaction = connection.transaction()?;
+        transaction.execute(
+            "DELETE FROM sessions WHERE id = ?1",
+            params![trimmed_current_id],
+        )?;
+        transaction.execute(
+            "INSERT INTO sessions (id, api_key, role, last_read_id, last_seen)
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![
+                trimmed_new_id,
+                existing.api_key,
+                trimmed_role,
+                existing.last_read_id,
+                existing.last_seen
+            ],
+        )?;
+        for room_name in &existing.rooms {
+            transaction.execute(
+                "INSERT OR IGNORE INTO room_members (room_name, session_id) VALUES (?1, ?2)",
+                params![room_name, trimmed_new_id],
+            )?;
+        }
+        transaction.execute(
+            "UPDATE messages SET sender = ?1 WHERE sender = ?2",
+            params![trimmed_new_id, trimmed_current_id],
+        )?;
+        transaction.execute(
+            "UPDATE messages SET target = ?1 WHERE target = ?2",
+            params![trimmed_new_id, trimmed_current_id],
+        )?;
+        transaction.commit()?;
+
+        Ok(self.get_session_locked(&connection, trimmed_new_id)?)
+    }
+
     pub fn delete_session(&self, session_id: &str) -> StoreResult<()> {
         let connection = self.connection.lock().unwrap();
         connection.execute("DELETE FROM sessions WHERE id = ?1", params![session_id])?;
@@ -389,11 +470,6 @@ impl Store {
                 "room name cannot be empty".to_string(),
             ));
         };
-        if name == "#all" {
-            return Err(StoreError::Validation(
-                "cannot delete default #all room".to_string(),
-            ));
-        }
         let connection = self.connection.lock().unwrap();
         connection.execute("DELETE FROM rooms WHERE name = ?1", params![name])?;
         Ok(())
@@ -679,14 +755,15 @@ mod tests {
             store.create_room("#", "").unwrap_err(),
             StoreError::Validation(_)
         ));
-        assert!(matches!(
-            store.delete_room("#all").unwrap_err(),
-            StoreError::Validation(_)
-        ));
 
         let ui_room = store.create_room("ui", "UI team").unwrap();
         assert_eq!(ui_room.name, "#ui");
         store.create_room("#combat", "Combat team").unwrap();
+        store.create_room("#temp", "Temp room").unwrap();
+        store.assign_member("#temp", "claude_ui").unwrap();
+        store.delete_room("#temp").unwrap();
+        let remaining_rooms = store.list_rooms().unwrap();
+        assert_eq!(remaining_rooms.len(), 2);
 
         store.assign_member("#ui", "claude_ui").unwrap();
         store.assign_member("#combat", "anti_srv").unwrap();
@@ -723,6 +800,7 @@ mod tests {
     fn test_offline_cursor_recovery_and_no_ack() {
         let store = Store::open(":memory:").unwrap();
         store.create_session("gemini_plan", "Plan").unwrap();
+        store.create_room("#all", "General").unwrap();
         store.assign_member("#all", "gemini_plan").unwrap();
 
         store.insert_message("human", "#all", "msg1").unwrap();
@@ -802,5 +880,46 @@ mod tests {
         let _ = std::fs::remove_file(&temp_path);
         let _ = std::fs::remove_file(format!("{}-wal", path_string));
         let _ = std::fs::remove_file(format!("{}-shm", path_string));
+    }
+
+    #[test]
+    fn test_update_session_rename_and_role_preserves_key_and_rooms() {
+        let store = Store::open(":memory:").unwrap();
+        let original = store.create_session("claude_ui", "UI").unwrap();
+        store.create_session("other_agent", "Server").unwrap();
+        store.create_room("#ui", "UI room").unwrap();
+        store.assign_member("#ui", "claude_ui").unwrap();
+        store.insert_message("claude_ui", "#ui", "hello").unwrap();
+        store.insert_message("other_agent", "claude_ui", "dm").unwrap();
+
+        assert!(matches!(
+            store.update_session("missing_id", "new_id", "Role").unwrap_err(),
+            StoreError::NotFound(_)
+        ));
+        assert!(matches!(
+            store.update_session("claude_ui", "   ", "Role").unwrap_err(),
+            StoreError::Validation(_)
+        ));
+        assert!(matches!(
+            store.update_session("claude_ui", "other_agent", "Role").unwrap_err(),
+            StoreError::Validation(_)
+        ));
+
+        let role_updated = store.update_session("claude_ui", "claude_ui", "Frontend").unwrap();
+        assert_eq!(role_updated.api_key, original.api_key);
+        assert_eq!(role_updated.role, "Frontend");
+
+        let renamed = store.update_session("claude_ui", "claude_hud", "HUD").unwrap();
+        assert_eq!(renamed.id, "claude_hud");
+        assert_eq!(renamed.role, "HUD");
+        assert_eq!(renamed.api_key, original.api_key);
+        assert_eq!(renamed.rooms, vec!["#ui".to_string()]);
+
+        let resolved = store.resolve_by_key(&original.api_key).unwrap().unwrap();
+        assert_eq!(resolved.id, "claude_hud");
+
+        let logs = store.recent_logs(10, 0).unwrap();
+        assert_eq!(logs[0].sender, "claude_hud");
+        assert_eq!(logs[1].target, "claude_hud");
     }
 }

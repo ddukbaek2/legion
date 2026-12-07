@@ -6,7 +6,7 @@ use axum::{
     extract::{Path, Query, State},
     http::{HeaderMap, StatusCode},
     response::{Html, IntoResponse, Response},
-    routing::{delete, get, post},
+    routing::{delete, get, post, put},
     Json, Router,
 };
 use serde::{Deserialize, Serialize};
@@ -27,6 +27,13 @@ pub struct AppState {
 
 #[derive(Deserialize)]
 pub struct CreateSessionReq {
+    pub id: String,
+    #[serde(default)]
+    pub role: String,
+}
+
+#[derive(Deserialize)]
+pub struct UpdateSessionReq {
     pub id: String,
     #[serde(default)]
     pub role: String,
@@ -170,7 +177,10 @@ pub fn build_router(state: Arc<AppState>) -> Router {
             "/api/admin/sessions",
             get(admin_list_sessions).post(admin_create_session),
         )
-        .route("/api/admin/sessions/:id", delete(admin_delete_session))
+        .route(
+            "/api/admin/sessions/:id",
+            put(admin_update_session).delete(admin_delete_session),
+        )
         .route(
             "/api/admin/rooms",
             get(admin_list_rooms).post(admin_create_room),
@@ -323,6 +333,9 @@ fn store_error_json(error: StoreError) -> (StatusCode, Json<Value>) {
         StoreError::Validation(message) => {
             (StatusCode::BAD_REQUEST, Json(json!({"error": message})))
         }
+        StoreError::NotFound(message) => {
+            (StatusCode::NOT_FOUND, Json(json!({"error": message})))
+        }
         StoreError::Sqlite(sqlite_error) => (
             StatusCode::INTERNAL_SERVER_ERROR,
             Json(json!({"error": sqlite_error.to_string()})),
@@ -333,6 +346,7 @@ fn store_error_json(error: StoreError) -> (StatusCode, Json<Value>) {
 fn store_error_status(error: StoreError) -> Response {
     match error {
         StoreError::Validation(message) => (StatusCode::BAD_REQUEST, message).into_response(),
+        StoreError::NotFound(message) => (StatusCode::NOT_FOUND, message).into_response(),
         StoreError::Sqlite(sqlite_error) => {
             (StatusCode::INTERNAL_SERVER_ERROR, sqlite_error.to_string()).into_response()
         }
@@ -364,6 +378,27 @@ async fn admin_create_session(
         );
     }
     match state.store.create_session(&request.id, &request.role) {
+        Ok(info) => (StatusCode::OK, Json(serde_json::to_value(info).unwrap())),
+        Err(error) => store_error_json(error),
+    }
+}
+
+async fn admin_update_session(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Json(request): Json<UpdateSessionReq>,
+) -> impl IntoResponse {
+    if !check_admin(&state, &headers) {
+        return (
+            StatusCode::UNAUTHORIZED,
+            Json(json!({"error": "UNAUTHORIZED"})),
+        );
+    }
+    match state
+        .store
+        .update_session(&id, &request.id, &request.role)
+    {
         Ok(info) => (StatusCode::OK, Json(serde_json::to_value(info).unwrap())),
         Err(error) => store_error_json(error),
     }
@@ -697,14 +732,103 @@ mod tests {
             .unwrap();
         assert_eq!(good_key_resp.status(), StatusCode::OK);
         assert_eq!(good_key_resp.text().await.unwrap(), "claude_ui(UI)[]");
+    }
 
-        let delete_all_resp = client
-            .delete(format!("{}/api/admin/rooms/%23all", base_url))
+    #[tokio::test]
+    async fn test_http_update_session_and_room_delete() {
+        let (base_url, _) = spawn_test_server(Some("secret-admin".to_string())).await;
+        let client = Client::new();
+
+        let created: Value = client
+            .post(format!("{}/api/admin/sessions", base_url))
+            .bearer_auth("secret-admin")
+            .json(&json!({"id": "claude_ui", "role": "UI"}))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let original_key = created["api_key"].as_str().unwrap().to_string();
+
+        client
+            .post(format!("{}/api/admin/sessions", base_url))
+            .bearer_auth("secret-admin")
+            .json(&json!({"id": "anti_srv", "role": "Server"}))
+            .send()
+            .await
+            .unwrap();
+
+        client
+            .post(format!("{}/api/admin/rooms", base_url))
+            .bearer_auth("secret-admin")
+            .json(&json!({"name": "#ui", "description": "UI room"}))
+            .send()
+            .await
+            .unwrap();
+        client
+            .post(format!("{}/api/admin/rooms/assign", base_url))
+            .bearer_auth("secret-admin")
+            .json(&json!({"room": "#ui", "session_id": "claude_ui"}))
+            .send()
+            .await
+            .unwrap();
+
+        let unauth_update = client
+            .put(format!("{}/api/admin/sessions/claude_ui", base_url))
+            .json(&json!({"id": "claude_hud", "role": "HUD"}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(unauth_update.status(), StatusCode::UNAUTHORIZED);
+
+        let missing_update = client
+            .put(format!("{}/api/admin/sessions/missing", base_url))
+            .bearer_auth("secret-admin")
+            .json(&json!({"id": "new_name", "role": "HUD"}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(missing_update.status(), StatusCode::NOT_FOUND);
+
+        let duplicate_update = client
+            .put(format!("{}/api/admin/sessions/claude_ui", base_url))
+            .bearer_auth("secret-admin")
+            .json(&json!({"id": "anti_srv", "role": "HUD"}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(duplicate_update.status(), StatusCode::BAD_REQUEST);
+
+        let renamed_resp = client
+            .put(format!("{}/api/admin/sessions/claude_ui", base_url))
+            .bearer_auth("secret-admin")
+            .json(&json!({"id": "claude_hud", "role": "HUD"}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(renamed_resp.status(), StatusCode::OK);
+        let renamed_json: Value = renamed_resp.json().await.unwrap();
+        assert_eq!(renamed_json["id"], "claude_hud");
+        assert_eq!(renamed_json["role"], "HUD");
+        assert_eq!(renamed_json["api_key"], original_key);
+        assert_eq!(renamed_json["rooms"], json!(["#ui"]));
+
+        let me_resp = client
+            .get(format!("{}/api/me", base_url))
+            .bearer_auth(&original_key)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(me_resp.text().await.unwrap(), "claude_hud(HUD)[#ui]");
+
+        let delete_room_resp = client
+            .delete(format!("{}/api/admin/rooms/%23ui", base_url))
             .bearer_auth("secret-admin")
             .send()
             .await
             .unwrap();
-        assert_eq!(delete_all_resp.status(), StatusCode::BAD_REQUEST);
+        assert_eq!(delete_room_resp.status(), StatusCode::OK);
     }
 
     #[tokio::test]
@@ -744,6 +868,12 @@ mod tests {
         let srv_key = srv_session["api_key"].as_str().unwrap();
         let unassigned_key = unassigned_session["api_key"].as_str().unwrap();
 
+        client
+            .post(format!("{}/api/admin/rooms", base_url))
+            .json(&json!({"name": "#all", "description": "All room"}))
+            .send()
+            .await
+            .unwrap();
         client
             .post(format!("{}/api/admin/rooms", base_url))
             .json(&json!({"name": "#ui", "description": "UI room"}))
@@ -922,6 +1052,12 @@ mod tests {
             .unwrap();
         let plan_key = plan_session["api_key"].as_str().unwrap();
 
+        client
+            .post(format!("{}/api/admin/rooms", base_url))
+            .json(&json!({"name": "#all", "description": "All room"}))
+            .send()
+            .await
+            .unwrap();
         client
             .post(format!("{}/api/admin/rooms/assign", base_url))
             .json(&json!({"room": "#all", "session_id": "gemini_plan"}))
