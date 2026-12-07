@@ -3,6 +3,8 @@
 *.db-shm
 *.db-wal
 *.db-journal
+*.tmp
+*.key
 .vscode/
 .env
 .DS_Store

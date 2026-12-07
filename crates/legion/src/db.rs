@@ -1,14 +1,26 @@
+use aes_gcm::aead::{Aead, AeadCore, KeyInit, OsRng};
+use aes_gcm::{Aes256Gcm, Key, Nonce};
 use chrono::Utc;
-use rusqlite::{params, Connection};
+use rusqlite::ffi;
+use rusqlite::serialize::OwnedData;
+use rusqlite::{params, Connection, DatabaseName};
 use serde::{Deserialize, Serialize};
 use std::fmt;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::ptr::NonNull;
 use std::sync::{Arc, Mutex};
 use uuid::Uuid;
+
+const DB_MAGIC: &[u8; 6] = b"LGNDB1";
+const NONCE_LEN: usize = 12;
 
 #[derive(Debug)]
 pub enum StoreError {
     Validation(String),
     NotFound(String),
+    Crypto(String),
+    Io(std::io::Error),
     Sqlite(rusqlite::Error),
 }
 
@@ -20,6 +32,12 @@ impl fmt::Display for StoreError {
             }
             StoreError::NotFound(message) => {
                 write!(formatter, "{}", message)
+            }
+            StoreError::Crypto(message) => {
+                write!(formatter, "{}", message)
+            }
+            StoreError::Io(error) => {
+                write!(formatter, "{}", error)
             }
             StoreError::Sqlite(error) => {
                 write!(formatter, "{}", error)
@@ -33,6 +51,12 @@ impl std::error::Error for StoreError {}
 impl From<rusqlite::Error> for StoreError {
     fn from(error: rusqlite::Error) -> Self {
         StoreError::Sqlite(error)
+    }
+}
+
+impl From<std::io::Error> for StoreError {
+    fn from(error: std::io::Error) -> Self {
+        StoreError::Io(error)
     }
 }
 
@@ -65,28 +89,67 @@ pub struct MessageRecord {
 }
 
 #[derive(Clone)]
+struct PersistenceConfig {
+    db_path: PathBuf,
+    key: [u8; 32],
+}
+
+#[derive(Clone)]
 pub struct Store {
     connection: Arc<Mutex<Connection>>,
+    persistence: Option<PersistenceConfig>,
 }
 
 impl Store {
-    pub fn open(path: &str) -> StoreResult<Self> {
-        let mut connection = Connection::open(path)?;
-        connection.execute_batch(
-            "PRAGMA journal_mode = WAL;
-             PRAGMA busy_timeout = 5000;
-             PRAGMA foreign_keys = ON;",
-        )?;
+    pub fn open_memory() -> StoreResult<Self> {
+        let connection = Connection::open_in_memory()?;
+        connection.execute_batch("PRAGMA foreign_keys = ON;")?;
+        Self::ensure_v2_schema(&connection)?;
+        Ok(Self {
+            connection: Arc::new(Mutex::new(connection)),
+            persistence: None,
+        })
+    }
 
-        if Self::needs_v1_migration(&connection)? {
-            Self::migrate_v1_to_v2(&mut connection)?;
+    pub fn open_encrypted(db_path: &str, key_path: &str) -> StoreResult<Self> {
+        let key_file_path = PathBuf::from(key_path);
+        let db_file_path = PathBuf::from(db_path);
+        let key = load_or_create_key(&key_file_path)?;
+        let persistence = PersistenceConfig {
+            db_path: db_file_path.clone(),
+            key,
+        };
+
+        let mut connection = Connection::open_in_memory()?;
+        if db_file_path.exists() {
+            let encrypted_bytes = fs::read(&db_file_path)?;
+            let plaintext = decrypt_database_bytes(&key, &encrypted_bytes)?;
+            if !plaintext.is_empty() {
+                let byte_length = plaintext.len();
+                let raw_pointer = unsafe { ffi::sqlite3_malloc64(byte_length as u64) } as *mut u8;
+                let Some(non_null_pointer) = NonNull::new(raw_pointer) else {
+                    return Err(StoreError::Crypto(
+                        "failed to allocate sqlite memory buffer".to_string(),
+                    ));
+                };
+                unsafe {
+                    std::ptr::copy_nonoverlapping(plaintext.as_ptr(), raw_pointer, byte_length);
+                }
+                let owned_data = unsafe { OwnedData::from_raw_nonnull(non_null_pointer, byte_length) };
+                connection.deserialize(DatabaseName::Main, owned_data, false)?;
+            }
+            connection.execute_batch("PRAGMA foreign_keys = ON;")?;
+            Self::ensure_v2_schema(&connection)?;
         }
         else {
+            connection.execute_batch("PRAGMA foreign_keys = ON;")?;
             Self::ensure_v2_schema(&connection)?;
+            save_locked(&connection, &persistence)?;
         }
 
         Ok(Self {
             connection: Arc::new(Mutex::new(connection)),
+            persistence: Some(persistence),
         })
     }
 
@@ -126,124 +189,10 @@ impl Store {
         )
     }
 
-    fn needs_v1_migration(connection: &Connection) -> rusqlite::Result<bool> {
-        let mut statement = connection.prepare("PRAGMA table_info(sessions)")?;
-        let column_rows = statement.query_map([], |row| row.get::<_, String>(1))?;
-        let mut columns = Vec::new();
-        for row_result in column_rows {
-            columns.push(row_result?);
+    fn persist_locked(&self, connection: &Connection) -> StoreResult<()> {
+        if let Some(persistence) = &self.persistence {
+            save_locked(connection, persistence)?;
         }
-        if columns.is_empty() {
-            return Ok(false);
-        }
-        let has_api_key = columns.iter().any(|column| column == "api_key");
-        Ok(!has_api_key)
-    }
-
-    fn migrate_v1_to_v2(connection: &mut Connection) -> rusqlite::Result<()> {
-        struct LegacySession {
-            id: String,
-            role: String,
-            groups_csv: String,
-            last_read_id: i64,
-            last_seen: String,
-        }
-
-        let legacy_sessions: Vec<LegacySession> = {
-            let mut statement = connection.prepare(
-                "SELECT id, role, groups, last_read_id, last_seen FROM sessions",
-            )?;
-            let rows = statement.query_map([], |row| {
-                Ok(LegacySession {
-                    id: row.get(0)?,
-                    role: row.get(1)?,
-                    groups_csv: row.get(2)?,
-                    last_read_id: row.get(3)?,
-                    last_seen: row.get(4)?,
-                })
-            })?;
-            let mut collected = Vec::new();
-            for row_result in rows {
-                collected.push(row_result?);
-            }
-            collected
-        };
-
-        let now = Utc::now().to_rfc3339();
-        let transaction = connection.transaction()?;
-        transaction.execute_batch(
-            "DROP TABLE sessions;
-             CREATE TABLE sessions (
-                 id TEXT PRIMARY KEY,
-                 api_key TEXT UNIQUE NOT NULL,
-                 role TEXT NOT NULL DEFAULT '',
-                 last_read_id INTEGER NOT NULL DEFAULT 0,
-                 last_seen TEXT NOT NULL
-             );
-             CREATE TABLE IF NOT EXISTS rooms (
-                 name TEXT PRIMARY KEY,
-                 description TEXT NOT NULL DEFAULT '',
-                 created_at TEXT NOT NULL
-             );
-             CREATE TABLE IF NOT EXISTS room_members (
-                 room_name TEXT NOT NULL,
-                 session_id TEXT NOT NULL,
-                 PRIMARY KEY (room_name, session_id),
-                 FOREIGN KEY (room_name) REFERENCES rooms(name) ON DELETE CASCADE,
-                 FOREIGN KEY (session_id) REFERENCES sessions(id) ON DELETE CASCADE
-             );
-             CREATE TABLE IF NOT EXISTS settings (
-                 key TEXT PRIMARY KEY,
-                 value TEXT NOT NULL
-             );
-             CREATE TABLE IF NOT EXISTS messages (
-                 id INTEGER PRIMARY KEY AUTOINCREMENT,
-                 sender TEXT NOT NULL,
-                 target TEXT NOT NULL,
-                 payload TEXT NOT NULL,
-                 created_at TEXT NOT NULL
-             );
-             CREATE INDEX IF NOT EXISTS idx_messages_target ON messages(target);",
-        )?;
-
-        transaction.execute(
-            "INSERT OR IGNORE INTO rooms (name, description, created_at) VALUES ('#all', '전체 공용 방', ?1)",
-            params![now],
-        )?;
-
-        for legacy in legacy_sessions {
-            let generated_key = generate_api_key();
-            transaction.execute(
-                "INSERT INTO sessions (id, api_key, role, last_read_id, last_seen)
-                 VALUES (?1, ?2, ?3, ?4, ?5)",
-                params![
-                    legacy.id,
-                    generated_key,
-                    legacy.role,
-                    legacy.last_read_id,
-                    legacy.last_seen
-                ],
-            )?;
-            transaction.execute(
-                "INSERT OR IGNORE INTO room_members (room_name, session_id) VALUES ('#all', ?1)",
-                params![legacy.id],
-            )?;
-
-            for raw_group in legacy.groups_csv.split(',') {
-                if let Some(normalized_room) = normalize_room(raw_group) {
-                    transaction.execute(
-                        "INSERT OR IGNORE INTO rooms (name, description, created_at) VALUES (?1, '', ?2)",
-                        params![normalized_room, now],
-                    )?;
-                    transaction.execute(
-                        "INSERT OR IGNORE INTO room_members (room_name, session_id) VALUES (?1, ?2)",
-                        params![normalized_room, legacy.id],
-                    )?;
-                }
-            }
-        }
-
-        transaction.commit()?;
         Ok(())
     }
 
@@ -265,6 +214,7 @@ impl Store {
              ON CONFLICT(id) DO UPDATE SET role = excluded.role, last_seen = excluded.last_seen",
             params![trimmed_id, api_key, role.trim(), now],
         )?;
+        self.persist_locked(&connection)?;
 
         Ok(self.get_session_locked(&connection, trimmed_id)?)
     }
@@ -301,6 +251,7 @@ impl Store {
                 "UPDATE sessions SET role = ?1, last_seen = ?2 WHERE id = ?3",
                 params![trimmed_role, now, trimmed_current_id],
             )?;
+            self.persist_locked(&connection)?;
             return Ok(self.get_session_locked(&connection, trimmed_current_id)?);
         }
 
@@ -348,6 +299,7 @@ impl Store {
             params![trimmed_new_id, trimmed_current_id],
         )?;
         transaction.commit()?;
+        self.persist_locked(&connection)?;
 
         Ok(self.get_session_locked(&connection, trimmed_new_id)?)
     }
@@ -355,6 +307,7 @@ impl Store {
     pub fn delete_session(&self, session_id: &str) -> StoreResult<()> {
         let connection = self.connection.lock().unwrap();
         connection.execute("DELETE FROM sessions WHERE id = ?1", params![session_id])?;
+        self.persist_locked(&connection)?;
         Ok(())
     }
 
@@ -469,6 +422,7 @@ impl Store {
              ON CONFLICT(name) DO UPDATE SET description = excluded.description",
             params![name, description.trim(), now],
         )?;
+        self.persist_locked(&connection)?;
         Ok(self.get_room_locked(&connection, &name)?)
     }
 
@@ -480,6 +434,7 @@ impl Store {
         };
         let connection = self.connection.lock().unwrap();
         connection.execute("DELETE FROM rooms WHERE name = ?1", params![name])?;
+        self.persist_locked(&connection)?;
         Ok(())
     }
 
@@ -529,6 +484,7 @@ impl Store {
             "INSERT OR IGNORE INTO room_members (room_name, session_id) VALUES (?1, ?2)",
             params![room, trimmed_session],
         )?;
+        self.persist_locked(&connection)?;
         Ok(())
     }
 
@@ -543,6 +499,7 @@ impl Store {
             "DELETE FROM room_members WHERE room_name = ?1 AND session_id = ?2",
             params![room, session_id.trim()],
         )?;
+        self.persist_locked(&connection)?;
         Ok(())
     }
 
@@ -559,6 +516,7 @@ impl Store {
             params![sender, target, payload, now],
         )?;
         let id = connection.last_insert_rowid();
+        self.persist_locked(&connection)?;
         Ok(MessageRecord {
             id,
             sender: sender.to_string(),
@@ -569,7 +527,8 @@ impl Store {
     }
 
     /// Strict server-side room isolation:
-    /// Only returns DM to `session_id`, messages in rooms assigned by human, or `*` broadcast (excluding own echo).
+    /// Only returns DM to `session_id`, messages in rooms assigned by human, or `*` broadcast
+    /// when the session is assigned to at least one room (excluding own echo).
     pub fn fetch_unread(
         &self,
         session_id: &str,
@@ -619,6 +578,7 @@ impl Store {
                 "UPDATE sessions SET last_read_id = ?1, last_seen = ?2 WHERE id = ?3",
                 params![max_seen_id, now, session_id],
             )?;
+            self.persist_locked(&connection)?;
         }
 
         Ok(matched)
@@ -689,7 +649,160 @@ impl Store {
              ON CONFLICT(key) DO UPDATE SET value = excluded.value",
             params![trimmed_user],
         )?;
+        self.persist_locked(&connection)?;
         Ok(trimmed_user.to_string())
+    }
+
+    pub fn get_server_password(&self) -> StoreResult<Option<String>> {
+        let connection = self.connection.lock().unwrap();
+        let stored: Option<String> = connection
+            .query_row(
+                "SELECT value FROM settings WHERE key = 'server_password'",
+                [],
+                |row| row.get(0),
+            )
+            .ok();
+        match stored {
+            Some(value) if !value.is_empty() => Ok(Some(value)),
+            _ => Ok(None),
+        }
+    }
+
+    pub fn set_server_password(&self, raw_password: &str) -> StoreResult<()> {
+        if raw_password.trim().is_empty() {
+            return Err(StoreError::Validation(
+                "server password cannot be empty".to_string(),
+            ));
+        }
+        let connection = self.connection.lock().unwrap();
+        connection.execute(
+            "INSERT INTO settings (key, value) VALUES ('server_password', ?1)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            params![raw_password],
+        )?;
+        self.persist_locked(&connection)?;
+        Ok(())
+    }
+
+    pub fn reset_server_password_random(&self) -> StoreResult<String> {
+        let random_nonce = Aes256Gcm::generate_nonce(&mut OsRng);
+        let hex_suffix = bytes_to_hex(random_nonce.as_slice());
+        let temporary_password = format!("lgpw_{}", &hex_suffix[..12]);
+        let connection = self.connection.lock().unwrap();
+        connection.execute(
+            "INSERT INTO settings (key, value) VALUES ('server_password', ?1)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            params![temporary_password],
+        )?;
+        self.persist_locked(&connection)?;
+        Ok(temporary_password)
+    }
+}
+
+fn save_locked(connection: &Connection, persistence: &PersistenceConfig) -> StoreResult<()> {
+    let serialized = connection.serialize(DatabaseName::Main)?;
+    let cipher = Aes256Gcm::new(Key::<Aes256Gcm>::from_slice(&persistence.key));
+    let nonce = Aes256Gcm::generate_nonce(&mut OsRng);
+    let ciphertext = cipher
+        .encrypt(&nonce, &*serialized)
+        .map_err(|_| StoreError::Crypto("failed to encrypt database".to_string()))?;
+
+    let mut output = Vec::with_capacity(DB_MAGIC.len() + NONCE_LEN + ciphertext.len());
+    output.extend_from_slice(DB_MAGIC);
+    output.extend_from_slice(nonce.as_slice());
+    output.extend_from_slice(&ciphertext);
+
+    if let Some(parent_directory) = persistence.db_path.parent() {
+        if !parent_directory.as_os_str().is_empty() {
+            fs::create_dir_all(parent_directory)?;
+        }
+    }
+
+    let temp_path = PathBuf::from(format!("{}.tmp", persistence.db_path.display()));
+    fs::write(&temp_path, &output)?;
+    fs::rename(&temp_path, &persistence.db_path)?;
+    Ok(())
+}
+
+fn decrypt_database_bytes(key: &[u8; 32], encrypted_bytes: &[u8]) -> StoreResult<Vec<u8>> {
+    let header_length = DB_MAGIC.len() + NONCE_LEN;
+    if encrypted_bytes.len() < header_length {
+        return Err(StoreError::Crypto(
+            "database file is too small or corrupted".to_string(),
+        ));
+    }
+    if &encrypted_bytes[..DB_MAGIC.len()] != DB_MAGIC {
+        return Err(StoreError::Crypto(
+            "unrecognized database format (expected encrypted LGNDB1 file)".to_string(),
+        ));
+    }
+    let nonce_slice = &encrypted_bytes[DB_MAGIC.len()..header_length];
+    let ciphertext_slice = &encrypted_bytes[header_length..];
+    let cipher = Aes256Gcm::new(Key::<Aes256Gcm>::from_slice(key));
+    let nonce = Nonce::from_slice(nonce_slice);
+    cipher
+        .decrypt(nonce, ciphertext_slice)
+        .map_err(|_| StoreError::Crypto("failed to decrypt database (wrong key or tampered file)".to_string()))
+}
+
+fn load_or_create_key(key_path: &Path) -> StoreResult<[u8; 32]> {
+    if key_path.exists() {
+        let key_text = fs::read_to_string(key_path)?;
+        return decode_hex_key(key_text.trim());
+    }
+
+    let generated_key = Aes256Gcm::generate_key(&mut OsRng);
+    let mut key_bytes = [0u8; 32];
+    key_bytes.copy_from_slice(generated_key.as_slice());
+    let hex_key = bytes_to_hex(&key_bytes);
+
+    if let Some(parent_directory) = key_path.parent() {
+        if !parent_directory.as_os_str().is_empty() {
+            fs::create_dir_all(parent_directory)?;
+        }
+    }
+    fs::write(key_path, format!("{}\n", hex_key))?;
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let permissions = fs::Permissions::from_mode(0o600);
+        let _ = fs::set_permissions(key_path, permissions);
+    }
+
+    Ok(key_bytes)
+}
+
+fn bytes_to_hex(bytes: &[u8]) -> String {
+    let mut output = String::with_capacity(bytes.len() * 2);
+    for byte in bytes {
+        output.push_str(&format!("{:02x}", byte));
+    }
+    output
+}
+
+fn decode_hex_key(hex_text: &str) -> StoreResult<[u8; 32]> {
+    if hex_text.len() != 64 {
+        return Err(StoreError::Crypto(
+            "invalid key file length (expected 64 hex characters)".to_string(),
+        ));
+    }
+    let mut key_bytes = [0u8; 32];
+    let hex_bytes = hex_text.as_bytes();
+    for index in 0..32 {
+        let high = hex_nibble(hex_bytes[index * 2])?;
+        let low = hex_nibble(hex_bytes[index * 2 + 1])?;
+        key_bytes[index] = (high << 4) | low;
+    }
+    Ok(key_bytes)
+}
+
+fn hex_nibble(byte: u8) -> StoreResult<u8> {
+    match byte {
+        b'0'..=b'9' => Ok(byte - b'0'),
+        b'a'..=b'f' => Ok(byte - b'a' + 10),
+        b'A'..=b'F' => Ok(byte - b'A' + 10),
+        _ => Err(StoreError::Crypto("invalid hex character in key file".to_string())),
     }
 }
 
@@ -748,7 +861,7 @@ mod tests {
 
     #[test]
     fn test_session_key_creation_and_resolution() {
-        let store = Store::open(":memory:").unwrap();
+        let store = Store::open_memory().unwrap();
 
         let empty_error = store.create_session("   ", "UI").unwrap_err();
         assert!(matches!(empty_error, StoreError::Validation(_)));
@@ -770,10 +883,7 @@ mod tests {
         assert_eq!(updated.api_key, created.api_key);
         assert_eq!(updated.role, "Frontend");
 
-        assert_eq!(
-            format_session_line(&updated),
-            "claude_ui(Frontend)[]"
-        );
+        assert_eq!(format_session_line(&updated), "claude_ui(Frontend)[]");
 
         let no_role = store.create_session("worker_1", "").unwrap();
         assert_eq!(format_session_line(&no_role), "worker_1[]");
@@ -781,7 +891,7 @@ mod tests {
 
     #[test]
     fn test_room_isolation_assign_and_unassign() {
-        let store = Store::open(":memory:").unwrap();
+        let store = Store::open_memory().unwrap();
         store.create_session("claude_ui", "UI").unwrap();
         store.create_session("anti_srv", "Server").unwrap();
         store.create_session("unassigned_bot", "Idle").unwrap();
@@ -837,7 +947,7 @@ mod tests {
 
     #[test]
     fn test_offline_cursor_recovery_and_no_ack() {
-        let store = Store::open(":memory:").unwrap();
+        let store = Store::open_memory().unwrap();
         store.create_session("gemini_plan", "Plan").unwrap();
         store.create_room("#all", "General").unwrap();
         store.assign_member("#all", "gemini_plan").unwrap();
@@ -851,7 +961,10 @@ mod tests {
         store.insert_message("human", "#all", "msg3").unwrap();
         let consumed = store.fetch_unread("gemini_plan", true).unwrap();
         assert_eq!(consumed.len(), 3);
-        assert_eq!(format_wire_lines(&consumed), "#1 human>#all:msg1\n#2 human>#all:msg2\n#3 human>#all:msg3");
+        assert_eq!(
+            format_wire_lines(&consumed),
+            "#1 human>#all:msg1\n#2 human>#all:msg2\n#3 human>#all:msg3"
+        );
 
         let empty_after = store.fetch_unread("gemini_plan", true).unwrap();
         assert!(empty_after.is_empty());
@@ -859,71 +972,8 @@ mod tests {
     }
 
     #[test]
-    fn test_v1_to_v2_schema_migration() {
-        let temp_path = std::env::temp_dir().join(format!("legion_v1_mig_{}.db", Uuid::new_v4()));
-        let path_string = temp_path.to_string_lossy().to_string();
-
-        {
-            let legacy_connection = Connection::open(&path_string).unwrap();
-            legacy_connection
-                .execute_batch(
-                    "CREATE TABLE sessions (
-                         id TEXT PRIMARY KEY,
-                         role TEXT NOT NULL DEFAULT '',
-                         groups TEXT NOT NULL DEFAULT '#all',
-                         last_read_id INTEGER NOT NULL DEFAULT 0,
-                         last_seen TEXT NOT NULL
-                     );
-                     CREATE TABLE messages (
-                         id INTEGER PRIMARY KEY AUTOINCREMENT,
-                         sender TEXT NOT NULL,
-                         target TEXT NOT NULL,
-                         payload TEXT NOT NULL,
-                         created_at TEXT NOT NULL
-                     );",
-                )
-                .unwrap();
-            legacy_connection
-                .execute(
-                    "INSERT INTO sessions (id, role, groups, last_read_id, last_seen)
-                     VALUES ('claude_ui', 'UI', '#all,#ui', 1, '2026-01-01T00:00:00Z')",
-                    [],
-                )
-                .unwrap();
-            legacy_connection
-                .execute(
-                    "INSERT INTO messages (sender, target, payload, created_at)
-                     VALUES ('human', '#all', 'old msg', '2026-01-01T00:00:00Z'),
-                            ('human', '#ui', 'new ui msg', '2026-01-01T00:01:00Z')",
-                    [],
-                )
-                .unwrap();
-        }
-
-        let store = Store::open(&path_string).unwrap();
-        let sessions = store.list_sessions().unwrap();
-        assert_eq!(sessions.len(), 1);
-        assert_eq!(sessions[0].id, "claude_ui");
-        assert!(sessions[0].api_key.starts_with("lg_"));
-        assert_eq!(sessions[0].last_read_id, 1);
-        assert_eq!(
-            sessions[0].rooms,
-            vec!["#all".to_string(), "#ui".to_string()]
-        );
-
-        let unread = store.fetch_unread("claude_ui", true).unwrap();
-        assert_eq!(unread.len(), 1);
-        assert_eq!(unread[0].payload, "new ui msg");
-
-        drop(store);
-        let _ = std::fs::remove_file(&temp_path);
-        let _ = std::fs::remove_file(format!("{}-wal", path_string));
-        let _ = std::fs::remove_file(format!("{}-shm", path_string));
-    }
-
-    #[test]
     fn test_update_session_rename_and_role_preserves_key_and_rooms() {
-        let store = Store::open(":memory:").unwrap();
+        let store = Store::open_memory().unwrap();
         let original = store.create_session("claude_ui", "UI").unwrap();
         store.create_session("other_agent", "Server").unwrap();
         store.create_room("#ui", "UI room").unwrap();
@@ -964,7 +1014,7 @@ mod tests {
 
     #[test]
     fn test_server_user_setting() {
-        let store = Store::open(":memory:").unwrap();
+        let store = Store::open_memory().unwrap();
         assert_eq!(store.get_server_user().unwrap(), "human");
 
         assert!(matches!(
@@ -975,5 +1025,76 @@ mod tests {
         let updated = store.set_server_user("  바닐라펀치  ").unwrap();
         assert_eq!(updated, "바닐라펀치");
         assert_eq!(store.get_server_user().unwrap(), "바닐라펀치");
+    }
+
+    #[test]
+    fn test_encrypted_db_roundtrip_and_wrong_key_rejected() {
+        let unique_suffix = Uuid::new_v4().to_string();
+        let db_path = std::env::temp_dir().join(format!("legion_enc_{}.db", unique_suffix));
+        let key_path = std::env::temp_dir().join(format!("legion_enc_{}.key", unique_suffix));
+        let wrong_key_path =
+            std::env::temp_dir().join(format!("legion_wrong_{}.key", unique_suffix));
+
+        let db_string = db_path.to_string_lossy().to_string();
+        let key_string = key_path.to_string_lossy().to_string();
+        let wrong_key_string = wrong_key_path.to_string_lossy().to_string();
+
+        {
+            let store = Store::open_encrypted(&db_string, &key_string).unwrap();
+            store.set_server_user("바닐라펀치").unwrap();
+            store.set_server_password("initial-pass-123").unwrap();
+            store.create_session("claude_ui", "UI").unwrap();
+            store.create_room("#개발", "Dev room").unwrap();
+            store.assign_member("#개발", "claude_ui").unwrap();
+            store
+                .insert_message("바닐라펀치", "#개발", "secret-message-payload")
+                .unwrap();
+        }
+
+        let raw_bytes = fs::read(&db_path).unwrap();
+        assert!(raw_bytes.starts_with(DB_MAGIC));
+        assert!(!raw_bytes.windows(15).any(|window| window == b"SQLite format 3"));
+        assert!(
+            !raw_bytes
+                .windows(b"secret-message-payload".len())
+                .any(|window| window == b"secret-message-payload")
+        );
+
+        let wrong_key_result = Store::open_encrypted(&db_string, &wrong_key_string);
+        assert!(wrong_key_result.is_err());
+
+        let reset_password: String;
+        {
+            let reopened = Store::open_encrypted(&db_string, &key_string).unwrap();
+            assert_eq!(reopened.get_server_user().unwrap(), "바닐라펀치");
+            assert_eq!(
+                reopened.get_server_password().unwrap().as_deref(),
+                Some("initial-pass-123")
+            );
+            let sessions = reopened.list_sessions().unwrap();
+            assert_eq!(sessions.len(), 1);
+            assert_eq!(sessions[0].rooms, vec!["#개발".to_string()]);
+            let logs = reopened.recent_logs(10, 0).unwrap();
+            assert_eq!(logs.len(), 1);
+            assert_eq!(logs[0].payload, "secret-message-payload");
+
+            reset_password = reopened.reset_server_password_random().unwrap();
+            assert!(reset_password.starts_with("lgpw_"));
+            assert_ne!(reset_password, "initial-pass-123");
+        }
+
+        {
+            let after_reset = Store::open_encrypted(&db_string, &key_string).unwrap();
+            assert_eq!(
+                after_reset.get_server_password().unwrap().as_deref(),
+                Some(reset_password.as_str())
+            );
+            assert_eq!(after_reset.get_server_user().unwrap(), "바닐라펀치");
+            assert_eq!(after_reset.recent_logs(10, 0).unwrap().len(), 1);
+        }
+
+        let _ = fs::remove_file(&db_path);
+        let _ = fs::remove_file(&key_path);
+        let _ = fs::remove_file(&wrong_key_path);
     }
 }

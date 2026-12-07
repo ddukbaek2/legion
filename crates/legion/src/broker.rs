@@ -26,6 +26,18 @@ pub struct AppState {
 }
 
 #[derive(Deserialize)]
+pub struct SetupReq {
+    pub user: String,
+    pub password: String,
+}
+
+#[derive(Deserialize)]
+pub struct UpdatePasswordReq {
+    pub current_password: String,
+    pub new_password: String,
+}
+
+#[derive(Deserialize)]
 pub struct CreateSessionReq {
     pub id: String,
     #[serde(default)]
@@ -134,13 +146,24 @@ fn extract_token(headers: &HeaderMap, query_key: Option<&str>) -> Option<String>
     None
 }
 
-fn check_admin(state: &AppState, headers: &HeaderMap) -> bool {
-    let Some(expected) = &state.server_password else {
-        return true;
-    };
-    if expected.is_empty() {
-        return true;
+fn is_env_password_set(state: &AppState) -> bool {
+    state
+        .server_password
+        .as_ref()
+        .map_or(false, |value| !value.is_empty())
+}
+
+fn effective_server_password(state: &AppState) -> Option<String> {
+    if is_env_password_set(state) {
+        return state.server_password.clone();
     }
+    state.store.get_server_password().ok().flatten()
+}
+
+fn check_admin(state: &AppState, headers: &HeaderMap) -> bool {
+    let Some(expected) = effective_server_password(state) else {
+        return false;
+    };
     extract_token(headers, None).as_deref() == Some(expected.as_str())
 }
 
@@ -153,28 +176,19 @@ fn resolve_session(
     state.store.resolve_by_key(&token).ok().flatten()
 }
 
-fn is_loopback_bind(bind: &str) -> bool {
-    let trimmed = bind.trim();
-    trimmed.starts_with("127.0.0.1:")
-        || trimmed == "127.0.0.1"
-        || trimmed.starts_with("localhost:")
-        || trimmed == "localhost"
-        || trimmed.starts_with("[::1]:")
-        || trimmed == "[::1]"
-}
-
 pub fn build_router(state: Arc<AppState>) -> Router {
     Router::new()
         .route("/", get(dashboard))
         .route("/health", get(|| async { "OK" }))
         .route("/api/auth/status", get(api_auth_status))
-        // Session key-authenticated endpoints
+        .route("/api/auth/setup", post(api_auth_setup))
+        // Agent ID-authenticated endpoints
         .route("/api/me", get(api_me))
         .route("/api/pub", post(api_pub))
         .route("/api/sub", get(api_sub))
         .route("/api/who", get(api_who))
         .route("/mcp", post(api_mcp))
-        // Admin / Human Dashboard endpoints
+        // Admin / Human Dashboard endpoints (mandatory password auth)
         .route(
             "/api/admin/sessions",
             get(admin_list_sessions).post(admin_create_session),
@@ -196,6 +210,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
             "/api/admin/config",
             get(admin_get_config).put(admin_update_config),
         )
+        .route("/api/admin/password", put(admin_update_password))
         .layer(CorsLayer::permissive())
         .with_state(state)
 }
@@ -203,23 +218,28 @@ pub fn build_router(state: Arc<AppState>) -> Router {
 pub async fn run_server(
     bind: &str,
     db_path: &str,
+    key_file: &str,
     server_password: Option<String>,
     server_user: Option<String>,
+    reset_password: bool,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let server_password_unset = server_password.as_ref().map_or(true, |value| value.is_empty());
-    if server_password_unset && !is_loopback_bind(bind) {
-        eprintln!(
-            "WARNING: LEGION_SERVER_PASSWORD is not set while binding to '{}'. Set LEGION_SERVER_PASSWORD before exposing the dashboard remotely.",
-            bind
-        );
+    let store = Store::open_encrypted(db_path, key_file)?;
+
+    if reset_password {
+        let temporary_password = store.reset_server_password_random()?;
+        println!("==================================================");
+        println!("Dashboard password has been reset.");
+        println!("Temporary password: {}", temporary_password);
+        println!("Log in at the dashboard and change it inside.");
+        println!("==================================================");
     }
 
-    let store = Store::open(db_path)?;
     if let Some(user_name) = server_user {
         if !user_name.trim().is_empty() {
             store.set_server_user(&user_name)?;
         }
     }
+
     let (tx, _) = broadcast::channel(256);
     let state = Arc::new(AppState {
         store,
@@ -229,7 +249,7 @@ pub async fn run_server(
     let app = build_router(state);
 
     let listener = tokio::net::TcpListener::bind(bind).await?;
-    println!("legion v2 broker listening on http://{}", bind);
+    println!("legion server listening on http://{}", bind);
     axum::serve(listener, app).await?;
     Ok(())
 }
@@ -239,14 +259,43 @@ async fn dashboard() -> Html<&'static str> {
 }
 
 async fn api_auth_status(State(state): State<Arc<AppState>>) -> impl IntoResponse {
-    let password_required = state
-        .server_password
-        .as_ref()
-        .map_or(false, |value| !value.is_empty());
+    let setup_required = effective_server_password(&state).is_none();
     (
         StatusCode::OK,
-        Json(json!({ "password_required": password_required })),
+        Json(json!({ "setup_required": setup_required })),
     )
+}
+
+async fn api_auth_setup(
+    State(state): State<Arc<AppState>>,
+    Json(request): Json<SetupReq>,
+) -> impl IntoResponse {
+    if effective_server_password(&state).is_some() {
+        return (
+            StatusCode::FORBIDDEN,
+            Json(json!({"error": "ALREADY_CONFIGURED"})),
+        );
+    }
+    if request.user.trim().is_empty() {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({"error": "사용자 이름을 입력하세요."})),
+        );
+    }
+    if request.password.trim().is_empty() {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({"error": "비밀번호를 입력하세요."})),
+        );
+    }
+    let saved_user = match state.store.set_server_user(&request.user) {
+        Ok(user) => user,
+        Err(error) => return store_error_json(error),
+    };
+    if let Err(error) = state.store.set_server_password(&request.password) {
+        return store_error_json(error);
+    }
+    (StatusCode::OK, Json(json!({ "user": saved_user })))
 }
 
 async fn api_me(State(state): State<Arc<AppState>>, headers: HeaderMap) -> impl IntoResponse {
@@ -361,9 +410,15 @@ fn store_error_json(error: StoreError) -> (StatusCode, Json<Value>) {
         StoreError::Validation(message) => {
             (StatusCode::BAD_REQUEST, Json(json!({"error": message})))
         }
-        StoreError::NotFound(message) => {
-            (StatusCode::NOT_FOUND, Json(json!({"error": message})))
-        }
+        StoreError::NotFound(message) => (StatusCode::NOT_FOUND, Json(json!({"error": message}))),
+        StoreError::Crypto(message) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({"error": message})),
+        ),
+        StoreError::Io(io_error) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({"error": io_error.to_string()})),
+        ),
         StoreError::Sqlite(sqlite_error) => (
             StatusCode::INTERNAL_SERVER_ERROR,
             Json(json!({"error": sqlite_error.to_string()})),
@@ -375,6 +430,10 @@ fn store_error_status(error: StoreError) -> Response {
     match error {
         StoreError::Validation(message) => (StatusCode::BAD_REQUEST, message).into_response(),
         StoreError::NotFound(message) => (StatusCode::NOT_FOUND, message).into_response(),
+        StoreError::Crypto(message) => (StatusCode::INTERNAL_SERVER_ERROR, message).into_response(),
+        StoreError::Io(io_error) => {
+            (StatusCode::INTERNAL_SERVER_ERROR, io_error.to_string()).into_response()
+        }
         StoreError::Sqlite(sqlite_error) => {
             (StatusCode::INTERNAL_SERVER_ERROR, sqlite_error.to_string()).into_response()
         }
@@ -548,12 +607,13 @@ async fn admin_get_config(
             Json(json!({"error": "UNAUTHORIZED"})),
         );
     }
+    let password_from_env = is_env_password_set(&state);
     match state.store.get_server_user() {
-        Ok(user) => (StatusCode::OK, Json(json!({ "user": user }))),
-        Err(error) => (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(json!({"error": error.to_string()})),
+        Ok(user) => (
+            StatusCode::OK,
+            Json(json!({ "user": user, "password_from_env": password_from_env })),
         ),
+        Err(error) => store_error_json(error),
     }
 }
 
@@ -570,6 +630,36 @@ async fn admin_update_config(
     }
     match state.store.set_server_user(&request.user) {
         Ok(user) => (StatusCode::OK, Json(json!({ "user": user }))),
+        Err(error) => store_error_json(error),
+    }
+}
+
+async fn admin_update_password(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Json(request): Json<UpdatePasswordReq>,
+) -> impl IntoResponse {
+    if !check_admin(&state, &headers) {
+        return (
+            StatusCode::UNAUTHORIZED,
+            Json(json!({"error": "UNAUTHORIZED"})),
+        );
+    }
+    if is_env_password_set(&state) {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({"error": "LEGION_SERVER_PASSWORD 환경변수로 고정되어 있어 대시보드에서 변경할 수 없습니다."})),
+        );
+    }
+    let stored_password = state.store.get_server_password().ok().flatten();
+    if stored_password.as_deref() != Some(request.current_password.as_str()) {
+        return (
+            StatusCode::UNAUTHORIZED,
+            Json(json!({"error": "현재 비밀번호가 일치하지 않습니다."})),
+        );
+    }
+    match state.store.set_server_password(&request.new_password) {
+        Ok(_) => (StatusCode::OK, Json(json!({ "ok": true }))),
         Err(error) => store_error_json(error),
     }
 }
@@ -605,10 +695,7 @@ async fn admin_human_pub(
             let _ = state.tx.send(message.id);
             (StatusCode::OK, Json(json!({"id": message.id})))
         }
-        Err(error) => (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(json!({"error": error.to_string()})),
-        ),
+        Err(error) => store_error_json(error),
     }
 }
 
@@ -759,12 +846,18 @@ mod tests {
     use super::*;
     use reqwest::Client;
 
-    async fn spawn_test_server(server_password: Option<String>) -> (String, Arc<AppState>) {
-        let store = Store::open(":memory:").unwrap();
+    async fn spawn_test_server(
+        env_password: Option<String>,
+        db_password: Option<&str>,
+    ) -> (String, Arc<AppState>) {
+        let store = Store::open_memory().unwrap();
+        if let Some(password_value) = db_password {
+            store.set_server_password(password_value).unwrap();
+        }
         let (tx, _) = broadcast::channel(64);
         let state = Arc::new(AppState {
             store,
-            server_password,
+            server_password: env_password,
             tx,
         });
         let router = build_router(state.clone());
@@ -778,7 +871,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_http_auth_and_admin_key_protection() {
-        let (base_url, _) = spawn_test_server(Some("secret-admin".to_string())).await;
+        let (base_url, _) = spawn_test_server(Some("secret-admin".to_string()), None).await;
         let client = Client::new();
 
         let status_json: Value = client
@@ -789,7 +882,7 @@ mod tests {
             .json()
             .await
             .unwrap();
-        assert_eq!(status_json["password_required"], true);
+        assert_eq!(status_json["setup_required"], false);
 
         let unauth_admin = client
             .get(format!("{}/api/admin/sessions", base_url))
@@ -829,18 +922,8 @@ mod tests {
 
     #[tokio::test]
     async fn test_http_update_session_and_room_delete() {
-        let (base_url, _) = spawn_test_server(Some("secret-admin".to_string())).await;
+        let (base_url, _) = spawn_test_server(Some("secret-admin".to_string()), None).await;
         let client = Client::new();
-
-        let status_json: Value = client
-            .get(format!("{}/api/auth/status", base_url))
-            .send()
-            .await
-            .unwrap()
-            .json()
-            .await
-            .unwrap();
-        assert_eq!(status_json["password_required"], true);
 
         let created: Value = client
             .post(format!("{}/api/admin/sessions", base_url))
@@ -936,21 +1019,12 @@ mod tests {
 
     #[tokio::test]
     async fn test_http_room_isolation_and_piggybacking() {
-        let (base_url, _) = spawn_test_server(None).await;
+        let (base_url, _) = spawn_test_server(None, Some("test-pass")).await;
         let client = Client::new();
-
-        let status_json: Value = client
-            .get(format!("{}/api/auth/status", base_url))
-            .send()
-            .await
-            .unwrap()
-            .json()
-            .await
-            .unwrap();
-        assert_eq!(status_json["password_required"], false);
 
         let ui_session: Value = client
             .post(format!("{}/api/admin/sessions", base_url))
+            .bearer_auth("test-pass")
             .json(&json!({"id": "claude_ui", "role": "UI"}))
             .send()
             .await
@@ -960,6 +1034,7 @@ mod tests {
             .unwrap();
         let srv_session: Value = client
             .post(format!("{}/api/admin/sessions", base_url))
+            .bearer_auth("test-pass")
             .json(&json!({"id": "anti_srv", "role": "Server"}))
             .send()
             .await
@@ -969,6 +1044,7 @@ mod tests {
             .unwrap();
         let unassigned_session: Value = client
             .post(format!("{}/api/admin/sessions", base_url))
+            .bearer_auth("test-pass")
             .json(&json!({"id": "unassigned_bot", "role": "Idle"}))
             .send()
             .await
@@ -983,18 +1059,21 @@ mod tests {
 
         client
             .post(format!("{}/api/admin/rooms", base_url))
+            .bearer_auth("test-pass")
             .json(&json!({"name": "#all", "description": "All room"}))
             .send()
             .await
             .unwrap();
         client
             .post(format!("{}/api/admin/rooms", base_url))
+            .bearer_auth("test-pass")
             .json(&json!({"name": "#ui", "description": "UI room"}))
             .send()
             .await
             .unwrap();
         client
             .post(format!("{}/api/admin/rooms", base_url))
+            .bearer_auth("test-pass")
             .json(&json!({"name": "#server", "description": "Server room"}))
             .send()
             .await
@@ -1002,24 +1081,28 @@ mod tests {
 
         client
             .post(format!("{}/api/admin/rooms/assign", base_url))
+            .bearer_auth("test-pass")
             .json(&json!({"room": "#all", "session_id": "claude_ui"}))
             .send()
             .await
             .unwrap();
         client
             .post(format!("{}/api/admin/rooms/assign", base_url))
+            .bearer_auth("test-pass")
             .json(&json!({"room": "#all", "session_id": "anti_srv"}))
             .send()
             .await
             .unwrap();
         client
             .post(format!("{}/api/admin/rooms/assign", base_url))
+            .bearer_auth("test-pass")
             .json(&json!({"room": "#ui", "session_id": "claude_ui"}))
             .send()
             .await
             .unwrap();
         client
             .post(format!("{}/api/admin/rooms/assign", base_url))
+            .bearer_auth("test-pass")
             .json(&json!({"room": "#server", "session_id": "anti_srv"}))
             .send()
             .await
@@ -1043,6 +1126,7 @@ mod tests {
 
         client
             .post(format!("{}/api/admin/pub", base_url))
+            .bearer_auth("test-pass")
             .json(&json!({"sender": "human", "target": "*", "payload": "global ping"}))
             .send()
             .await
@@ -1091,21 +1175,12 @@ mod tests {
 
     #[tokio::test]
     async fn test_http_long_poll_wakes_immediately() {
-        let (base_url, _) = spawn_test_server(None).await;
+        let (base_url, _) = spawn_test_server(None, Some("test-pass")).await;
         let client = Client::new();
-
-        let status_json: Value = client
-            .get(format!("{}/api/auth/status", base_url))
-            .send()
-            .await
-            .unwrap()
-            .json()
-            .await
-            .unwrap();
-        assert_eq!(status_json["password_required"], false);
 
         let waiter: Value = client
             .post(format!("{}/api/admin/sessions", base_url))
+            .bearer_auth("test-pass")
             .json(&json!({"id": "waiter", "role": ""}))
             .send()
             .await
@@ -1117,6 +1192,7 @@ mod tests {
 
         let sender: Value = client
             .post(format!("{}/api/admin/sessions", base_url))
+            .bearer_auth("test-pass")
             .json(&json!({"id": "sender", "role": ""}))
             .send()
             .await
@@ -1161,21 +1237,12 @@ mod tests {
 
     #[tokio::test]
     async fn test_remote_mcp_endpoint() {
-        let (base_url, _) = spawn_test_server(None).await;
+        let (base_url, _) = spawn_test_server(None, Some("test-pass")).await;
         let client = Client::new();
-
-        let status_json: Value = client
-            .get(format!("{}/api/auth/status", base_url))
-            .send()
-            .await
-            .unwrap()
-            .json()
-            .await
-            .unwrap();
-        assert_eq!(status_json["password_required"], false);
 
         let plan_session: Value = client
             .post(format!("{}/api/admin/sessions", base_url))
+            .bearer_auth("test-pass")
             .json(&json!({"id": "gemini_plan", "role": "Plan"}))
             .send()
             .await
@@ -1187,12 +1254,14 @@ mod tests {
 
         client
             .post(format!("{}/api/admin/rooms", base_url))
+            .bearer_auth("test-pass")
             .json(&json!({"name": "#all", "description": "All room"}))
             .send()
             .await
             .unwrap();
         client
             .post(format!("{}/api/admin/rooms/assign", base_url))
+            .bearer_auth("test-pass")
             .json(&json!({"room": "#all", "session_id": "gemini_plan"}))
             .send()
             .await
@@ -1234,6 +1303,7 @@ mod tests {
 
         client
             .post(format!("{}/api/admin/pub", base_url))
+            .bearer_auth("test-pass")
             .json(&json!({"sender": "human", "target": "#all", "payload": "start sprint"}))
             .send()
             .await
@@ -1283,18 +1353,8 @@ mod tests {
 
     #[tokio::test]
     async fn test_http_server_user_config_and_who() {
-        let (base_url, _) = spawn_test_server(Some("secret-admin".to_string())).await;
+        let (base_url, _) = spawn_test_server(Some("secret-admin".to_string()), None).await;
         let client = Client::new();
-
-        let status_json: Value = client
-            .get(format!("{}/api/auth/status", base_url))
-            .send()
-            .await
-            .unwrap()
-            .json()
-            .await
-            .unwrap();
-        assert_eq!(status_json["password_required"], true);
 
         let unauth_config = client
             .get(format!("{}/api/admin/config", base_url))
@@ -1313,6 +1373,7 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(initial_config["user"], "human");
+        assert_eq!(initial_config["password_from_env"], true);
 
         let updated_config: Value = client
             .put(format!("{}/api/admin/config", base_url))
@@ -1382,5 +1443,119 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(who_text, "ME:claude_ui[#개발] USER:바닐라펀치\nclaude_ui(UI)[#개발]");
+    }
+
+    #[tokio::test]
+    async fn test_http_initial_setup_password_change_and_random_reset() {
+        let (base_url, state) = spawn_test_server(None, None).await;
+        let client = Client::new();
+
+        let status_before: Value = client
+            .get(format!("{}/api/auth/status", base_url))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(status_before["setup_required"], true);
+
+        let blocked_admin = client
+            .get(format!("{}/api/admin/sessions", base_url))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(blocked_admin.status(), StatusCode::UNAUTHORIZED);
+
+        let setup_resp = client
+            .post(format!("{}/api/auth/setup", base_url))
+            .json(&json!({"user": "바닐라펀치", "password": "first-password"}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(setup_resp.status(), StatusCode::OK);
+        let setup_json: Value = setup_resp.json().await.unwrap();
+        assert_eq!(setup_json["user"], "바닐라펀치");
+
+        let duplicate_setup = client
+            .post(format!("{}/api/auth/setup", base_url))
+            .json(&json!({"user": "attacker", "password": "hacked"}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(duplicate_setup.status(), StatusCode::FORBIDDEN);
+
+        let status_after: Value = client
+            .get(format!("{}/api/auth/status", base_url))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(status_after["setup_required"], false);
+
+        let wrong_change = client
+            .put(format!("{}/api/admin/password", base_url))
+            .bearer_auth("first-password")
+            .json(&json!({"current_password": "wrong", "new_password": "second-password"}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(wrong_change.status(), StatusCode::UNAUTHORIZED);
+
+        let ok_change = client
+            .put(format!("{}/api/admin/password", base_url))
+            .bearer_auth("first-password")
+            .json(&json!({"current_password": "first-password", "new_password": "second-password"}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(ok_change.status(), StatusCode::OK);
+
+        let old_rejected = client
+            .get(format!("{}/api/admin/config", base_url))
+            .bearer_auth("first-password")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(old_rejected.status(), StatusCode::UNAUTHORIZED);
+
+        let new_accepted = client
+            .get(format!("{}/api/admin/config", base_url))
+            .bearer_auth("second-password")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(new_accepted.status(), StatusCode::OK);
+
+        let temp_password = state.store.reset_server_password_random().unwrap();
+        assert!(temp_password.starts_with("lgpw_"));
+
+        let second_rejected = client
+            .get(format!("{}/api/admin/config", base_url))
+            .bearer_auth("second-password")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(second_rejected.status(), StatusCode::UNAUTHORIZED);
+
+        let temp_accepted = client
+            .get(format!("{}/api/admin/config", base_url))
+            .bearer_auth(&temp_password)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(temp_accepted.status(), StatusCode::OK);
+
+        let status_after_reset: Value = client
+            .get(format!("{}/api/auth/status", base_url))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(status_after_reset["setup_required"], false);
     }
 }

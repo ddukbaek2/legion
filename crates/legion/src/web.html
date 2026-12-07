@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>legion v2 — Command Console</title>
+<title>legion — Command Console</title>
 <style>
   :root { --bg: #0e1017; --card: #161923; --panel: #12151e; --border: #252b3b; --text: #e6e9f2; --muted: #8a93a6; --accent: #6c8cff; --green: #7ee787; --warn: #fbbf24; --danger: #f87171; }
   * { box-sizing: border-box; }
@@ -15,7 +15,7 @@
   button.secondary { background: transparent; border-color: var(--border); color: var(--text); padding: 2px 6px; font-size: 11px; }
   button.danger { background: transparent; border-color: var(--danger); color: var(--danger); padding: 2px 6px; font-size: 11px; }
   .login-screen { flex: 1; display: flex; align-items: center; justify-content: center; padding: 20px; background: radial-gradient(circle at top, #182036 0%, var(--bg) 55%); }
-  .login-card { width: 380px; max-width: 94vw; background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 24px; display: flex; flex-direction: column; gap: 14px; box-shadow: 0 22px 48px rgba(0, 0, 0, 0.55); }
+  .login-card { width: 390px; max-width: 94vw; background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 24px; display: flex; flex-direction: column; gap: 14px; box-shadow: 0 22px 48px rgba(0, 0, 0, 0.55); }
   .login-card h1 { margin: 0; font-size: 17px; letter-spacing: 0.4px; }
   .mode-badge { display: inline-block; align-self: flex-start; font-size: 11px; padding: 3px 8px; border-radius: 999px; background: #1e263b; color: #93c5fd; border: 1px solid #2b3859; }
   .mode-badge.protected { background: rgba(251, 191, 36, 0.14); color: var(--warn); border-color: rgba(251, 191, 36, 0.45); }
@@ -29,6 +29,8 @@
   .row { display: flex; gap: 8px; align-items: center; }
   .user-pill { background: #1a2133; border: 1px solid #2d3857; color: #fde68a; padding: 5px 10px; border-radius: 999px; font-size: 12px; font-weight: 600; cursor: pointer; }
   .user-pill:hover { border-color: var(--accent); }
+  .password-pill { background: #151c2b; border: 1px solid var(--border); color: #cbd5e1; padding: 5px 10px; border-radius: 999px; font-size: 12px; font-weight: 600; cursor: pointer; }
+  .password-pill:hover { border-color: var(--accent); }
   .status-banner { display: none; padding: 7px 16px; background: rgba(248, 113, 113, 0.14); border-bottom: 1px solid var(--danger); color: #fecaca; font-size: 12px; }
   .status-banner.visible { display: block; }
   main { flex: 1; display: grid; grid-template-columns: 285px 300px 1fr; overflow: hidden; }
@@ -67,10 +69,10 @@
   .msg .time { color: var(--muted); font-size: 11px; }
   form.composer { display: flex; gap: 8px; padding: 10px 14px; border-top: 1px solid var(--border); background: var(--card); }
   form.composer input[name="payload"] { flex: 1; }
-  .hint { font-size: 11px; color: var(--muted); }
+  .hint { font-size: 11px; color: var(--muted); line-height: 1.45; }
   .modal-backdrop { display: none; position: fixed; inset: 0; background: rgba(7, 9, 14, 0.72); align-items: center; justify-content: center; z-index: 50; }
   .modal-backdrop.open { display: flex; }
-  .modal-card { width: 340px; max-width: 92vw; background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 16px; display: flex; flex-direction: column; gap: 10px; box-shadow: 0 18px 40px rgba(0, 0, 0, 0.5); }
+  .modal-card { width: 360px; max-width: 92vw; background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 16px; display: flex; flex-direction: column; gap: 10px; box-shadow: 0 18px 40px rgba(0, 0, 0, 0.5); }
   .modal-card h3 { margin: 0; font-size: 14px; }
   .modal-field { display: flex; flex-direction: column; gap: 4px; }
   .modal-field label { font-size: 11px; color: var(--muted); }
@@ -81,26 +83,36 @@
 <body>
 <section id="loginScreen" class="login-screen hidden">
   <form id="loginForm" class="login-card">
-    <h1>LEGION v2 // Command Console</h1>
+    <h1>LEGION // Command Console</h1>
     <div id="loginModeBadge" class="mode-badge">서버 상태 확인 중...</div>
+
+    <div id="setupUserGroup" class="field-group hidden">
+      <label for="setupUserName">내 이름 (지휘관 ID · LEGION_SERVER_USER)</label>
+      <input id="setupUserName" placeholder="예: 바닐라펀치" />
+    </div>
+
     <div class="field-group">
-      <label for="loginUserName">내 이름 (지휘관 ID · LEGION_SERVER_USER)</label>
-      <input id="loginUserName" placeholder="예: 바닐라펀치 (비우면 기존 설정 유지)" />
+      <label id="loginPasswordLabel" for="loginPassword">서버 비밀번호</label>
+      <input id="loginPassword" type="password" placeholder="비밀번호 입력" required />
     </div>
-    <div id="loginPasswordGroup" class="field-group hidden">
-      <label for="loginPassword">서버 비밀번호 (LEGION_SERVER_PASSWORD)</label>
-      <input id="loginPassword" type="password" placeholder="서버 비밀번호 입력" />
+
+    <div id="setupConfirmGroup" class="field-group hidden">
+      <label for="setupPasswordConfirm">비밀번호 확인</label>
+      <input id="setupPasswordConfirm" type="password" placeholder="비밀번호 다시 입력" />
     </div>
+
+    <div id="loginHint" class="hint hidden">비밀번호를 잊은 경우 서버를 <code>legion --reset-password</code> 옵션으로 실행해 임시 랜덤 비밀번호를 발급받을 수 있습니다.</div>
     <div id="loginError" class="login-error" role="alert"></div>
-    <button type="submit">콘솔 입장</button>
+    <button id="loginSubmitBtn" type="submit">콘솔 입장</button>
   </form>
 </section>
 
 <div id="appScreen" class="app-screen hidden">
   <header>
-    <h1>LEGION v2 // Command Console</h1>
+    <h1>LEGION // Command Console</h1>
     <div class="row">
       <button id="userBadgeBtn" type="button" class="user-pill" title="클릭하여 내 이름 변경">👤 <span id="userBadgeName">human</span></button>
+      <button id="passwordBadgeBtn" type="button" class="password-pill" title="클릭하여 서버 비밀번호 변경">🔒 비밀번호 변경</button>
       <input id="filter" type="text" placeholder="로그 필터 (ID / #방)" style="width:170px;" />
       <button id="logoutBtn" type="button" class="ghost">잠금 / 나가기</button>
     </div>
@@ -142,7 +154,7 @@
     <section class="feed">
       <div class="feed-header">
         <span id="feedTitle" class="feed-title">전체 메시지</span>
-        <span id="feedSubtitle" class="feed-subtitle">모든 방과 DM 대화를 표시 중입니다.</span>
+        <span id="feedSubtitle" class="feed-subtitle">모든 방과 DM 대화를 표시 중입니다 (읽기 전용).</span>
       </div>
       <div id="logs"></div>
       <form class="composer hidden" id="sendForm">
@@ -189,6 +201,32 @@
   </form>
 </div>
 
+<div id="editPasswordModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="editPasswordModalTitle">
+  <form id="editPasswordForm" class="modal-card">
+    <h3 id="editPasswordModalTitle">서버 비밀번호 변경</h3>
+    <div id="passwordEnvNotice" class="hint hidden">현재 <code>LEGION_SERVER_PASSWORD</code> 환경변수로 비밀번호가 고정되어 있어 대시보드에서 변경할 수 없습니다.</div>
+    <div id="passwordEditableFields" style="display:flex;flex-direction:column;gap:10px;">
+      <div class="modal-field">
+        <label for="currentPasswordInput">현재 비밀번호</label>
+        <input id="currentPasswordInput" type="password" placeholder="현재 비밀번호 입력" />
+      </div>
+      <div class="modal-field">
+        <label for="newPasswordInput">새 비밀번호</label>
+        <input id="newPasswordInput" type="password" placeholder="새 비밀번호 입력" />
+      </div>
+      <div class="modal-field">
+        <label for="confirmNewPasswordInput">새 비밀번호 확인</label>
+        <input id="confirmNewPasswordInput" type="password" placeholder="새 비밀번호 다시 입력" />
+      </div>
+    </div>
+    <div id="passwordModalError" class="login-error" role="alert"></div>
+    <div class="modal-actions">
+      <button id="cancelPasswordEditBtn" type="button" class="ghost">닫기</button>
+      <button id="savePasswordBtn" type="submit">변경 저장</button>
+    </div>
+  </form>
+</div>
+
 <script>
   let lastId = 0;
   let allLogs = [];
@@ -201,20 +239,27 @@
   let lastRoomsJson = '';
   let currentServerPassword = '';
   let currentServerUser = 'human';
-  let passwordRequired = false;
+  let setupRequired = false;
+  let passwordFromEnv = false;
   let pollTimer = null;
 
   const loginScreen = document.getElementById('loginScreen');
   const appScreen = document.getElementById('appScreen');
   const loginForm = document.getElementById('loginForm');
   const loginModeBadge = document.getElementById('loginModeBadge');
-  const loginUserNameInput = document.getElementById('loginUserName');
-  const loginPasswordGroup = document.getElementById('loginPasswordGroup');
+  const setupUserGroup = document.getElementById('setupUserGroup');
+  const setupUserNameInput = document.getElementById('setupUserName');
+  const loginPasswordLabel = document.getElementById('loginPasswordLabel');
   const loginPasswordInput = document.getElementById('loginPassword');
+  const setupConfirmGroup = document.getElementById('setupConfirmGroup');
+  const setupPasswordConfirmInput = document.getElementById('setupPasswordConfirm');
+  const loginHint = document.getElementById('loginHint');
   const loginErrorEl = document.getElementById('loginError');
+  const loginSubmitBtn = document.getElementById('loginSubmitBtn');
 
   const userBadgeBtn = document.getElementById('userBadgeBtn');
   const userBadgeName = document.getElementById('userBadgeName');
+  const passwordBadgeBtn = document.getElementById('passwordBadgeBtn');
   const logoutBtn = document.getElementById('logoutBtn');
   const filterInput = document.getElementById('filter');
   const logsEl = document.getElementById('logs');
@@ -237,6 +282,16 @@
   const editUserForm = document.getElementById('editUserForm');
   const editUserNameInput = document.getElementById('editUserNameInput');
 
+  const editPasswordModal = document.getElementById('editPasswordModal');
+  const editPasswordForm = document.getElementById('editPasswordForm');
+  const passwordEnvNotice = document.getElementById('passwordEnvNotice');
+  const passwordEditableFields = document.getElementById('passwordEditableFields');
+  const currentPasswordInput = document.getElementById('currentPasswordInput');
+  const newPasswordInput = document.getElementById('newPasswordInput');
+  const confirmNewPasswordInput = document.getElementById('confirmNewPasswordInput');
+  const passwordModalError = document.getElementById('passwordModalError');
+  const savePasswordBtn = document.getElementById('savePasswordBtn');
+
   function showLoginError(message) {
     loginErrorEl.textContent = message;
     loginErrorEl.classList.add('visible');
@@ -245,6 +300,16 @@
   function clearLoginError() {
     loginErrorEl.textContent = '';
     loginErrorEl.classList.remove('visible');
+  }
+
+  function showPasswordModalError(message) {
+    passwordModalError.textContent = message;
+    passwordModalError.classList.add('visible');
+  }
+
+  function clearPasswordModalError() {
+    passwordModalError.textContent = '';
+    passwordModalError.classList.remove('visible');
   }
 
   function showStatusError(message) {
@@ -354,19 +419,32 @@
     appScreen.classList.add('hidden');
     loginScreen.classList.remove('hidden');
     clearLoginError();
-    if (passwordRequired) {
-      loginModeBadge.textContent = '비밀번호 보호 모드';
-      loginModeBadge.classList.add('protected');
-      loginPasswordGroup.classList.remove('hidden');
-      loginPasswordInput.required = true;
-      loginPasswordInput.focus();
+
+    if (setupRequired) {
+      loginModeBadge.textContent = '최초 관리자 설정';
+      loginModeBadge.classList.remove('protected');
+      setupUserGroup.classList.remove('hidden');
+      setupUserNameInput.required = true;
+      setupConfirmGroup.classList.remove('hidden');
+      setupPasswordConfirmInput.required = true;
+      loginPasswordLabel.textContent = '서버 비밀번호 생성';
+      loginPasswordInput.placeholder = '사용할 비밀번호 입력';
+      loginHint.classList.add('hidden');
+      loginSubmitBtn.textContent = '설정 완료 및 입장';
+      setupUserNameInput.focus();
     }
     else {
-      loginModeBadge.textContent = '로컬 모드 · 비밀번호 미설정';
-      loginModeBadge.classList.remove('protected');
-      loginPasswordGroup.classList.add('hidden');
-      loginPasswordInput.required = false;
-      loginUserNameInput.focus();
+      loginModeBadge.textContent = '비밀번호 보호 모드';
+      loginModeBadge.classList.add('protected');
+      setupUserGroup.classList.add('hidden');
+      setupUserNameInput.required = false;
+      setupConfirmGroup.classList.add('hidden');
+      setupPasswordConfirmInput.required = false;
+      loginPasswordLabel.textContent = '서버 비밀번호';
+      loginPasswordInput.placeholder = '비밀번호 입력';
+      loginHint.classList.remove('hidden');
+      loginSubmitBtn.textContent = '콘솔 입장';
+      loginPasswordInput.focus();
     }
   }
 
@@ -382,11 +460,12 @@
     pollTimer = setInterval(refreshAll, 2000);
   }
 
-  function lockDashboard(reasonMessage) {
+  async function lockDashboard(reasonMessage) {
     sessionStorage.removeItem('legion_entered');
     sessionStorage.removeItem('legion_server_password');
     currentServerPassword = '';
     loginPasswordInput.value = '';
+    setupPasswordConfirmInput.value = '';
     lastId = 0;
     allLogs = [];
     cachedSessions = [];
@@ -395,6 +474,16 @@
     lastRoomsJson = '';
     selectedRoom = null;
     allMessagesItem.classList.add('selected');
+
+    try {
+      const statusResponse = await fetch('/api/auth/status');
+      if (statusResponse.ok) {
+        const statusData = await statusResponse.json();
+        setupRequired = Boolean(statusData.setup_required);
+      }
+    }
+    catch (error) {}
+
     showLoginScreen();
     if (reasonMessage) {
       showLoginError(reasonMessage);
@@ -406,28 +495,16 @@
       const statusResponse = await fetch('/api/auth/status');
       if (statusResponse.ok) {
         const statusData = await statusResponse.json();
-        passwordRequired = Boolean(statusData.password_required);
+        setupRequired = Boolean(statusData.setup_required);
       }
     }
     catch (error) {
-      passwordRequired = false;
-    }
-
-    if (!passwordRequired) {
-      try {
-        const configResponse = await fetch('/api/admin/config');
-        if (configResponse.ok) {
-          const configData = await configResponse.json();
-          updateUserUi(configData.user);
-          loginUserNameInput.value = currentServerUser;
-        }
-      }
-      catch (error) {}
+      setupRequired = false;
     }
 
     const alreadyEntered = sessionStorage.getItem('legion_entered') === '1';
     const savedPassword = sessionStorage.getItem('legion_server_password') || '';
-    if (alreadyEntered) {
+    if (!setupRequired && alreadyEntered && savedPassword) {
       try {
         const verifyResponse = await fetch('/api/admin/config', {
           headers: buildHeaders(savedPassword)
@@ -435,6 +512,7 @@
         if (verifyResponse.ok) {
           const configData = await verifyResponse.json();
           currentServerPassword = savedPassword;
+          passwordFromEnv = Boolean(configData.password_from_env);
           updateUserUi(configData.user);
           enterApp();
           return;
@@ -451,8 +529,54 @@
   loginForm.onsubmit = async (event) => {
     event.preventDefault();
     clearLoginError();
-    const candidatePassword = passwordRequired ? loginPasswordInput.value : '';
-    const enteredUserName = loginUserNameInput.value.trim();
+
+    if (setupRequired) {
+      const enteredUserName = setupUserNameInput.value.trim();
+      const chosenPassword = loginPasswordInput.value;
+      const confirmedPassword = setupPasswordConfirmInput.value;
+      if (!enteredUserName) {
+        showLoginError('내 이름을 입력하세요.');
+        return;
+      }
+      if (!chosenPassword.trim()) {
+        showLoginError('사용할 비밀번호를 입력하세요.');
+        return;
+      }
+      if (chosenPassword !== confirmedPassword) {
+        showLoginError('비밀번호 확인이 일치하지 않습니다.');
+        return;
+      }
+      try {
+        const setupResponse = await fetch('/api/auth/setup', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ user: enteredUserName, password: chosenPassword })
+        });
+        if (!setupResponse.ok) {
+          const errorData = await setupResponse.json().catch(() => ({}));
+          showLoginError(errorData.error || '초기 설정에 실패했습니다.');
+          return;
+        }
+        const setupData = await setupResponse.json();
+        setupRequired = false;
+        passwordFromEnv = false;
+        currentServerPassword = chosenPassword;
+        updateUserUi(setupData.user);
+        sessionStorage.setItem('legion_entered', '1');
+        sessionStorage.setItem('legion_server_password', chosenPassword);
+        enterApp();
+      }
+      catch (error) {
+        showLoginError('서버와 통신할 수 없습니다.');
+      }
+      return;
+    }
+
+    const candidatePassword = loginPasswordInput.value;
+    if (!candidatePassword) {
+      showLoginError('서버 비밀번호를 입력하세요.');
+      return;
+    }
 
     try {
       const configResponse = await fetch('/api/admin/config', {
@@ -468,20 +592,8 @@
       }
       const configData = await configResponse.json();
       currentServerPassword = candidatePassword;
+      passwordFromEnv = Boolean(configData.password_from_env);
       updateUserUi(configData.user);
-
-      if (enteredUserName && enteredUserName !== currentServerUser) {
-        const updateResponse = await fetch('/api/admin/config', {
-          method: 'PUT',
-          headers: buildHeaders(candidatePassword),
-          body: JSON.stringify({ user: enteredUserName })
-        });
-        if (updateResponse.ok) {
-          const updatedData = await updateResponse.json();
-          updateUserUi(updatedData.user);
-        }
-      }
-
       sessionStorage.setItem('legion_entered', '1');
       sessionStorage.setItem('legion_server_password', candidatePassword);
       enterApp();
@@ -523,6 +635,30 @@
 
   function closeUserEditModal() {
     editUserModal.classList.remove('open');
+  }
+
+  function openPasswordEditModal() {
+    clearPasswordModalError();
+    currentPasswordInput.value = '';
+    newPasswordInput.value = '';
+    confirmNewPasswordInput.value = '';
+    if (passwordFromEnv) {
+      passwordEnvNotice.classList.remove('hidden');
+      passwordEditableFields.classList.add('hidden');
+      savePasswordBtn.classList.add('hidden');
+    }
+    else {
+      passwordEnvNotice.classList.add('hidden');
+      passwordEditableFields.classList.remove('hidden');
+      savePasswordBtn.classList.remove('hidden');
+      currentPasswordInput.focus();
+    }
+    editPasswordModal.classList.add('open');
+  }
+
+  function closePasswordEditModal() {
+    clearPasswordModalError();
+    editPasswordModal.classList.remove('open');
   }
 
   async function copyKey(agentIdValue, buttonElement) {
@@ -689,6 +825,7 @@
   });
 
   userBadgeBtn.addEventListener('click', openUserEditModal);
+  passwordBadgeBtn.addEventListener('click', openPasswordEditModal);
 
   sessionsEl.addEventListener('dragstart', (event) => {
     const card = event.target.closest('.session-card');
@@ -784,6 +921,13 @@
     }
   });
 
+  document.getElementById('cancelPasswordEditBtn').addEventListener('click', closePasswordEditModal);
+  editPasswordModal.addEventListener('click', (event) => {
+    if (event.target === editPasswordModal) {
+      closePasswordEditModal();
+    }
+  });
+
   document.addEventListener('keydown', (event) => {
     if (event.key === 'Escape') {
       if (editAgentModal.classList.contains('open')) {
@@ -791,6 +935,9 @@
       }
       if (editUserModal.classList.contains('open')) {
         closeUserEditModal();
+      }
+      if (editPasswordModal.classList.contains('open')) {
+        closePasswordEditModal();
       }
     }
   });
@@ -851,6 +998,50 @@
     renderLogs();
   };
 
+  editPasswordForm.onsubmit = async (event) => {
+    event.preventDefault();
+    clearPasswordModalError();
+    if (passwordFromEnv) {
+      closePasswordEditModal();
+      return;
+    }
+    const currentPassword = currentPasswordInput.value;
+    const newPassword = newPasswordInput.value;
+    const confirmPassword = confirmNewPasswordInput.value;
+    if (!currentPassword) {
+      showPasswordModalError('현재 비밀번호를 입력하세요.');
+      return;
+    }
+    if (!newPassword.trim()) {
+      showPasswordModalError('새 비밀번호를 입력하세요.');
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      showPasswordModalError('새 비밀번호 확인이 일치하지 않습니다.');
+      return;
+    }
+    const response = await fetch('/api/admin/password', {
+      method: 'PUT',
+      headers: buildHeaders(),
+      body: JSON.stringify({
+        current_password: currentPassword,
+        new_password: newPassword
+      })
+    });
+    if (response.status === 401) {
+      showPasswordModalError('현재 비밀번호가 일치하지 않습니다.');
+      return;
+    }
+    if (!response.ok) {
+      const errorData = await response.json().catch(() => ({}));
+      showPasswordModalError(errorData.error || '비밀번호 변경에 실패했습니다.');
+      return;
+    }
+    currentServerPassword = newPassword;
+    sessionStorage.setItem('legion_server_password', newPassword);
+    closePasswordEditModal();
+  };
+
   async function refreshAll() {
     try {
       const requestHeaders = buildHeaders();
@@ -875,6 +1066,7 @@
 
       if (configResponse.ok) {
         const configData = await configResponse.json();
+        passwordFromEnv = Boolean(configData.password_from_env);
         if (configData.user && configData.user !== currentServerUser) {
           updateUserUi(configData.user);
           renderLogs();

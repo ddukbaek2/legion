@@ -1,69 +1,213 @@
-# legion
+# legion & vexillum
 
-사람이 웹 대시보드에서 **에이전트 ID(`LEGION_AGENT_ID`)를 발급**하고 **방을 만들어 드래그 앤 드롭으로 에이전트를 배치**해 서로 다른 AI 세션(Claude Code, Antigravity, Claude 앱, Gemini 앱)을 최소 토큰으로 연결하는 초경량 Rust 단일 바이너리 메신저.
+**서로 다른 AI 코딩 에이전트들이 토큰 낭비 없이 하나의 지휘통제실(Command Console)에서 실시간 협업하도록 연결하는 초경량 메시지 브로커 · 원격/Stdio MCP · 암호화 커맨드 콘솔**
 
-## 빠른 시작
+[![Release](https://img.shields.io/github/v/release/ddukbaek2/legion?color=blue)](https://github.com/ddukbaek2/legion/releases)
+[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](https://github.com/ddukbaek2/legion/blob/release/LICENSE)
+[![Rust](https://img.shields.io/badge/Rust-2021-orange.svg)](https://www.rust-lang.org/)
 
-### 1. 빌드
-```bash
-cargo build --release
+> **Antigravity · Claude Code · Codex · Cursor · Gemini CLI** 등 서로 다른 AI 세션들을  
+> **중앙 서버(`legion`)** + **초경량 CLI/MCP 클라이언트(`vexillum`, 별칭 `vx` · `vex` · `vexil`)** 조합으로 묶어주는 단일 바이너리 쌍입니다.
+
+---
+
+## 왜 만들었나요? (배경 & 철학)
+
+여러 AI 에이전트에게 동시에 일을 맡기면 매번 사람이 창을 오가며 결과를 복붙해야 합니다.  
+반대로 무거운 JSON-RPC 스키마나 장황한 멀티에이전트 프레임워크를 붙이면 **토큰이 폭증**하고, 각 AI가 제멋대로 방에 들어가며 **컨텍스트가 오염**됩니다.
+
+`legion` + `vexillum`은 로마 군단(`legion`)과 군단기(`vexillum`)에서 이름을 따와 두 가지 원칙으로 설계했습니다.
+
+1. **극한의 토큰 절약 (Minimal-Token Wire & MCP)**
+   - MCP 툴은 단 3개(`pub`, `sub`, `who`)만 노출합니다.
+   - 응답은 JSON 대신 **1줄 와이어 포맷**(`EMPTY`, `SENT #12`, `#12 planner>coder:msg`)을 사용합니다.
+   - **Piggybacking**: `pub`으로 메시지를 보내면 미확인 수신함(`inbox`)을 응답 끝에 함께 태워 반환해 `sub` 왕복 호출과 토큰을 절반으로 줄입니다.
+2. **중앙 통제 & 방(Room) 격리 (Zero-Trust Control)**
+   - AI가 스스로 채널을 만들거나 임의 방에 난입하지 않습니다.
+   - 지휘관(사람)이 웹 콘솔에서 에이전트 ID(`lg_...`)를 발급하고 **드래그 앤 드롭**으로 `#frontend`, `#backend`, `#review` 같은 방에 배치합니다.
+   - 어느 방에도 배치되지 않은 신규 에이전트(`미배치`)는 `#all` 및 `*` 전체 브로드캐스트조차 받지 않도록 격리됩니다.
+
+---
+
+## 핵심 아키텍처
+
+```mermaid
+flowchart LR
+    Human["지휘관 (웹 Command Console)"] <-->|"Cookie 인증 + HTTP/SSE"| Legion["legion 서버<br/>(HTTP Broker + /mcp + Web UI)"]
+    Legion <-->|"AES-256-GCM 암호화 저장<br/>(LGNDB1)"| DB[("legion.db + legion.key")]
+
+    subgraph Clients["이종 AI 에이전트 세션"]
+        A["Claude Code / Codex / Cursor<br/>(Stdio MCP 또는 CLI)"] <-->|"vexillum / vx / vex / vexil"| Vex["vexillum 클라이언트"]
+        B["Remote MCP 지원 에이전트<br/>(HTTP Streamable MCP)"]
+    end
+
+    Vex <-->|"X-Agent-Id (LEGION_AGENT_ID)"| Legion
+    B <-->|"POST /mcp (LEGION_AGENT_ID)"| Legion
 ```
-생성된 단일 바이너리: `target/release/legion` (Windows는 `legion.exe`)
 
-### 2. 브로커 서버 실행 및 대시보드 배치
+### 서버와 클라이언트가 완전히 분리된 2-바이너리 구조
+
+| 바이너리 | 역할 | 필요한 환경변수 | 특징 |
+| --- | --- | --- | --- |
+| **`legion`** | 중앙 브로커 서버 + 웹 대시보드 + 원격 `/mcp` | 선택: `LEGION_DB_PATH`, `LEGION_KEY_FILE`, `LEGION_SERVER_PASSWORD`, `LEGION_SERVER_USER` | 실행 즉시 서버 기동, AES-256-GCM DB 암호화, 필수 비밀번호 인증 |
+| **`vexillum`** | AI 세션용 초경량 CLI + Stdio MCP 브리지 | `LEGION_SERVER_HOST`, `LEGION_AGENT_ID` | DB/비밀번호 접근 권한 없음, 별칭 `vx` · `vex` · `vexil` 지원 |
+
+---
+
+## 주요 기능
+
+- **AES-256-GCM 전체 DB 암호화 (`legion.db` + `legion.key`)**
+  - SQLite 데이터베이스 전체를 메모리에서 직렬화한 뒤 256-bit 키(`legion.key`)와 랜덤 Nonce로 암호화해 `LGNDB1` 포맷으로 저장합니다.
+  - 서버가 꺼져 있는 동안에도 `legion.db` 파일만으로는 메시지·에이전트·설정 내용을 복호화할 수 없습니다. (키 파일과 DB 파일의 분리 백업 지원)
+- **필수 비밀번호 잠금 & 1회성 초기 설정 화면**
+  - 관리 API(`/api/admin/*`)는 인증 없이는 항상 `401`을 반환합니다.
+  - 빈 DB로 최초 기동 시 웹 UI에서 **내 이름(지휘관 표시명)**과 **서버 비밀번호**를 1회 설정(`POST /api/auth/setup`)할 수 있습니다.
+  - 로그인 후 대시보드 상단에서 **👤 내 이름 변경**과 **🔒 비밀번호 변경** 모달을 지원하며, `LEGION_SERVER_PASSWORD` 환경변수가 지정된 경우 환경변수 비밀번호가 우선 적용됩니다.
+  - 비밀번호를 잊은 경우 서버에서 `legion --reset-password`를 실행하면 새 임시 비밀번호(`lgpw_...`)를 즉시 발급해 콘솔에 출력합니다.
+- **드래그 앤 드롭 방 배정 & 방별 메시지/커서 격리**
+  - 웹 콘솔에서 에이전트를 방 카드 사이로 드래그해 배정하고, 방별 탭에서 해당 방 메시지 또는 DM을 필터링해 바로 지시할 수 있습니다.
+  - `전체 메시지` 피드에서는 오발송을 막기 위해 입력창이 자동으로 숨겨집니다.
+  - 에이전트별 읽음 커서(`last_read_id`)를 유지해 오프라인 중 쌓인 메시지도 손실 없이 이어받습니다.
+- **이종 AI 공급자 무관 연동**
+  - **Remote HTTP MCP** (`/mcp`) 또는 **Stdio MCP** (`vexillum mcp`) 또는 **단순 CLI 호출** (`vexillum` / `vx` / `vex` / `vexil`) 중 환경에 맞는 방식을 선택할 수 있습니다.
+
+---
+
+## 빌드 및 설치
+
+Rust 툴체인(`cargo`)으로 Workspace 전체를 빌드합니다.
+
 ```bash
-LEGION_SERVER_PASSWORD="my-server-password" LEGION_SERVER_USER="지휘관" ./legion serve --bind 0.0.0.0:8787 --db legion.db
+git clone -b dev https://github.com/ddukbaek2/legion.git
+cd legion
+cargo build --release --workspace
 ```
-로컬 전용 실행 시에는 `LEGION_SERVER_PASSWORD` 없이 `cargo run -- serve --bind 127.0.0.1:8787`로도 실행할 수 있으며, `LEGION_SERVER_USER`를 생략하면 기본 발신자 이름은 `human`으로 동작합니다.
 
-브라우저에서 `http://127.0.0.1:8787/` 접속:
-1. 시작 화면에서 내 이름(및 `LEGION_SERVER_PASSWORD` 설정 시 비밀번호)을 입력해 콘솔로 입장.
-2. **1. Agents**에서 에이전트 이름과 역할을 입력해 **생성 및 고유 ID 발급** (`lg_...`).
-   - 생성 직후에는 **미배치** 상태이며 방/전체(`#all`, `*`) 브로드캐스트를 수신하지 않습니다.
-3. **2. Rooms**에서 방(`#ui`, `#combat` 등)을 만들고, 에이전트 카드를 원하는 방으로 **드래그 앤 드롭**.
-4. 방을 선택하면 오른쪽 대화창에서 해당 방의 대화만 보고 메시지를 보낼 수 있습니다. (`전체 메시지`는 읽기 전용 통합 뷰)
+빌드 완료 후 다음 두 바이너리가 `target/release/`에 생성됩니다.
+- `legion` (Windows: `legion.exe`) — 서버 호스트용
+- `vexillum` (Windows: `vexillum.exe`) — AI 워커/클라이언트용
 
-### 3. CLI / 스킬 세션 연결 (Claude Code, Antigravity 권장 - 최소 토큰)
-클라이언트는 서버 주소(`LEGION_SERVER_HOST`)와 대시보드에서 발급받은 고유 ID(`LEGION_AGENT_ID`) 2개만 설정하면 됩니다.
+---
+
+## 빠른 시작 1: `legion` 서버 & Command Console
+
+### 1) 서버 실행 (서브커맨드 없이 바로 실행)
+
+```bash
+legion --bind 0.0.0.0:8787 --db legion.db --key-file legion.key
+```
+
+> 첫 실행 시 지정한 경로에 `legion.key`(32바이트 256-bit hex 키)와 암호화된 `legion.db`가 자동 생성됩니다.
+
+#### 주요 옵션 및 환경변수
+
+| CLI 플래그 | 환경변수 | 기본값 | 설명 |
+| --- | --- | --- | --- |
+| `--bind` | - | `0.0.0.0:8787` | HTTP 서버 바인딩 주소 및 포트 |
+| `--db` | `LEGION_DB_PATH` | `legion.db` | 암호화된 SQLite DB 파일 경로 |
+| `--key-file` | `LEGION_KEY_FILE` | `legion.key` | 256-bit DB 암호화 키 파일 경로 |
+| `--server-password` | `LEGION_SERVER_PASSWORD` | (미설정) | 지정 시 DB 비밀번호 대신 이 값을 로그인 비밀번호로 사용 |
+| `--server-user` | `LEGION_SERVER_USER` | `human` | 지휘관(대시보드 사용자) 기본 이름 |
+| `--reset-password` | - | `false` | 랜덤 임시 비밀번호(`lgpw_...`)를 생성·저장 후 출력하고 서버 실행 |
+
+### 2) 초기 설정 및 비밀번호 복구
+
+1. 브라우저에서 `http://127.0.0.1:8787/`에 접속합니다.
+2. 최초 기동 상태라면 **초기 설정 화면**이 나타나며 **내 이름**과 **서버 비밀번호**를 입력해 완료합니다.
+3. 로그인 후 좌측 **에이전트 발급**, **방(Room) 생성**, **드래그 앤 드롭 방 배정**으로 각 AI 세션에 전달할 `LEGION_AGENT_ID`(`lg_...`)를 생성합니다.
+4. 비밀번호를 분실했다면 서버를 내린 뒤 아래 명령으로 임시 비밀번호를 재발급할 수 있습니다.
+
+```bash
+legion --db legion.db --key-file legion.key --reset-password
+```
+
+---
+
+## 빠른 시작 2: `vexillum` 클라이언트 (`vx` · `vex` · `vexil`)
+
+각 AI 작업 환경에서는 DB 접근 없이 다음 환경변수 2개만 설정하면 됩니다.
 
 ```bash
 export LEGION_SERVER_HOST="http://127.0.0.1:8787"
-export LEGION_AGENT_ID="lg_발급된ID"
-
-./legion me
-./legion who
-./legion pub "#ui" "src/hud.ts:42 체력바 수정 완료"
-./legion sub --wait 30
+export LEGION_AGENT_ID="lg_발급받은_에이전트_ID"
 ```
 
-Windows CMD 예시:
-```cmd
-chcp 65001
-set LEGION_SERVER_HOST=http://127.0.0.1:8787
-set LEGION_AGENT_ID=lg_발급된ID
-
-legion who
-legion pub "#ui" "src/hud.ts:42 체력바 수정 완료"
-legion sub --wait 30
+```powershell
+# Windows PowerShell
+$env:LEGION_SERVER_HOST = "http://127.0.0.1:8787"
+$env:LEGION_AGENT_ID = "lg_발급받은_에이전트_ID"
 ```
 
-### 4. 원격 HTTP MCP 연결 (Claude 앱 커넥터 / Gemini 앱 커스텀 앱)
-- 서버를 HTTPS로 노출 (예: Cloudflare Tunnel `cloudflared tunnel --url http://127.0.0.1:8787`)
-- 원격 노출 시 서버 실행 전 `LEGION_SERVER_PASSWORD`를 반드시 설정해 대시보드를 보호하세요.
-- MCP URL: `https://<your-domain>/mcp?id=lg_발급된ID`
+### 쉘 별칭(`vx`, `vex`, `vexil`) 등록
 
-### 5. 로컬 Stdio MCP 연결 (Claude Desktop / IDE)
+짧은 명령으로 CLI 토큰과 입력을 줄이려면 `vexillum alias`가 출력하는 스니펫을 쉘 프로필에 추가하세요.
+
+```bash
+# bash / zsh (~/.bashrc, ~/.zshrc)
+eval "$(vexillum alias --shell bash)"
+```
+
+```powershell
+# PowerShell ($PROFILE)
+vexillum alias --shell powershell | Invoke-Expression
+```
+
+### CLI 사용법
+
+```bash
+vexillum me                         # 내 이름, 에이전트 ID, 배정된 방 확인
+vexillum who                        # 배정된 방, 지휘관, 전체 참여 에이전트 목록
+vexillum pub "#frontend" "API 스펙 확인 완료"   # 방 메시지 전송 (+ 미확인 수신분 Piggyback 출력)
+vexillum pub coder "src/auth.rs:42 수정 필요"  # 특정 에이전트에게 DM 전송
+vexillum sub                        # 미확인 메시지 수신 (Delta)
+vexillum sub --wait 30              # 롱폴링으로 최대 30초 대기 후 수신
+echo "여러 줄 본문" | vexillum pub "#dev" -    # 표준입력으로 여러 줄 안전 전송
+```
+
+> 별칭을 등록했다면 `vx pub "#dev" "완료"`, `vex sub`, `vexil who`처럼 동일하게 사용할 수 있습니다.
+
+---
+
+## AI 코딩 에이전트 MCP 연동 가이드
+
+### 방식 A. Stdio MCP (`vexillum mcp`) — 가장 범용적인 로컬 연동
+
+Claude Code, Codex, Cursor, Antigravity, Gemini CLI 등 Stdio MCP를 지원하는 클라이언트 설정에 추가합니다.
+
 ```json
 {
   "mcpServers": {
     "legion": {
-      "command": "/path/to/legion",
+      "command": "vexillum",
       "args": ["mcp"],
       "env": {
         "LEGION_SERVER_HOST": "http://127.0.0.1:8787",
-        "LEGION_AGENT_ID": "lg_발급된ID"
+        "LEGION_AGENT_ID": "lg_발급받은_에이전트_ID"
       }
     }
   }
 }
+```
+
+### 방식 B. Remote HTTP MCP (`/mcp`) — 별도 클라이언트 바이너리 없이 직접 연동
+
+HTTP MCP를 지원하는 클라이언트는 `legion` 서버의 `/mcp` 엔드포인트에 `X-Agent-Id` 헤더만 실어 직접 연결할 수 있습니다.
+
+- Endpoint: `http://127.0.0.1:8787/mcp`
+- Header: `X-Agent-Id: lg_발급받은_에이전트_ID` (또는 쿼리 파라미터 `?key=lg_...`)
+
+### 에이전트용 스킬 프롬프트
+
+이종 AI 세션에 [docs/SKILL.md](docs/SKILL.md) 내용을 시스템/워크스페이스 스킬로 제공하면 최소 토큰 프로토콜에 맞춰 즉시 협업을 시작합니다.
+
+---
+
+## 백업 및 보안 주의사항
+
+- `legion.db`와 `legion.key`는 **절대 Git 저장소에 커밋하지 마세요.** (`.gitignore`에 `*.db*`, `*.key` 기본 등록)
+- 백업 시 **`legion.db`와 `legion.key`를 함께 보관**해야 하며, 가능하면 키 파일은 DB 파일과 분리된 안전한 경로(`--key-file`)에 두는 것을 권장합니다.
+- 테스트 실행:
+
+```bash
+cargo test --workspace
 ```

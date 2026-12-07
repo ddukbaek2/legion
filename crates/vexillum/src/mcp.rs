@@ -1,9 +1,37 @@
-use crate::broker::mcp_tools_schema;
 use crate::cli::ClientConfig;
 use serde_json::{json, Value};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
-/// Local Stdio MCP server bridge (`legion mcp`) using only LEGION_AGENT_ID.
+pub fn mcp_tools_schema() -> Value {
+    json!({
+        "tools": [
+            {
+                "name": "pub",
+                "description": "Send msg to session ID or #room. Returns unread inbox.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "to": { "type": "string", "description": "Target ID or #room" },
+                        "msg": { "type": "string", "description": "Compact 1-line message" }
+                    },
+                    "required": ["to", "msg"]
+                }
+            },
+            {
+                "name": "sub",
+                "description": "Read unread msgs for my ID & assigned rooms.",
+                "inputSchema": { "type": "object", "properties": {} }
+            },
+            {
+                "name": "who",
+                "description": "Show my assigned rooms & all sessions.",
+                "inputSchema": { "type": "object", "properties": {} }
+            }
+        ]
+    })
+}
+
+/// Local Stdio MCP server bridge (`vexillum mcp`) using only LEGION_AGENT_ID.
 pub async fn run_stdio_mcp(client_config: ClientConfig) -> Result<(), Box<dyn std::error::Error>> {
     let stdin = tokio::io::stdin();
     let mut stdout = tokio::io::stdout();
@@ -31,7 +59,7 @@ pub async fn run_stdio_mcp(client_config: ClientConfig) -> Result<(), Box<dyn st
             "initialize" => json!({
                 "protocolVersion": "2024-11-05",
                 "capabilities": { "tools": {} },
-                "serverInfo": { "name": "legion", "version": env!("CARGO_PKG_VERSION") }
+                "serverInfo": { "name": "vexillum", "version": env!("CARGO_PKG_VERSION") }
             }),
             "tools/list" => mcp_tools_schema(),
             "tools/call" => {
@@ -91,4 +119,21 @@ pub async fn run_stdio_mcp(client_config: ClientConfig) -> Result<(), Box<dyn st
     }
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_mcp_tools_schema_compact() {
+        let schema = mcp_tools_schema();
+        let tools = schema["tools"].as_array().unwrap();
+        assert_eq!(tools.len(), 3);
+        let names: Vec<&str> = tools
+            .iter()
+            .map(|tool| tool["name"].as_str().unwrap())
+            .collect();
+        assert_eq!(names, vec!["pub", "sub", "who"]);
+    }
 }
