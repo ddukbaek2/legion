@@ -32,7 +32,7 @@ pub async fn run_stdio_mcp(cfg: ClientConfig) -> Result<(), Box<dyn std::error::
             "initialize" => json!({
                 "protocolVersion": "2024-11-05",
                 "capabilities": { "tools": {} },
-                "serverInfo": { "name": "legion", "version": "0.1.0" }
+                "serverInfo": { "name": "legion", "version": env!("CARGO_PKG_VERSION") }
             }),
             "tools/list" => mcp_tools_schema(),
             "tools/call" => {

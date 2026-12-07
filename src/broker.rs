@@ -304,7 +304,7 @@ async fn api_mcp(
         "initialize" => json!({
             "protocolVersion": "2024-11-05",
             "capabilities": { "tools": {} },
-            "serverInfo": { "name": "legion", "version": "0.1.0" }
+            "serverInfo": { "name": "legion", "version": env!("CARGO_PKG_VERSION") }
         }),
         "notifications/initialized" => return (StatusCode::ACCEPTED, Json(json!({}))),
         "tools/list" => mcp_tools_schema(),
