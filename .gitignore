@@ -1,0 +1,9 @@
+/target
+*.db
+*.db-shm
+*.db-wal
+*.db-journal
+.vscode/
+.env
+.DS_Store
+Thumbs.db
