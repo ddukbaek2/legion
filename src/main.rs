@@ -21,6 +21,10 @@ struct Cli {
     #[arg(long = "server-password", env = "LEGION_SERVER_PASSWORD")]
     server_password: Option<String>,
 
+    /// Human commander / dashboard user ID (default: human)
+    #[arg(long = "server-user", env = "LEGION_SERVER_USER")]
+    server_user: Option<String>,
+
     #[command(subcommand)]
     command: Commands,
 }
@@ -64,7 +68,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     match parsed_arguments.command {
         Commands::Serve { bind, db } => {
-            broker::run_server(&bind, &db, parsed_arguments.server_password).await?;
+            broker::run_server(
+                &bind,
+                &db,
+                parsed_arguments.server_password,
+                parsed_arguments.server_user,
+            )
+            .await?;
         }
         Commands::Mcp => {
             mcp::run_stdio_mcp(client_config).await?;

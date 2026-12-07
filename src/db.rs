@@ -111,6 +111,10 @@ impl Store {
                  FOREIGN KEY (room_name) REFERENCES rooms(name) ON DELETE CASCADE,
                  FOREIGN KEY (session_id) REFERENCES sessions(id) ON DELETE CASCADE
              );
+             CREATE TABLE IF NOT EXISTS settings (
+                 key TEXT PRIMARY KEY,
+                 value TEXT NOT NULL
+             );
              CREATE TABLE IF NOT EXISTS messages (
                  id INTEGER PRIMARY KEY AUTOINCREMENT,
                  sender TEXT NOT NULL,
@@ -187,6 +191,10 @@ impl Store {
                  PRIMARY KEY (room_name, session_id),
                  FOREIGN KEY (room_name) REFERENCES rooms(name) ON DELETE CASCADE,
                  FOREIGN KEY (session_id) REFERENCES sessions(id) ON DELETE CASCADE
+             );
+             CREATE TABLE IF NOT EXISTS settings (
+                 key TEXT PRIMARY KEY,
+                 value TEXT NOT NULL
              );
              CREATE TABLE IF NOT EXISTS messages (
                  id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -652,6 +660,37 @@ impl Store {
         let collected: rusqlite::Result<Vec<MessageRecord>> = rows.collect();
         Ok(collected?)
     }
+
+    pub fn get_server_user(&self) -> StoreResult<String> {
+        let connection = self.connection.lock().unwrap();
+        let stored: Option<String> = connection
+            .query_row(
+                "SELECT value FROM settings WHERE key = 'server_user'",
+                [],
+                |row| row.get(0),
+            )
+            .ok();
+        match stored {
+            Some(value) if !value.trim().is_empty() => Ok(value),
+            _ => Ok("human".to_string()),
+        }
+    }
+
+    pub fn set_server_user(&self, raw_user: &str) -> StoreResult<String> {
+        let trimmed_user = raw_user.trim();
+        if trimmed_user.is_empty() {
+            return Err(StoreError::Validation(
+                "server user cannot be empty".to_string(),
+            ));
+        }
+        let connection = self.connection.lock().unwrap();
+        connection.execute(
+            "INSERT INTO settings (key, value) VALUES ('server_user', ?1)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            params![trimmed_user],
+        )?;
+        Ok(trimmed_user.to_string())
+    }
 }
 
 fn generate_api_key() -> String {
@@ -921,5 +960,20 @@ mod tests {
         let logs = store.recent_logs(10, 0).unwrap();
         assert_eq!(logs[0].sender, "claude_hud");
         assert_eq!(logs[1].target, "claude_hud");
+    }
+
+    #[test]
+    fn test_server_user_setting() {
+        let store = Store::open(":memory:").unwrap();
+        assert_eq!(store.get_server_user().unwrap(), "human");
+
+        assert!(matches!(
+            store.set_server_user("   ").unwrap_err(),
+            StoreError::Validation(_)
+        ));
+
+        let updated = store.set_server_user("  바닐라펀치  ").unwrap();
+        assert_eq!(updated, "바닐라펀치");
+        assert_eq!(store.get_server_user().unwrap(), "바닐라펀치");
     }
 }

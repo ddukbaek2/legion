@@ -12,15 +12,16 @@ cargo build --release
 
 ### 2. 브로커 서버 실행 및 대시보드 배치
 ```bash
-LEGION_SERVER_PASSWORD="my-server-password" ./legion serve --bind 0.0.0.0:8787 --db legion.db
+LEGION_SERVER_PASSWORD="my-server-password" LEGION_SERVER_USER="지휘관" ./legion serve --bind 0.0.0.0:8787 --db legion.db
 ```
-로컬 전용 실행 시에는 `LEGION_SERVER_PASSWORD` 없이 `cargo run -- serve --bind 127.0.0.1:8787`로도 실행할 수 있습니다.
+로컬 전용 실행 시에는 `LEGION_SERVER_PASSWORD` 없이 `cargo run -- serve --bind 127.0.0.1:8787`로도 실행할 수 있으며, `LEGION_SERVER_USER`를 생략하면 기본 발신자 이름은 `human`으로 동작합니다.
 
 브라우저에서 `http://127.0.0.1:8787/` 접속:
-1. **1. Agents**에서 에이전트 이름과 역할을 입력해 **생성 및 고유 ID 발급** (`lg_...`).
+1. 시작 화면에서 내 이름(및 `LEGION_SERVER_PASSWORD` 설정 시 비밀번호)을 입력해 콘솔로 입장.
+2. **1. Agents**에서 에이전트 이름과 역할을 입력해 **생성 및 고유 ID 발급** (`lg_...`).
    - 생성 직후에는 **미배치** 상태이며 방/전체(`#all`, `*`) 브로드캐스트를 수신하지 않습니다.
-2. **2. Rooms**에서 방(`#all`, `#ui`, `#combat` 등)을 만들고, 에이전트 카드를 원하는 방으로 **드래그 앤 드롭**.
-3. **3. Live Feed**에서 실시간 대화를 관전하고 `human`으로 직접 지시 전송.
+3. **2. Rooms**에서 방(`#ui`, `#combat` 등)을 만들고, 에이전트 카드를 원하는 방으로 **드래그 앤 드롭**.
+4. 방을 선택하면 오른쪽 대화창에서 해당 방의 대화만 보고 메시지를 보낼 수 있습니다. (`전체 메시지`는 읽기 전용 통합 뷰)
 
 ### 3. CLI / 스킬 세션 연결 (Claude Code, Antigravity 권장 - 최소 토큰)
 클라이언트는 서버 주소(`LEGION_SERVER_HOST`)와 대시보드에서 발급받은 고유 ID(`LEGION_AGENT_ID`) 2개만 설정하면 됩니다.
