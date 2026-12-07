@@ -1,0 +1,1186 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>legion — Command Console</title>
+<style>
+  :root { --bg: #0e1017; --card: #161923; --panel: #12151e; --border: #252b3b; --text: #e6e9f2; --muted: #8a93a6; --accent: #6c8cff; --green: #7ee787; --warn: #fbbf24; --danger: #f87171; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--text); height: 100vh; display: flex; flex-direction: column; }
+  .hidden { display: none !important; }
+  input, button { background: #0f1219; color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 7px 10px; font-size: 12px; }
+  button { background: var(--accent); border-color: var(--accent); color: #fff; cursor: pointer; font-weight: 600; }
+  button.ghost { background: transparent; border-color: var(--border); color: var(--muted); }
+  button.secondary { background: transparent; border-color: var(--border); color: var(--text); padding: 2px 6px; font-size: 11px; }
+  button.danger { background: transparent; border-color: var(--danger); color: var(--danger); padding: 2px 6px; font-size: 11px; }
+  .login-screen { flex: 1; display: flex; align-items: center; justify-content: center; padding: 20px; background: radial-gradient(circle at top, #182036 0%, var(--bg) 55%); }
+  .login-card { width: 390px; max-width: 94vw; background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 24px; display: flex; flex-direction: column; gap: 14px; box-shadow: 0 22px 48px rgba(0, 0, 0, 0.55); }
+  .login-card h1 { margin: 0; font-size: 17px; letter-spacing: 0.4px; }
+  .mode-badge { display: inline-block; align-self: flex-start; font-size: 11px; padding: 3px 8px; border-radius: 999px; background: #1e263b; color: #93c5fd; border: 1px solid #2b3859; }
+  .mode-badge.protected { background: rgba(251, 191, 36, 0.14); color: var(--warn); border-color: rgba(251, 191, 36, 0.45); }
+  .field-group { display: flex; flex-direction: column; gap: 5px; }
+  .field-group label { font-size: 11px; color: var(--muted); }
+  .login-error { display: none; font-size: 12px; color: #fecaca; background: rgba(248, 113, 113, 0.14); border: 1px solid var(--danger); border-radius: 6px; padding: 8px 10px; }
+  .login-error.visible { display: block; }
+  .app-screen { flex: 1; display: flex; flex-direction: column; height: 100vh; overflow: hidden; }
+  header { padding: 10px 16px; border-bottom: 1px solid var(--border); display: flex; gap: 12px; align-items: center; justify-content: space-between; background: var(--card); }
+  header h1 { margin: 0; font-size: 15px; letter-spacing: 0.5px; }
+  .row { display: flex; gap: 8px; align-items: center; }
+  .user-pill { background: #1a2133; border: 1px solid #2d3857; color: #fde68a; padding: 5px 10px; border-radius: 999px; font-size: 12px; font-weight: 600; cursor: pointer; }
+  .user-pill:hover { border-color: var(--accent); }
+  .password-pill { background: #151c2b; border: 1px solid var(--border); color: #cbd5e1; padding: 5px 10px; border-radius: 999px; font-size: 12px; font-weight: 600; cursor: pointer; }
+  .password-pill:hover { border-color: var(--accent); }
+  .status-banner { display: none; padding: 7px 16px; background: rgba(248, 113, 113, 0.14); border-bottom: 1px solid var(--danger); color: #fecaca; font-size: 12px; }
+  .status-banner.visible { display: block; }
+  main { flex: 1; display: grid; grid-template-columns: 285px 300px 1fr; overflow: hidden; }
+  aside { border-right: 1px solid var(--border); padding: 12px; overflow-y: auto; background: var(--panel); display: flex; flex-direction: column; gap: 10px; }
+  h2 { margin: 0; font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.6px; }
+  .card { padding: 9px; border: 1px solid var(--border); border-radius: 8px; background: var(--card); font-size: 12px; }
+  .session-card { cursor: grab; }
+  .session-card:active { cursor: grabbing; opacity: 0.7; }
+  .session-head { display: flex; justify-content: space-between; align-items: center; gap: 6px; }
+  .session-actions { display: flex; gap: 4px; align-items: center; flex-shrink: 0; }
+  .session-id { font-weight: 700; color: #9db4ff; word-break: break-word; }
+  .agent-rooms { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 5px; }
+  .room-pill { background: #1e293b; color: #93c5fd; padding: 2px 6px; border-radius: 10px; font-size: 10px; }
+  .badge-unassigned { background: rgba(251, 191, 36, 0.14); border: 1px solid rgba(251, 191, 36, 0.55); color: var(--warn); padding: 2px 6px; border-radius: 10px; font-size: 10px; font-weight: 600; }
+  .key-box { margin-top: 6px; font-family: ui-monospace, monospace; font-size: 11px; background: #0b0d13; padding: 4px 6px; border-radius: 4px; display: flex; justify-content: space-between; align-items: center; color: #cbd5e1; }
+  .view-card { cursor: pointer; border: 1px solid var(--border); transition: border-color 0.15s, background 0.15s; }
+  .view-card.selected { border-color: var(--accent); background: #182036; }
+  .view-tag { font-size: 10px; color: var(--muted); border: 1px solid var(--border); padding: 1px 6px; border-radius: 10px; }
+  .section-divider { font-size: 10px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.6px; margin-top: 2px; padding-top: 6px; border-top: 1px solid var(--border); }
+  .room-card { cursor: pointer; border: 1px dashed var(--border); transition: border-color 0.15s, background 0.15s; }
+  .room-card.selected { border-style: solid; border-color: var(--accent); background: #182036; }
+  .room-card.drag-over { border-color: var(--green); background: #172726; }
+  .members { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 8px; }
+  .chip { background: #1e263b; color: #c7d2fe; padding: 3px 7px; border-radius: 12px; font-size: 11px; display: inline-flex; align-items: center; gap: 5px; }
+  .chip button.remove-member { background: transparent; border: none; padding: 0 2px; cursor: pointer; color: var(--danger); font-weight: 700; font-size: 12px; line-height: 1; }
+  .feed { display: flex; flex-direction: column; overflow: hidden; }
+  .feed-header { padding: 9px 16px; border-bottom: 1px solid var(--border); background: #11141c; display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+  .feed-title { font-size: 13px; font-weight: 700; color: var(--text); }
+  .feed-subtitle { font-size: 11px; color: var(--muted); }
+  #logs { flex: 1; overflow-y: auto; padding: 12px 16px; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 13px; line-height: 1.5; }
+  .msg { padding: 5px 8px; border-bottom: 1px solid #1b1f2b; display: flex; gap: 10px; }
+  .msg .num { color: var(--muted); min-width: 38px; }
+  .msg .route { color: var(--green); min-width: 170px; font-weight: 600; }
+  .msg.from-user .route { color: var(--warn); }
+  .msg .body { white-space: pre-wrap; word-break: break-word; flex: 1; }
+  .msg .time { color: var(--muted); font-size: 11px; }
+  form.composer { display: flex; gap: 8px; padding: 10px 14px; border-top: 1px solid var(--border); background: var(--card); }
+  form.composer input[name="payload"] { flex: 1; }
+  .hint { font-size: 11px; color: var(--muted); line-height: 1.45; }
+  .modal-backdrop { display: none; position: fixed; inset: 0; background: rgba(7, 9, 14, 0.72); align-items: center; justify-content: center; z-index: 50; }
+  .modal-backdrop.open { display: flex; }
+  .modal-card { width: 360px; max-width: 92vw; background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 16px; display: flex; flex-direction: column; gap: 10px; box-shadow: 0 18px 40px rgba(0, 0, 0, 0.5); }
+  .modal-card h3 { margin: 0; font-size: 14px; }
+  .modal-field { display: flex; flex-direction: column; gap: 4px; }
+  .modal-field label { font-size: 11px; color: var(--muted); }
+  .modal-readonly { font-family: ui-monospace, monospace; font-size: 11px; background: #0b0d13; border: 1px solid var(--border); border-radius: 6px; padding: 6px 8px; color: #cbd5e1; }
+  .modal-actions { display: flex; justify-content: flex-end; gap: 6px; margin-top: 4px; }
+</style>
+</head>
+<body>
+<section id="loginScreen" class="login-screen hidden">
+  <form id="loginForm" class="login-card">
+    <h1>LEGION // Command Console</h1>
+    <div id="loginModeBadge" class="mode-badge">서버 상태 확인 중...</div>
+
+    <div id="setupUserGroup" class="field-group hidden">
+      <label for="setupUserName">내 이름 (지휘관 ID · LEGION_SERVER_USER)</label>
+      <input id="setupUserName" placeholder="예: 바닐라펀치" />
+    </div>
+
+    <div class="field-group">
+      <label id="loginPasswordLabel" for="loginPassword">서버 비밀번호</label>
+      <input id="loginPassword" type="password" placeholder="비밀번호 입력" required />
+    </div>
+
+    <div id="setupConfirmGroup" class="field-group hidden">
+      <label for="setupPasswordConfirm">비밀번호 확인</label>
+      <input id="setupPasswordConfirm" type="password" placeholder="비밀번호 다시 입력" />
+    </div>
+
+    <div id="loginHint" class="hint hidden">비밀번호를 잊은 경우 서버를 <code>legion --reset-password</code> 옵션으로 실행해 임시 랜덤 비밀번호를 발급받을 수 있습니다.</div>
+    <div id="loginError" class="login-error" role="alert"></div>
+    <button id="loginSubmitBtn" type="submit">콘솔 입장</button>
+  </form>
+</section>
+
+<div id="appScreen" class="app-screen hidden">
+  <header>
+    <h1>LEGION // Command Console</h1>
+    <div class="row">
+      <button id="userBadgeBtn" type="button" class="user-pill" title="클릭하여 내 이름 변경">👤 <span id="userBadgeName">human</span></button>
+      <button id="passwordBadgeBtn" type="button" class="password-pill" title="클릭하여 서버 비밀번호 변경">🔒 비밀번호 변경</button>
+      <input id="filter" type="text" placeholder="로그 필터 (ID / #방)" style="width:170px;" />
+      <button id="logoutBtn" type="button" class="ghost">잠금 / 나가기</button>
+    </div>
+  </header>
+  <div id="statusBanner" class="status-banner" role="alert"></div>
+  <main>
+    <!-- 1. Agents Panel (Create + Issue LEGION_AGENT_ID + Edit + Draggable Cards) -->
+    <aside>
+      <h2>1. Agents (생성 · 수정 · 드래그)</h2>
+      <form id="addSessionForm" class="card" style="display:flex;flex-direction:column;gap:6px;">
+        <input name="id" placeholder="에이전트 이름 (예: claude_ui)" required />
+        <input name="role" placeholder="역할 (예: UI, 서버, 기획)" />
+        <button type="submit">+ 에이전트 생성 및 ID 발급</button>
+      </form>
+      <div class="hint">생성 직후에는 미배치 상태이며 전체 메시지도 수신하지 않습니다. 오른쪽 방으로 드래그해 배치하세요.</div>
+      <div id="sessions" style="display:flex;flex-direction:column;gap:8px;"></div>
+    </aside>
+
+    <!-- 2. Rooms Panel (All Messages view + Room List + Drop Zones) -->
+    <aside>
+      <h2>2. Rooms (전체 보기 · 방 선택 &amp; 드롭존)</h2>
+      <div id="allMessagesItem" class="card view-card selected">
+        <div class="session-head">
+          <strong>전체 메시지</strong>
+          <span class="view-tag">통합 보기</span>
+        </div>
+        <div class="hint" style="margin-top:4px;">방 아님 · 모든 방과 DM 대화를 함께 표시</div>
+      </div>
+      <form id="addRoomForm" class="card" style="display:flex;flex-direction:column;gap:6px;">
+        <input name="name" placeholder="방 이름 (예: #ui, #combat)" required />
+        <input name="description" placeholder="설명 (선택)" />
+        <button type="submit">+ 방 만들기</button>
+      </form>
+      <div class="section-divider">방 목록 (클릭하여 대화 필터)</div>
+      <div id="rooms" style="display:flex;flex-direction:column;gap:8px;"></div>
+    </aside>
+
+    <!-- 3. Live Feed & Room Composer -->
+    <section class="feed">
+      <div class="feed-header">
+        <span id="feedTitle" class="feed-title">전체 메시지</span>
+        <span id="feedSubtitle" class="feed-subtitle">모든 방과 DM 대화를 표시 중입니다 (읽기 전용).</span>
+      </div>
+      <div id="logs"></div>
+      <form class="composer hidden" id="sendForm">
+        <input id="composerPayload" name="payload" placeholder="방에 메시지 입력..." required />
+        <button type="submit">전송</button>
+      </form>
+    </section>
+  </main>
+</div>
+
+<div id="editAgentModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="editModalTitle">
+  <form id="editAgentForm" class="modal-card">
+    <h3 id="editModalTitle">에이전트 정보 수정</h3>
+    <div class="modal-field">
+      <label for="editAgentName">에이전트 이름</label>
+      <input id="editAgentName" name="id" required />
+    </div>
+    <div class="modal-field">
+      <label for="editAgentRole">역할</label>
+      <input id="editAgentRole" name="role" placeholder="역할 (예: UI, 서버, 기획)" />
+    </div>
+    <div class="modal-field">
+      <label>LEGION_AGENT_ID (유지됨)</label>
+      <div id="editAgentKeyPreview" class="modal-readonly"></div>
+    </div>
+    <div class="modal-actions">
+      <button id="cancelEditBtn" type="button" class="ghost">취소</button>
+      <button type="submit">저장</button>
+    </div>
+  </form>
+</div>
+
+<div id="editUserModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="editUserModalTitle">
+  <form id="editUserForm" class="modal-card">
+    <h3 id="editUserModalTitle">내 이름 변경 (LEGION_SERVER_USER)</h3>
+    <div class="modal-field">
+      <label for="editUserNameInput">지휘관 / 사용자 이름</label>
+      <input id="editUserNameInput" name="user" required />
+    </div>
+    <div class="modal-actions">
+      <button id="cancelUserEditBtn" type="button" class="ghost">취소</button>
+      <button type="submit">저장</button>
+    </div>
+  </form>
+</div>
+
+<div id="editPasswordModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="editPasswordModalTitle">
+  <form id="editPasswordForm" class="modal-card">
+    <h3 id="editPasswordModalTitle">서버 비밀번호 변경</h3>
+    <div id="passwordEnvNotice" class="hint hidden">현재 <code>LEGION_SERVER_PASSWORD</code> 환경변수로 비밀번호가 고정되어 있어 대시보드에서 변경할 수 없습니다.</div>
+    <div id="passwordEditableFields" style="display:flex;flex-direction:column;gap:10px;">
+      <div class="modal-field">
+        <label for="currentPasswordInput">현재 비밀번호</label>
+        <input id="currentPasswordInput" type="password" placeholder="현재 비밀번호 입력" />
+      </div>
+      <div class="modal-field">
+        <label for="newPasswordInput">새 비밀번호</label>
+        <input id="newPasswordInput" type="password" placeholder="새 비밀번호 입력" />
+      </div>
+      <div class="modal-field">
+        <label for="confirmNewPasswordInput">새 비밀번호 확인</label>
+        <input id="confirmNewPasswordInput" type="password" placeholder="새 비밀번호 다시 입력" />
+      </div>
+    </div>
+    <div id="passwordModalError" class="login-error" role="alert"></div>
+    <div class="modal-actions">
+      <button id="cancelPasswordEditBtn" type="button" class="ghost">닫기</button>
+      <button id="savePasswordBtn" type="submit">변경 저장</button>
+    </div>
+  </form>
+</div>
+
+<script>
+  let lastId = 0;
+  let allLogs = [];
+  let cachedSessions = [];
+  let cachedRooms = [];
+  let selectedRoom = null;
+  let editingOriginalId = null;
+  let isDragging = false;
+  let lastSessionsJson = '';
+  let lastRoomsJson = '';
+  let currentServerPassword = '';
+  let currentServerUser = 'human';
+  let setupRequired = false;
+  let passwordFromEnv = false;
+  let pollTimer = null;
+
+  const loginScreen = document.getElementById('loginScreen');
+  const appScreen = document.getElementById('appScreen');
+  const loginForm = document.getElementById('loginForm');
+  const loginModeBadge = document.getElementById('loginModeBadge');
+  const setupUserGroup = document.getElementById('setupUserGroup');
+  const setupUserNameInput = document.getElementById('setupUserName');
+  const loginPasswordLabel = document.getElementById('loginPasswordLabel');
+  const loginPasswordInput = document.getElementById('loginPassword');
+  const setupConfirmGroup = document.getElementById('setupConfirmGroup');
+  const setupPasswordConfirmInput = document.getElementById('setupPasswordConfirm');
+  const loginHint = document.getElementById('loginHint');
+  const loginErrorEl = document.getElementById('loginError');
+  const loginSubmitBtn = document.getElementById('loginSubmitBtn');
+
+  const userBadgeBtn = document.getElementById('userBadgeBtn');
+  const userBadgeName = document.getElementById('userBadgeName');
+  const passwordBadgeBtn = document.getElementById('passwordBadgeBtn');
+  const logoutBtn = document.getElementById('logoutBtn');
+  const filterInput = document.getElementById('filter');
+  const logsEl = document.getElementById('logs');
+  const sessionsEl = document.getElementById('sessions');
+  const roomsEl = document.getElementById('rooms');
+  const allMessagesItem = document.getElementById('allMessagesItem');
+  const feedTitleEl = document.getElementById('feedTitle');
+  const feedSubtitleEl = document.getElementById('feedSubtitle');
+  const sendForm = document.getElementById('sendForm');
+  const composerPayloadInput = document.getElementById('composerPayload');
+  const statusBanner = document.getElementById('statusBanner');
+
+  const editAgentModal = document.getElementById('editAgentModal');
+  const editAgentForm = document.getElementById('editAgentForm');
+  const editAgentNameInput = document.getElementById('editAgentName');
+  const editAgentRoleInput = document.getElementById('editAgentRole');
+  const editAgentKeyPreview = document.getElementById('editAgentKeyPreview');
+
+  const editUserModal = document.getElementById('editUserModal');
+  const editUserForm = document.getElementById('editUserForm');
+  const editUserNameInput = document.getElementById('editUserNameInput');
+
+  const editPasswordModal = document.getElementById('editPasswordModal');
+  const editPasswordForm = document.getElementById('editPasswordForm');
+  const passwordEnvNotice = document.getElementById('passwordEnvNotice');
+  const passwordEditableFields = document.getElementById('passwordEditableFields');
+  const currentPasswordInput = document.getElementById('currentPasswordInput');
+  const newPasswordInput = document.getElementById('newPasswordInput');
+  const confirmNewPasswordInput = document.getElementById('confirmNewPasswordInput');
+  const passwordModalError = document.getElementById('passwordModalError');
+  const savePasswordBtn = document.getElementById('savePasswordBtn');
+
+  function showLoginError(message) {
+    loginErrorEl.textContent = message;
+    loginErrorEl.classList.add('visible');
+  }
+
+  function clearLoginError() {
+    loginErrorEl.textContent = '';
+    loginErrorEl.classList.remove('visible');
+  }
+
+  function showPasswordModalError(message) {
+    passwordModalError.textContent = message;
+    passwordModalError.classList.add('visible');
+  }
+
+  function clearPasswordModalError() {
+    passwordModalError.textContent = '';
+    passwordModalError.classList.remove('visible');
+  }
+
+  function showStatusError(message) {
+    statusBanner.textContent = message;
+    statusBanner.classList.add('visible');
+  }
+
+  function clearStatusError() {
+    statusBanner.textContent = '';
+    statusBanner.classList.remove('visible');
+  }
+
+  function buildHeaders(passwordOverride) {
+    const headersMap = { 'Content-Type': 'application/json' };
+    const passwordValue = passwordOverride !== undefined ? passwordOverride : currentServerPassword;
+    if (passwordValue) {
+      headersMap['Authorization'] = 'Bearer ' + passwordValue;
+    }
+    return headersMap;
+  }
+
+  function escapeHtml(text) {
+    return String(text).replace(/[&<>"']/g, (character) => ({
+      '&': '&amp;',
+      '<': '&lt;',
+      '>': '&gt;',
+      '"': '&quot;',
+      "'": '&#39;'
+    }[character]));
+  }
+
+  function formatLocalTime(isoText) {
+    if (!isoText) {
+      return '';
+    }
+    const parsedDate = new Date(isoText);
+    if (Number.isNaN(parsedDate.getTime())) {
+      return isoText.slice(11, 19);
+    }
+    return parsedDate.toLocaleTimeString('ko-KR', {
+      hour12: false,
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit'
+    });
+  }
+
+  function updateUserUi(userName) {
+    currentServerUser = userName || 'human';
+    userBadgeName.textContent = currentServerUser;
+    if (selectedRoom !== null) {
+      composerPayloadInput.placeholder = selectedRoom + ' 방에 지시 보내기... (' + currentServerUser + ')';
+    }
+  }
+
+  function updateComposerVisibility() {
+    if (selectedRoom === null) {
+      sendForm.classList.add('hidden');
+      return;
+    }
+    sendForm.classList.remove('hidden');
+    composerPayloadInput.placeholder = selectedRoom + ' 방에 지시 보내기... (' + currentServerUser + ')';
+  }
+
+  function selectRoomView(roomName) {
+    selectedRoom = roomName;
+    if (selectedRoom === null) {
+      allMessagesItem.classList.add('selected');
+    }
+    else {
+      allMessagesItem.classList.remove('selected');
+    }
+    updateComposerVisibility();
+    renderRooms(cachedRooms);
+    updateFeedHeader();
+    renderLogs();
+  }
+
+  function updateFeedHeader() {
+    if (selectedRoom === null) {
+      feedTitleEl.textContent = '전체 메시지';
+      feedSubtitleEl.textContent = '모든 방과 DM 대화를 표시 중입니다 (읽기 전용).';
+      return;
+    }
+    feedTitleEl.textContent = selectedRoom;
+    const roomInfo = cachedRooms.find((room) => room.name === selectedRoom);
+    if (!roomInfo) {
+      feedSubtitleEl.textContent = '선택된 방의 대화만 표시 중입니다.';
+      return;
+    }
+    const membersText = roomInfo.members.length
+      ? '참여 에이전트: ' + roomInfo.members.join(', ')
+      : '배정된 에이전트 없음';
+    if (roomInfo.description) {
+      feedSubtitleEl.textContent = roomInfo.description + ' · ' + membersText;
+    }
+    else {
+      feedSubtitleEl.textContent = membersText;
+    }
+  }
+
+  function showLoginScreen() {
+    if (pollTimer !== null) {
+      clearInterval(pollTimer);
+      pollTimer = null;
+    }
+    appScreen.classList.add('hidden');
+    loginScreen.classList.remove('hidden');
+    clearLoginError();
+
+    if (setupRequired) {
+      loginModeBadge.textContent = '최초 관리자 설정';
+      loginModeBadge.classList.remove('protected');
+      setupUserGroup.classList.remove('hidden');
+      setupUserNameInput.required = true;
+      setupConfirmGroup.classList.remove('hidden');
+      setupPasswordConfirmInput.required = true;
+      loginPasswordLabel.textContent = '서버 비밀번호 생성';
+      loginPasswordInput.placeholder = '사용할 비밀번호 입력';
+      loginHint.classList.add('hidden');
+      loginSubmitBtn.textContent = '설정 완료 및 입장';
+      setupUserNameInput.focus();
+    }
+    else {
+      loginModeBadge.textContent = '비밀번호 보호 모드';
+      loginModeBadge.classList.add('protected');
+      setupUserGroup.classList.add('hidden');
+      setupUserNameInput.required = false;
+      setupConfirmGroup.classList.add('hidden');
+      setupPasswordConfirmInput.required = false;
+      loginPasswordLabel.textContent = '서버 비밀번호';
+      loginPasswordInput.placeholder = '비밀번호 입력';
+      loginHint.classList.remove('hidden');
+      loginSubmitBtn.textContent = '콘솔 입장';
+      loginPasswordInput.focus();
+    }
+  }
+
+  function enterApp() {
+    loginScreen.classList.add('hidden');
+    appScreen.classList.remove('hidden');
+    clearStatusError();
+    updateComposerVisibility();
+    refreshAll();
+    if (pollTimer !== null) {
+      clearInterval(pollTimer);
+    }
+    pollTimer = setInterval(refreshAll, 2000);
+  }
+
+  async function lockDashboard(reasonMessage) {
+    sessionStorage.removeItem('legion_entered');
+    sessionStorage.removeItem('legion_server_password');
+    currentServerPassword = '';
+    loginPasswordInput.value = '';
+    setupPasswordConfirmInput.value = '';
+    lastId = 0;
+    allLogs = [];
+    cachedSessions = [];
+    cachedRooms = [];
+    lastSessionsJson = '';
+    lastRoomsJson = '';
+    selectedRoom = null;
+    allMessagesItem.classList.add('selected');
+
+    try {
+      const statusResponse = await fetch('/api/auth/status');
+      if (statusResponse.ok) {
+        const statusData = await statusResponse.json();
+        setupRequired = Boolean(statusData.setup_required);
+      }
+    }
+    catch (error) {}
+
+    showLoginScreen();
+    if (reasonMessage) {
+      showLoginError(reasonMessage);
+    }
+  }
+
+  async function initializeApp() {
+    try {
+      const statusResponse = await fetch('/api/auth/status');
+      if (statusResponse.ok) {
+        const statusData = await statusResponse.json();
+        setupRequired = Boolean(statusData.setup_required);
+      }
+    }
+    catch (error) {
+      setupRequired = false;
+    }
+
+    const alreadyEntered = sessionStorage.getItem('legion_entered') === '1';
+    const savedPassword = sessionStorage.getItem('legion_server_password') || '';
+    if (!setupRequired && alreadyEntered && savedPassword) {
+      try {
+        const verifyResponse = await fetch('/api/admin/config', {
+          headers: buildHeaders(savedPassword)
+        });
+        if (verifyResponse.ok) {
+          const configData = await verifyResponse.json();
+          currentServerPassword = savedPassword;
+          passwordFromEnv = Boolean(configData.password_from_env);
+          updateUserUi(configData.user);
+          enterApp();
+          return;
+        }
+      }
+      catch (error) {}
+      sessionStorage.removeItem('legion_entered');
+      sessionStorage.removeItem('legion_server_password');
+    }
+
+    showLoginScreen();
+  }
+
+  loginForm.onsubmit = async (event) => {
+    event.preventDefault();
+    clearLoginError();
+
+    if (setupRequired) {
+      const enteredUserName = setupUserNameInput.value.trim();
+      const chosenPassword = loginPasswordInput.value;
+      const confirmedPassword = setupPasswordConfirmInput.value;
+      if (!enteredUserName) {
+        showLoginError('내 이름을 입력하세요.');
+        return;
+      }
+      if (!chosenPassword.trim()) {
+        showLoginError('사용할 비밀번호를 입력하세요.');
+        return;
+      }
+      if (chosenPassword !== confirmedPassword) {
+        showLoginError('비밀번호 확인이 일치하지 않습니다.');
+        return;
+      }
+      try {
+        const setupResponse = await fetch('/api/auth/setup', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ user: enteredUserName, password: chosenPassword })
+        });
+        if (!setupResponse.ok) {
+          const errorData = await setupResponse.json().catch(() => ({}));
+          showLoginError(errorData.error || '초기 설정에 실패했습니다.');
+          return;
+        }
+        const setupData = await setupResponse.json();
+        setupRequired = false;
+        passwordFromEnv = false;
+        currentServerPassword = chosenPassword;
+        updateUserUi(setupData.user);
+        sessionStorage.setItem('legion_entered', '1');
+        sessionStorage.setItem('legion_server_password', chosenPassword);
+        enterApp();
+      }
+      catch (error) {
+        showLoginError('서버와 통신할 수 없습니다.');
+      }
+      return;
+    }
+
+    const candidatePassword = loginPasswordInput.value;
+    if (!candidatePassword) {
+      showLoginError('서버 비밀번호를 입력하세요.');
+      return;
+    }
+
+    try {
+      const configResponse = await fetch('/api/admin/config', {
+        headers: buildHeaders(candidatePassword)
+      });
+      if (configResponse.status === 401) {
+        showLoginError('비밀번호가 일치하지 않습니다.');
+        return;
+      }
+      if (!configResponse.ok) {
+        showLoginError('서버 연결에 실패했습니다.');
+        return;
+      }
+      const configData = await configResponse.json();
+      currentServerPassword = candidatePassword;
+      passwordFromEnv = Boolean(configData.password_from_env);
+      updateUserUi(configData.user);
+      sessionStorage.setItem('legion_entered', '1');
+      sessionStorage.setItem('legion_server_password', candidatePassword);
+      enterApp();
+    }
+    catch (error) {
+      showLoginError('서버와 통신할 수 없습니다.');
+    }
+  };
+
+  logoutBtn.addEventListener('click', () => {
+    lockDashboard('');
+  });
+
+  filterInput.oninput = renderLogs;
+
+  function openEditModal(sessionId) {
+    const session = cachedSessions.find((item) => item.id === sessionId);
+    if (!session) {
+      return;
+    }
+    editingOriginalId = session.id;
+    editAgentNameInput.value = session.id;
+    editAgentRoleInput.value = session.role || '';
+    editAgentKeyPreview.textContent = session.api_key;
+    editAgentModal.classList.add('open');
+    editAgentNameInput.focus();
+  }
+
+  function closeEditModal() {
+    editingOriginalId = null;
+    editAgentModal.classList.remove('open');
+  }
+
+  function openUserEditModal() {
+    editUserNameInput.value = currentServerUser;
+    editUserModal.classList.add('open');
+    editUserNameInput.focus();
+  }
+
+  function closeUserEditModal() {
+    editUserModal.classList.remove('open');
+  }
+
+  function openPasswordEditModal() {
+    clearPasswordModalError();
+    currentPasswordInput.value = '';
+    newPasswordInput.value = '';
+    confirmNewPasswordInput.value = '';
+    if (passwordFromEnv) {
+      passwordEnvNotice.classList.remove('hidden');
+      passwordEditableFields.classList.add('hidden');
+      savePasswordBtn.classList.add('hidden');
+    }
+    else {
+      passwordEnvNotice.classList.add('hidden');
+      passwordEditableFields.classList.remove('hidden');
+      savePasswordBtn.classList.remove('hidden');
+      currentPasswordInput.focus();
+    }
+    editPasswordModal.classList.add('open');
+  }
+
+  function closePasswordEditModal() {
+    clearPasswordModalError();
+    editPasswordModal.classList.remove('open');
+  }
+
+  async function copyKey(agentIdValue, buttonElement) {
+    try {
+      await navigator.clipboard.writeText(agentIdValue);
+      const originalLabel = buttonElement.textContent;
+      buttonElement.textContent = '복사됨';
+      setTimeout(() => {
+        buttonElement.textContent = originalLabel;
+      }, 1200);
+    }
+    catch (error) {
+      showStatusError('클립보드 복사에 실패했습니다.');
+    }
+  }
+
+  async function deleteSession(sessionId) {
+    if (!confirm(sessionId + ' 에이전트를 삭제할까요?')) {
+      return;
+    }
+    const response = await fetch('/api/admin/sessions/' + encodeURIComponent(sessionId), {
+      method: 'DELETE',
+      headers: buildHeaders()
+    });
+    if (response.status === 401) {
+      lockDashboard('인증이 만료되었거나 비밀번호가 변경되었습니다.');
+      return;
+    }
+    refreshAll();
+  }
+
+  async function deleteRoom(roomName) {
+    if (!confirm(roomName + ' 방을 삭제할까요?')) {
+      return;
+    }
+    const response = await fetch('/api/admin/rooms/' + encodeURIComponent(roomName), {
+      method: 'DELETE',
+      headers: buildHeaders()
+    });
+    if (response.status === 401) {
+      lockDashboard('인증이 만료되었거나 비밀번호가 변경되었습니다.');
+      return;
+    }
+    if (selectedRoom === roomName) {
+      selectRoomView(null);
+    }
+    refreshAll();
+  }
+
+  async function assignMember(roomName, sessionId) {
+    if (!roomName || !sessionId) {
+      return;
+    }
+    const response = await fetch('/api/admin/rooms/assign', {
+      method: 'POST',
+      headers: buildHeaders(),
+      body: JSON.stringify({ room: roomName, session_id: sessionId })
+    });
+    if (response.status === 401) {
+      lockDashboard('인증이 만료되었거나 비밀번호가 변경되었습니다.');
+      return;
+    }
+    refreshAll();
+  }
+
+  async function unassignMember(roomName, sessionId) {
+    const response = await fetch('/api/admin/rooms/unassign', {
+      method: 'POST',
+      headers: buildHeaders(),
+      body: JSON.stringify({ room: roomName, session_id: sessionId })
+    });
+    if (response.status === 401) {
+      lockDashboard('인증이 만료되었거나 비밀번호가 변경되었습니다.');
+      return;
+    }
+    refreshAll();
+  }
+
+  function renderAgentRooms(rooms) {
+    if (!rooms || rooms.length === 0) {
+      return '<span class="badge-unassigned">미배치</span>';
+    }
+    return rooms.map((roomName) => `<span class="room-pill">${escapeHtml(roomName)}</span>`).join('');
+  }
+
+  function renderSessions(sessions) {
+    sessionsEl.innerHTML = sessions.map((session) => `
+      <div class="card session-card" draggable="true" data-session-id="${escapeHtml(session.id)}">
+        <div class="session-head">
+          <span class="session-id">${escapeHtml(session.id)} ${session.role ? `(${escapeHtml(session.role)})` : ''}</span>
+          <div class="session-actions">
+            <button type="button" class="secondary" data-action="edit-session" data-session-id="${escapeHtml(session.id)}">수정</button>
+            <button type="button" class="danger" data-action="delete-session" data-session-id="${escapeHtml(session.id)}">삭제</button>
+          </div>
+        </div>
+        <div class="agent-rooms">${renderAgentRooms(session.rooms)}</div>
+        <div class="hint" style="margin-top:4px;">cursor #${session.last_read_id}</div>
+        <div class="key-box" title="LEGION_AGENT_ID">
+          <span>${escapeHtml(session.api_key)}</span>
+          <button type="button" class="ghost" style="padding:2px 6px;font-size:10px;" data-action="copy-key" data-api-key="${escapeHtml(session.api_key)}">복사</button>
+        </div>
+      </div>
+    `).join('');
+  }
+
+  function renderRooms(rooms) {
+    if (!rooms.length) {
+      roomsEl.innerHTML = '<div class="hint">생성된 방이 없습니다. 위에서 방을 만들어 보세요.</div>';
+      return;
+    }
+    roomsEl.innerHTML = rooms.map((room) => {
+      const selectedClass = selectedRoom === room.name ? ' selected' : '';
+      return `
+        <div class="card room-card${selectedClass}" data-room-name="${escapeHtml(room.name)}">
+          <div class="session-head">
+            <strong>${escapeHtml(room.name)}</strong>
+            <button type="button" class="danger" data-action="delete-room" data-room-name="${escapeHtml(room.name)}">삭제</button>
+          </div>
+          ${room.description ? `<div class="hint">${escapeHtml(room.description)}</div>` : ''}
+          <div class="members">
+            ${room.members.length ? room.members.map((member) => `
+              <span class="chip">${escapeHtml(member)} <button type="button" class="remove-member" data-action="unassign-member" data-room-name="${escapeHtml(room.name)}" data-session-id="${escapeHtml(member)}" title="방에서 제외">×</button></span>
+            `).join('') : '<span class="hint">여기로 에이전트를 드래그하세요</span>'}
+          </div>
+        </div>
+      `;
+    }).join('');
+  }
+
+  function renderLogs() {
+    const filterText = filterInput.value.trim().toLowerCase();
+    let visibleLogs = allLogs;
+    if (selectedRoom !== null) {
+      visibleLogs = visibleLogs.filter((message) => message.target === selectedRoom);
+    }
+    if (filterText) {
+      visibleLogs = visibleLogs.filter((message) =>
+        message.sender.toLowerCase().includes(filterText) ||
+        message.target.toLowerCase().includes(filterText) ||
+        message.payload.toLowerCase().includes(filterText)
+      );
+    }
+    if (!visibleLogs.length) {
+      logsEl.innerHTML = '<div class="hint">표시할 메시지가 없습니다.</div>';
+      return;
+    }
+    logsEl.innerHTML = visibleLogs.map((message) => {
+      const userClass = message.sender === currentServerUser ? ' from-user' : '';
+      const timeLabel = formatLocalTime(message.created_at);
+      return `
+        <div class="msg${userClass}">
+          <span class="num">#${message.id}</span>
+          <span class="route">${escapeHtml(message.sender)} &gt; ${escapeHtml(message.target)}</span>
+          <span class="body">${escapeHtml(message.payload)}</span>
+          <span class="time">${escapeHtml(timeLabel)}</span>
+        </div>
+      `;
+    }).join('');
+    logsEl.scrollTop = logsEl.scrollHeight;
+  }
+
+  allMessagesItem.addEventListener('click', () => {
+    selectRoomView(null);
+  });
+
+  userBadgeBtn.addEventListener('click', openUserEditModal);
+  passwordBadgeBtn.addEventListener('click', openPasswordEditModal);
+
+  sessionsEl.addEventListener('dragstart', (event) => {
+    const card = event.target.closest('.session-card');
+    if (!card) {
+      return;
+    }
+    isDragging = true;
+    event.dataTransfer.setData('text/plain', card.dataset.sessionId || '');
+  });
+
+  sessionsEl.addEventListener('dragend', () => {
+    isDragging = false;
+  });
+
+  sessionsEl.addEventListener('click', (event) => {
+    const button = event.target.closest('button[data-action]');
+    if (!button) {
+      return;
+    }
+    const action = button.dataset.action;
+    if (action === 'edit-session') {
+      openEditModal(button.dataset.sessionId);
+    }
+    else if (action === 'delete-session') {
+      deleteSession(button.dataset.sessionId);
+    }
+    else if (action === 'copy-key') {
+      copyKey(button.dataset.apiKey, button);
+    }
+  });
+
+  roomsEl.addEventListener('dragover', (event) => {
+    const roomCard = event.target.closest('.room-card');
+    if (!roomCard) {
+      return;
+    }
+    event.preventDefault();
+    roomCard.classList.add('drag-over');
+  });
+
+  roomsEl.addEventListener('dragleave', (event) => {
+    const roomCard = event.target.closest('.room-card');
+    if (!roomCard) {
+      return;
+    }
+    if (!roomCard.contains(event.relatedTarget)) {
+      roomCard.classList.remove('drag-over');
+    }
+  });
+
+  roomsEl.addEventListener('drop', (event) => {
+    const roomCard = event.target.closest('.room-card');
+    if (!roomCard) {
+      return;
+    }
+    event.preventDefault();
+    roomCard.classList.remove('drag-over');
+    isDragging = false;
+    const sessionId = event.dataTransfer.getData('text/plain');
+    assignMember(roomCard.dataset.roomName, sessionId);
+  });
+
+  roomsEl.addEventListener('click', (event) => {
+    const button = event.target.closest('button[data-action]');
+    if (button) {
+      event.stopPropagation();
+      const action = button.dataset.action;
+      if (action === 'delete-room') {
+        deleteRoom(button.dataset.roomName);
+      }
+      else if (action === 'unassign-member') {
+        unassignMember(button.dataset.roomName, button.dataset.sessionId);
+      }
+      return;
+    }
+    const roomCard = event.target.closest('.room-card');
+    if (roomCard) {
+      selectRoomView(roomCard.dataset.roomName);
+    }
+  });
+
+  document.getElementById('cancelEditBtn').addEventListener('click', closeEditModal);
+  editAgentModal.addEventListener('click', (event) => {
+    if (event.target === editAgentModal) {
+      closeEditModal();
+    }
+  });
+
+  document.getElementById('cancelUserEditBtn').addEventListener('click', closeUserEditModal);
+  editUserModal.addEventListener('click', (event) => {
+    if (event.target === editUserModal) {
+      closeUserEditModal();
+    }
+  });
+
+  document.getElementById('cancelPasswordEditBtn').addEventListener('click', closePasswordEditModal);
+  editPasswordModal.addEventListener('click', (event) => {
+    if (event.target === editPasswordModal) {
+      closePasswordEditModal();
+    }
+  });
+
+  document.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape') {
+      if (editAgentModal.classList.contains('open')) {
+        closeEditModal();
+      }
+      if (editUserModal.classList.contains('open')) {
+        closeUserEditModal();
+      }
+      if (editPasswordModal.classList.contains('open')) {
+        closePasswordEditModal();
+      }
+    }
+  });
+
+  editAgentForm.onsubmit = async (event) => {
+    event.preventDefault();
+    if (!editingOriginalId) {
+      return;
+    }
+    const response = await fetch('/api/admin/sessions/' + encodeURIComponent(editingOriginalId), {
+      method: 'PUT',
+      headers: buildHeaders(),
+      body: JSON.stringify({
+        id: editAgentNameInput.value,
+        role: editAgentRoleInput.value || ''
+      })
+    });
+    if (response.status === 401) {
+      closeEditModal();
+      lockDashboard('인증이 만료되었거나 비밀번호가 변경되었습니다.');
+      return;
+    }
+    if (!response.ok) {
+      const errorData = await response.json().catch(() => ({}));
+      showStatusError(errorData.error || '에이전트 정보 수정에 실패했습니다.');
+      return;
+    }
+    closeEditModal();
+    lastId = 0;
+    allLogs = [];
+    lastSessionsJson = '';
+    lastRoomsJson = '';
+    refreshAll();
+  };
+
+  editUserForm.onsubmit = async (event) => {
+    event.preventDefault();
+    const response = await fetch('/api/admin/config', {
+      method: 'PUT',
+      headers: buildHeaders(),
+      body: JSON.stringify({
+        user: editUserNameInput.value
+      })
+    });
+    if (response.status === 401) {
+      closeUserEditModal();
+      lockDashboard('인증이 만료되었거나 비밀번호가 변경되었습니다.');
+      return;
+    }
+    if (!response.ok) {
+      const errorData = await response.json().catch(() => ({}));
+      showStatusError(errorData.error || '사용자 이름 변경에 실패했습니다.');
+      return;
+    }
+    const updatedData = await response.json();
+    updateUserUi(updatedData.user);
+    closeUserEditModal();
+    renderLogs();
+  };
+
+  editPasswordForm.onsubmit = async (event) => {
+    event.preventDefault();
+    clearPasswordModalError();
+    if (passwordFromEnv) {
+      closePasswordEditModal();
+      return;
+    }
+    const currentPassword = currentPasswordInput.value;
+    const newPassword = newPasswordInput.value;
+    const confirmPassword = confirmNewPasswordInput.value;
+    if (!currentPassword) {
+      showPasswordModalError('현재 비밀번호를 입력하세요.');
+      return;
+    }
+    if (!newPassword.trim()) {
+      showPasswordModalError('새 비밀번호를 입력하세요.');
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      showPasswordModalError('새 비밀번호 확인이 일치하지 않습니다.');
+      return;
+    }
+    const response = await fetch('/api/admin/password', {
+      method: 'PUT',
+      headers: buildHeaders(),
+      body: JSON.stringify({
+        current_password: currentPassword,
+        new_password: newPassword
+      })
+    });
+    if (response.status === 401) {
+      showPasswordModalError('현재 비밀번호가 일치하지 않습니다.');
+      return;
+    }
+    if (!response.ok) {
+      const errorData = await response.json().catch(() => ({}));
+      showPasswordModalError(errorData.error || '비밀번호 변경에 실패했습니다.');
+      return;
+    }
+    currentServerPassword = newPassword;
+    sessionStorage.setItem('legion_server_password', newPassword);
+    closePasswordEditModal();
+  };
+
+  async function refreshAll() {
+    try {
+      const requestHeaders = buildHeaders();
+      const [sessionsResponse, roomsResponse, logsResponse, configResponse] = await Promise.all([
+        fetch('/api/admin/sessions', { headers: requestHeaders }),
+        fetch('/api/admin/rooms', { headers: requestHeaders }),
+        fetch(`/api/admin/logs?after=${lastId}&limit=200`, { headers: requestHeaders }),
+        fetch('/api/admin/config', { headers: requestHeaders })
+      ]);
+
+      if (
+        sessionsResponse.status === 401 ||
+        roomsResponse.status === 401 ||
+        logsResponse.status === 401 ||
+        configResponse.status === 401
+      ) {
+        lockDashboard('비밀번호가 일치하지 않습니다.');
+        return;
+      }
+
+      clearStatusError();
+
+      if (configResponse.ok) {
+        const configData = await configResponse.json();
+        passwordFromEnv = Boolean(configData.password_from_env);
+        if (configData.user && configData.user !== currentServerUser) {
+          updateUserUi(configData.user);
+          renderLogs();
+        }
+      }
+
+      if (sessionsResponse.ok && !isDragging) {
+        const sessionsText = await sessionsResponse.text();
+        if (sessionsText !== lastSessionsJson) {
+          lastSessionsJson = sessionsText;
+          cachedSessions = JSON.parse(sessionsText);
+          renderSessions(cachedSessions);
+        }
+      }
+
+      if (roomsResponse.ok && !isDragging) {
+        const roomsText = await roomsResponse.text();
+        if (roomsText !== lastRoomsJson) {
+          lastRoomsJson = roomsText;
+          cachedRooms = JSON.parse(roomsText);
+          if (selectedRoom !== null && !cachedRooms.some((room) => room.name === selectedRoom)) {
+            selectedRoom = null;
+            allMessagesItem.classList.add('selected');
+            updateComposerVisibility();
+          }
+          renderRooms(cachedRooms);
+          updateFeedHeader();
+        }
+      }
+
+      if (logsResponse.ok) {
+        const messages = await logsResponse.json();
+        if (messages.length) {
+          allLogs.push(...messages);
+          lastId = messages[messages.length - 1].id;
+          renderLogs();
+        }
+      }
+    }
+    catch (error) {}
+  }
+
+  document.getElementById('addSessionForm').onsubmit = async (event) => {
+    event.preventDefault();
+    const formData = new FormData(event.target);
+    const response = await fetch('/api/admin/sessions', {
+      method: 'POST',
+      headers: buildHeaders(),
+      body: JSON.stringify({
+        id: formData.get('id'),
+        role: formData.get('role') || ''
+      })
+    });
+    if (response.status === 401) {
+      lockDashboard('인증이 만료되었거나 비밀번호가 변경되었습니다.');
+      return;
+    }
+    if (!response.ok) {
+      const errorData = await response.json().catch(() => ({}));
+      showStatusError(errorData.error || '에이전트 생성에 실패했습니다.');
+      return;
+    }
+    event.target.reset();
+    refreshAll();
+  };
+
+  document.getElementById('addRoomForm').onsubmit = async (event) => {
+    event.preventDefault();
+    const formData = new FormData(event.target);
+    const response = await fetch('/api/admin/rooms', {
+      method: 'POST',
+      headers: buildHeaders(),
+      body: JSON.stringify({
+        name: formData.get('name'),
+        description: formData.get('description') || ''
+      })
+    });
+    if (response.status === 401) {
+      lockDashboard('인증이 만료되었거나 비밀번호가 변경되었습니다.');
+      return;
+    }
+    if (!response.ok) {
+      const errorData = await response.json().catch(() => ({}));
+      showStatusError(errorData.error || '방 생성에 실패했습니다.');
+      return;
+    }
+    event.target.reset();
+    refreshAll();
+  };
+
+  sendForm.onsubmit = async (event) => {
+    event.preventDefault();
+    if (selectedRoom === null) {
+      return;
+    }
+    const formData = new FormData(event.target);
+    const response = await fetch('/api/admin/pub', {
+      method: 'POST',
+      headers: buildHeaders(),
+      body: JSON.stringify({
+        sender: currentServerUser,
+        target: selectedRoom,
+        payload: formData.get('payload')
+      })
+    });
+    if (response.status === 401) {
+      lockDashboard('인증이 만료되었거나 비밀번호가 변경되었습니다.');
+      return;
+    }
+    composerPayloadInput.value = '';
+    refreshAll();
+  };
+
+  initializeApp();
+</script>
+</body>
+</html>

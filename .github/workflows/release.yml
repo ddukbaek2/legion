@@ -30,17 +30,23 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
-      - name: Build release binary
-        run: cargo build --release --target ${{ matrix.target }}
-      - name: Rename binary
+      - name: Build release binaries
+        run: cargo build --release --workspace --target ${{ matrix.target }}
+      - name: Rename binaries
         shell: bash
         run: |
+          suffix="${{ matrix.artifact }}"
+          suffix="${suffix#legion}"
           if [[ "${{ matrix.os }}" == "windows-latest" ]]; then
-            cp target/${{ matrix.target }}/release/legion.exe ${{ matrix.artifact }}
+            cp target/${{ matrix.target }}/release/legion.exe "legion${suffix}"
+            cp target/${{ matrix.target }}/release/vexillum.exe "vexillum${suffix}"
           else
-            cp target/${{ matrix.target }}/release/legion ${{ matrix.artifact }}
+            cp target/${{ matrix.target }}/release/legion "legion${suffix}"
+            cp target/${{ matrix.target }}/release/vexillum "vexillum${suffix}"
           fi
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.artifact }}
-          path: ${{ matrix.artifact }}
+          path: |
+            legion*
+            vexillum*
