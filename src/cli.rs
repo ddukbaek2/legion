@@ -5,34 +5,19 @@ use std::io::{self, Read};
 #[derive(Clone)]
 pub struct ClientConfig {
     pub host: String,
-    pub psk: Option<String>,
-    pub id: String,
-    pub role: String,
-    pub groups: Vec<String>,
+    pub key: String,
 }
 
 impl ClientConfig {
-    fn apply_auth(&self, req: reqwest::RequestBuilder) -> reqwest::RequestBuilder {
-        if let Some(psk) = &self.psk {
-            if !psk.is_empty() {
-                return req.bearer_auth(psk);
-            }
-        }
-        req
+    fn apply_auth(&self, request: reqwest::RequestBuilder) -> reqwest::RequestBuilder {
+        request.bearer_auth(&self.key)
     }
 
-    pub async fn reg(&self) -> Result<String, Box<dyn std::error::Error>> {
+    pub async fn me(&self) -> Result<String, Box<dyn std::error::Error>> {
         let client = Client::new();
-        let url = format!("{}/api/reg", self.host.trim_end_matches('/'));
-        let resp = self
-            .apply_auth(client.post(&url).json(&json!({
-                "id": self.id,
-                "role": self.role,
-                "groups": self.groups
-            })))
-            .send()
-            .await?;
-        Ok(resp.text().await?)
+        let url = format!("{}/api/me", self.host.trim_end_matches('/'));
+        let response = self.apply_auth(client.get(&url)).send().await?;
+        Ok(response.text().await?)
     }
 
     pub async fn publish(
@@ -41,18 +26,18 @@ impl ClientConfig {
         payload: &str,
     ) -> Result<String, Box<dyn std::error::Error>> {
         let actual_payload = if payload == "-" {
-            let mut buf = String::new();
-            io::stdin().read_to_string(&mut buf)?;
-            buf.trim_end().to_string()
-        } else {
+            let mut buffer = String::new();
+            io::stdin().read_to_string(&mut buffer)?;
+            buffer.trim_end().to_string()
+        }
+        else {
             payload.to_string()
         };
 
         let client = Client::new();
         let url = format!("{}/api/pub", self.host.trim_end_matches('/'));
-        let resp = self
+        let response = self
             .apply_auth(client.post(&url).json(&json!({
-                "sender": self.id,
                 "target": target,
                 "payload": actual_payload,
                 "piggyback": true
@@ -60,14 +45,17 @@ impl ClientConfig {
             .send()
             .await?;
 
-        let status = resp.status();
-        let text = resp.text().await?;
+        let status = response.status();
+        let text = response.text().await?;
         if !status.is_success() {
             return Ok(format!("ERR {} {}", status, text));
         }
-        if let Ok(v) = serde_json::from_str::<Value>(&text) {
-            let id = v.get("id").and_then(|x| x.as_i64()).unwrap_or(0);
-            let unread = v.get("unread").and_then(|x| x.as_str()).unwrap_or("EMPTY");
+        if let Ok(parsed) = serde_json::from_str::<Value>(&text) {
+            let id = parsed.get("id").and_then(|value| value.as_i64()).unwrap_or(0);
+            let unread = parsed
+                .get("unread")
+                .and_then(|value| value.as_str())
+                .unwrap_or("EMPTY");
             if unread == "EMPTY" {
                 return Ok(format!("SENT #{}", id));
             }
@@ -83,20 +71,19 @@ impl ClientConfig {
     ) -> Result<String, Box<dyn std::error::Error>> {
         let client = Client::new();
         let url = format!(
-            "{}/api/sub?id={}&wait={}&ack={}",
+            "{}/api/sub?wait={}&ack={}",
             self.host.trim_end_matches('/'),
-            self.id,
             wait,
             !no_ack
         );
-        let resp = self.apply_auth(client.get(&url)).send().await?;
-        Ok(resp.text().await?)
+        let response = self.apply_auth(client.get(&url)).send().await?;
+        Ok(response.text().await?)
     }
 
     pub async fn who(&self) -> Result<String, Box<dyn std::error::Error>> {
         let client = Client::new();
         let url = format!("{}/api/who", self.host.trim_end_matches('/'));
-        let resp = self.apply_auth(client.get(&url)).send().await?;
-        Ok(resp.text().await?)
+        let response = self.apply_auth(client.get(&url)).send().await?;
+        Ok(response.text().await?)
     }
 }

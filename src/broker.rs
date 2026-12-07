@@ -1,9 +1,12 @@
-use crate::db::{format_who_line, format_wire_lines, MessageRecord, SessionInfo, Store};
+use crate::db::{
+    format_session_line, format_who_line, format_wire_lines, MessageRecord, RoomInfo, SessionInfo,
+    Store, StoreError,
+};
 use axum::{
-    extract::{Query, State},
+    extract::{Path, Query, State},
     http::{HeaderMap, StatusCode},
-    response::{Html, IntoResponse},
-    routing::{get, post},
+    response::{Html, IntoResponse, Response},
+    routing::{delete, get, post},
     Json, Router,
 };
 use serde::{Deserialize, Serialize};
@@ -18,30 +21,52 @@ const DASHBOARD_HTML: &str = include_str!("web.html");
 #[derive(Clone)]
 pub struct AppState {
     pub store: Store,
-    pub psk: Option<String>,
+    pub admin_key: Option<String>,
     pub tx: broadcast::Sender<i64>,
 }
 
 #[derive(Deserialize)]
-pub struct RegReq {
+pub struct CreateSessionReq {
     pub id: String,
     #[serde(default)]
     pub role: String,
+}
+
+#[derive(Deserialize)]
+pub struct CreateRoomReq {
+    pub name: String,
     #[serde(default)]
-    pub groups: Vec<String>,
+    pub description: String,
+}
+
+#[derive(Deserialize)]
+pub struct RoomAssignReq {
+    pub room: String,
+    pub session_id: String,
 }
 
 #[derive(Deserialize)]
 pub struct PubReq {
-    pub sender: String,
     pub target: String,
     pub payload: String,
     #[serde(default = "default_true")]
     pub piggyback: bool,
 }
 
+#[derive(Deserialize)]
+pub struct HumanPubReq {
+    #[serde(default = "default_human")]
+    pub sender: String,
+    pub target: String,
+    pub payload: String,
+}
+
 fn default_true() -> bool {
     true
+}
+
+fn default_human() -> String {
+    "human".to_string()
 }
 
 #[derive(Serialize)]
@@ -52,17 +77,10 @@ pub struct PubResp {
 
 #[derive(Deserialize)]
 pub struct SubQuery {
-    pub id: String,
     #[serde(default)]
     pub wait: u64,
     #[serde(default = "default_true")]
     pub ack: bool,
-}
-
-#[derive(Deserialize)]
-pub struct AckReq {
-    pub id: String,
-    pub cursor: i64,
 }
 
 #[derive(Deserialize)]
@@ -78,61 +96,113 @@ fn default_limit() -> i64 {
 }
 
 #[derive(Deserialize)]
-pub struct McpQuery {
-    pub id: Option<String>,
-    pub role: Option<String>,
-    pub groups: Option<String>,
-    pub psk: Option<String>,
+pub struct KeyQuery {
+    pub key: Option<String>,
 }
 
-fn check_auth(state: &AppState, headers: &HeaderMap, query_psk: Option<&str>) -> bool {
-    let Some(expected) = &state.psk else {
+fn extract_token(headers: &HeaderMap, query_key: Option<&str>) -> Option<String> {
+    if let Some(query_value) = query_key {
+        if !query_value.is_empty() {
+            return Some(query_value.to_string());
+        }
+    }
+    if let Some(authorization) = headers.get("authorization").and_then(|value| value.to_str().ok()) {
+        if let Some(token) = authorization.strip_prefix("Bearer ") {
+            if !token.is_empty() {
+                return Some(token.to_string());
+            }
+        }
+    }
+    if let Some(header_key) = headers.get("x-legion-key").and_then(|value| value.to_str().ok()) {
+        if !header_key.is_empty() {
+            return Some(header_key.to_string());
+        }
+    }
+    None
+}
+
+fn check_admin(state: &AppState, headers: &HeaderMap) -> bool {
+    let Some(expected) = &state.admin_key else {
         return true;
     };
     if expected.is_empty() {
         return true;
     }
-    if let Some(q) = query_psk {
-        if q == expected {
-            return true;
-        }
-    }
-    if let Some(auth) = headers.get("authorization").and_then(|v| v.to_str().ok()) {
-        if let Some(token) = auth.strip_prefix("Bearer ") {
-            if token == expected {
-                return true;
-            }
-        }
-    }
-    if let Some(psk_hdr) = headers.get("x-legion-psk").and_then(|v| v.to_str().ok()) {
-        if psk_hdr == expected {
-            return true;
-        }
-    }
-    false
+    extract_token(headers, None).as_deref() == Some(expected.as_str())
 }
 
-pub async fn run_server(bind: &str, db_path: &str, psk: Option<String>) -> Result<(), Box<dyn std::error::Error>> {
-    let store = Store::open(db_path)?;
-    let (tx, _) = broadcast::channel(256);
-    let state = Arc::new(AppState { store, psk, tx });
+fn resolve_session(
+    state: &AppState,
+    headers: &HeaderMap,
+    query_key: Option<&str>,
+) -> Option<SessionInfo> {
+    let token = extract_token(headers, query_key)?;
+    state.store.resolve_by_key(&token).ok().flatten()
+}
 
-    let app = Router::new()
+fn is_loopback_bind(bind: &str) -> bool {
+    let trimmed = bind.trim();
+    trimmed.starts_with("127.0.0.1:")
+        || trimmed == "127.0.0.1"
+        || trimmed.starts_with("localhost:")
+        || trimmed == "localhost"
+        || trimmed.starts_with("[::1]:")
+        || trimmed == "[::1]"
+}
+
+pub fn build_router(state: Arc<AppState>) -> Router {
+    Router::new()
         .route("/", get(dashboard))
         .route("/health", get(|| async { "OK" }))
-        .route("/api/reg", post(api_reg))
+        // Session key-authenticated endpoints
+        .route("/api/me", get(api_me))
         .route("/api/pub", post(api_pub))
         .route("/api/sub", get(api_sub))
-        .route("/api/ack", post(api_ack))
         .route("/api/who", get(api_who))
-        .route("/api/logs", get(api_logs))
-        .route("/api/sessions", get(api_sessions))
         .route("/mcp", post(api_mcp))
+        // Admin / Human Dashboard endpoints
+        .route(
+            "/api/admin/sessions",
+            get(admin_list_sessions).post(admin_create_session),
+        )
+        .route("/api/admin/sessions/:id", delete(admin_delete_session))
+        .route(
+            "/api/admin/rooms",
+            get(admin_list_rooms).post(admin_create_room),
+        )
+        .route("/api/admin/rooms/:name", delete(admin_delete_room))
+        .route("/api/admin/rooms/assign", post(admin_assign_member))
+        .route("/api/admin/rooms/unassign", post(admin_unassign_member))
+        .route("/api/admin/logs", get(admin_logs))
+        .route("/api/admin/pub", post(admin_human_pub))
         .layer(CorsLayer::permissive())
-        .with_state(state);
+        .with_state(state)
+}
+
+pub async fn run_server(
+    bind: &str,
+    db_path: &str,
+    admin_key: Option<String>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let admin_key_unset = admin_key.as_ref().map_or(true, |value| value.is_empty());
+    if admin_key_unset && !is_loopback_bind(bind) {
+        eprintln!(
+            "WARNING: LEGION_ADMIN_KEY is not set while binding to '{}'. Set LEGION_ADMIN_KEY before exposing the dashboard remotely.",
+            bind
+        );
+    }
+
+    let store = Store::open(db_path)?;
+    let (tx, _) = broadcast::channel(256);
+    let state = Arc::new(AppState {
+        store,
+        admin_key,
+        tx,
+    });
+    let app = build_router(state);
 
     let listener = tokio::net::TcpListener::bind(bind).await?;
-    println!("legion broker listening on http://{}", bind);
+    println!("legion v2 broker listening on http://{}", bind);
     axum::serve(listener, app).await?;
     Ok(())
 }
@@ -141,51 +211,54 @@ async fn dashboard() -> Html<&'static str> {
     Html(DASHBOARD_HTML)
 }
 
-async fn api_reg(
-    State(state): State<Arc<AppState>>,
-    headers: HeaderMap,
-    Json(req): Json<RegReq>,
-) -> impl IntoResponse {
-    if !check_auth(&state, &headers, None) {
-        return (StatusCode::UNAUTHORIZED, "UNAUTHORIZED".to_string());
-    }
-    match state.store.register_session(&req.id, &req.role, &req.groups) {
-        Ok(info) => (
-            StatusCode::OK,
-            format!("OK {}({})[{}]", info.id, info.role, info.groups.join(",")),
-        ),
-        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, format!("ERR {}", e)),
-    }
+async fn api_me(State(state): State<Arc<AppState>>, headers: HeaderMap) -> impl IntoResponse {
+    let Some(session) = resolve_session(&state, &headers, None) else {
+        return (StatusCode::UNAUTHORIZED, "INVALID_KEY".to_string());
+    };
+    (StatusCode::OK, format_session_line(&session))
 }
 
 async fn api_pub(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
-    Json(req): Json<PubReq>,
+    Json(request): Json<PubReq>,
 ) -> impl IntoResponse {
-    if !check_auth(&state, &headers, None) {
-        return (StatusCode::UNAUTHORIZED, Json(json!({"error": "UNAUTHORIZED"})));
-    }
-    match state.store.insert_message(&req.sender, &req.target, &req.payload) {
-        Ok(msg) => {
-            let _ = state.tx.send(msg.id);
-            let unread = if req.piggyback {
+    let Some(session) = resolve_session(&state, &headers, None) else {
+        return (
+            StatusCode::UNAUTHORIZED,
+            Json(json!({"error": "INVALID_KEY"})),
+        );
+    };
+    match state
+        .store
+        .insert_message(&session.id, &request.target, &request.payload)
+    {
+        Ok(message) => {
+            let _ = state.tx.send(message.id);
+            let unread = if request.piggyback {
                 state
                     .store
-                    .fetch_unread(&req.sender, true)
-                    .map(|m| format_wire_lines(&m))
+                    .fetch_unread(&session.id, true)
+                    .map(|messages| format_wire_lines(&messages))
                     .unwrap_or_else(|_| "EMPTY".to_string())
-            } else {
+            }
+            else {
                 "EMPTY".to_string()
             };
             (
                 StatusCode::OK,
-                Json(serde_json::to_value(PubResp { id: msg.id, unread }).unwrap()),
+                Json(
+                    serde_json::to_value(PubResp {
+                        id: message.id,
+                        unread,
+                    })
+                    .unwrap(),
+                ),
             )
         }
-        Err(e) => (
+        Err(error) => (
             StatusCode::INTERNAL_SERVER_ERROR,
-            Json(json!({"error": e.to_string()})),
+            Json(json!({"error": error.to_string()})),
         ),
     }
 }
@@ -193,112 +266,252 @@ async fn api_pub(
 async fn api_sub(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
-    Query(q): Query<SubQuery>,
+    Query(query): Query<SubQuery>,
 ) -> impl IntoResponse {
-    if !check_auth(&state, &headers, None) {
-        return (StatusCode::UNAUTHORIZED, "UNAUTHORIZED".to_string());
-    }
-
-    let mut rx = state.tx.subscribe();
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(q.wait.min(120));
+    let Some(session) = resolve_session(&state, &headers, None) else {
+        return (StatusCode::UNAUTHORIZED, "INVALID_KEY".to_string());
+    };
+    let mut receiver = state.tx.subscribe();
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(query.wait.min(120));
 
     loop {
-        match state.store.fetch_unread(&q.id, q.ack) {
-            Ok(msgs) if !msgs.is_empty() => {
-                return (StatusCode::OK, format_wire_lines(&msgs));
+        match state.store.fetch_unread(&session.id, query.ack) {
+            Ok(messages) if !messages.is_empty() => {
+                return (StatusCode::OK, format_wire_lines(&messages));
             }
             Ok(_) => {
-                if q.wait == 0 || tokio::time::Instant::now() >= deadline {
+                if query.wait == 0 || tokio::time::Instant::now() >= deadline {
                     return (StatusCode::OK, "EMPTY".to_string());
                 }
-                let rem = deadline.saturating_duration_since(tokio::time::Instant::now());
-                let _ = tokio::time::timeout(rem, rx.recv()).await;
+                let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+                let _ = tokio::time::timeout(remaining, receiver.recv()).await;
             }
-            Err(e) => {
-                return (StatusCode::INTERNAL_SERVER_ERROR, format!("ERR {}", e));
+            Err(error) => {
+                return (StatusCode::INTERNAL_SERVER_ERROR, format!("ERR {}", error));
             }
         }
     }
 }
 
-async fn api_ack(
-    State(state): State<Arc<AppState>>,
-    headers: HeaderMap,
-    Json(req): Json<AckReq>,
-) -> impl IntoResponse {
-    if !check_auth(&state, &headers, None) {
-        return (StatusCode::UNAUTHORIZED, "UNAUTHORIZED".to_string());
-    }
-    match state.store.ack_cursor(&req.id, req.cursor) {
-        Ok(_) => (StatusCode::OK, "OK".to_string()),
-        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, format!("ERR {}", e)),
+async fn api_who(State(state): State<Arc<AppState>>, headers: HeaderMap) -> impl IntoResponse {
+    let Some(me) = resolve_session(&state, &headers, None) else {
+        return (StatusCode::UNAUTHORIZED, "INVALID_KEY".to_string());
+    };
+    match state.store.list_sessions() {
+        Ok(sessions) => (
+            StatusCode::OK,
+            format!(
+                "ME:{}[{}]\n{}",
+                me.id,
+                me.rooms.join(","),
+                format_who_line(&sessions)
+            ),
+        ),
+        Err(error) => (StatusCode::INTERNAL_SERVER_ERROR, format!("ERR {}", error)),
     }
 }
 
-async fn api_who(
+// --- Admin / Human Dashboard Routes ---
+
+fn store_error_json(error: StoreError) -> (StatusCode, Json<Value>) {
+    match error {
+        StoreError::Validation(message) => {
+            (StatusCode::BAD_REQUEST, Json(json!({"error": message})))
+        }
+        StoreError::Sqlite(sqlite_error) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({"error": sqlite_error.to_string()})),
+        ),
+    }
+}
+
+fn store_error_status(error: StoreError) -> Response {
+    match error {
+        StoreError::Validation(message) => (StatusCode::BAD_REQUEST, message).into_response(),
+        StoreError::Sqlite(sqlite_error) => {
+            (StatusCode::INTERNAL_SERVER_ERROR, sqlite_error.to_string()).into_response()
+        }
+    }
+}
+
+async fn admin_list_sessions(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
 ) -> impl IntoResponse {
-    if !check_auth(&state, &headers, None) {
-        return (StatusCode::UNAUTHORIZED, "UNAUTHORIZED".to_string());
+    if !check_admin(&state, &headers) {
+        return (StatusCode::UNAUTHORIZED, Json(Vec::<SessionInfo>::new()));
     }
     match state.store.list_sessions() {
-        Ok(list) => (StatusCode::OK, format_who_line(&list)),
-        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, format!("ERR {}", e)),
+        Ok(sessions) => (StatusCode::OK, Json(sessions)),
+        Err(_) => (StatusCode::INTERNAL_SERVER_ERROR, Json(Vec::new())),
     }
 }
 
-async fn api_logs(
+async fn admin_create_session(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
-    Query(q): Query<LogsQuery>,
+    Json(request): Json<CreateSessionReq>,
 ) -> impl IntoResponse {
-    if !check_auth(&state, &headers, None) {
+    if !check_admin(&state, &headers) {
+        return (
+            StatusCode::UNAUTHORIZED,
+            Json(json!({"error": "UNAUTHORIZED"})),
+        );
+    }
+    match state.store.create_session(&request.id, &request.role) {
+        Ok(info) => (StatusCode::OK, Json(serde_json::to_value(info).unwrap())),
+        Err(error) => store_error_json(error),
+    }
+}
+
+async fn admin_delete_session(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> impl IntoResponse {
+    if !check_admin(&state, &headers) {
+        return StatusCode::UNAUTHORIZED;
+    }
+    match state.store.delete_session(&id) {
+        Ok(_) => StatusCode::OK,
+        Err(_) => StatusCode::INTERNAL_SERVER_ERROR,
+    }
+}
+
+async fn admin_list_rooms(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+) -> impl IntoResponse {
+    if !check_admin(&state, &headers) {
+        return (StatusCode::UNAUTHORIZED, Json(Vec::<RoomInfo>::new()));
+    }
+    match state.store.list_rooms() {
+        Ok(rooms) => (StatusCode::OK, Json(rooms)),
+        Err(_) => (StatusCode::INTERNAL_SERVER_ERROR, Json(Vec::new())),
+    }
+}
+
+async fn admin_create_room(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Json(request): Json<CreateRoomReq>,
+) -> impl IntoResponse {
+    if !check_admin(&state, &headers) {
+        return (
+            StatusCode::UNAUTHORIZED,
+            Json(json!({"error": "UNAUTHORIZED"})),
+        );
+    }
+    match state.store.create_room(&request.name, &request.description) {
+        Ok(info) => (StatusCode::OK, Json(serde_json::to_value(info).unwrap())),
+        Err(error) => store_error_json(error),
+    }
+}
+
+async fn admin_delete_room(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(name): Path<String>,
+) -> Response {
+    if !check_admin(&state, &headers) {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    match state.store.delete_room(&name) {
+        Ok(_) => StatusCode::OK.into_response(),
+        Err(error) => store_error_status(error),
+    }
+}
+
+async fn admin_assign_member(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Json(request): Json<RoomAssignReq>,
+) -> Response {
+    if !check_admin(&state, &headers) {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    match state
+        .store
+        .assign_member(&request.room, &request.session_id)
+    {
+        Ok(_) => StatusCode::OK.into_response(),
+        Err(error) => store_error_status(error),
+    }
+}
+
+async fn admin_unassign_member(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Json(request): Json<RoomAssignReq>,
+) -> Response {
+    if !check_admin(&state, &headers) {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    match state
+        .store
+        .unassign_member(&request.room, &request.session_id)
+    {
+        Ok(_) => StatusCode::OK.into_response(),
+        Err(error) => store_error_status(error),
+    }
+}
+
+async fn admin_logs(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Query(query): Query<LogsQuery>,
+) -> impl IntoResponse {
+    if !check_admin(&state, &headers) {
         return (StatusCode::UNAUTHORIZED, Json(Vec::<MessageRecord>::new()));
     }
-    match state.store.recent_logs(q.limit.min(500), q.after) {
+    match state.store.recent_logs(query.limit.min(500), query.after) {
         Ok(logs) => (StatusCode::OK, Json(logs)),
         Err(_) => (StatusCode::INTERNAL_SERVER_ERROR, Json(Vec::new())),
     }
 }
 
-async fn api_sessions(
+async fn admin_human_pub(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
+    Json(request): Json<HumanPubReq>,
 ) -> impl IntoResponse {
-    if !check_auth(&state, &headers, None) {
-        return (StatusCode::UNAUTHORIZED, Json(Vec::<SessionInfo>::new()));
+    if !check_admin(&state, &headers) {
+        return (
+            StatusCode::UNAUTHORIZED,
+            Json(json!({"error": "UNAUTHORIZED"})),
+        );
     }
-    match state.store.list_sessions() {
-        Ok(list) => (StatusCode::OK, Json(list)),
-        Err(_) => (StatusCode::INTERNAL_SERVER_ERROR, Json(Vec::new())),
+    match state
+        .store
+        .insert_message(&request.sender, &request.target, &request.payload)
+    {
+        Ok(message) => {
+            let _ = state.tx.send(message.id);
+            (StatusCode::OK, Json(json!({"id": message.id})))
+        }
+        Err(error) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({"error": error.to_string()})),
+        ),
     }
 }
 
-/// Remote Streamable HTTP MCP Endpoint (/mcp)
-/// Compatible with Claude App Connectors & Gemini App Custom Apps
+/// Remote HTTP MCP Endpoint (/mcp?key=<session_key>)
 async fn api_mcp(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
-    Query(q): Query<McpQuery>,
+    Query(query): Query<KeyQuery>,
     Json(body): Json<Value>,
 ) -> impl IntoResponse {
-    if !check_auth(&state, &headers, q.psk.as_deref()) {
-        return (StatusCode::UNAUTHORIZED, Json(json!({"error": "UNAUTHORIZED"})));
-    }
-
-    let default_id = q
-        .id
-        .or_else(|| headers.get("x-legion-id").and_then(|v| v.to_str().ok()).map(|s| s.to_string()))
-        .unwrap_or_else(|| "remote_ai".to_string());
-
-    if let (Some(role), Some(groups_csv)) = (q.role.as_deref(), q.groups.as_deref()) {
-        let grps: Vec<String> = groups_csv.split(',').map(|s| s.to_string()).collect();
-        let _ = state.store.register_session(&default_id, role, &grps);
-    }
+    let Some(session) = resolve_session(&state, &headers, query.key.as_deref()) else {
+        return (
+            StatusCode::UNAUTHORIZED,
+            Json(json!({"error": "INVALID_KEY"})),
+        );
+    };
 
     let rpc_id = body.get("id").cloned().unwrap_or(Value::Null);
-    let method = body.get("method").and_then(|m| m.as_str()).unwrap_or("");
+    let method = body.get("method").and_then(|value| value.as_str()).unwrap_or("");
 
     let result = match method {
         "initialize" => json!({
@@ -306,16 +519,19 @@ async fn api_mcp(
             "capabilities": { "tools": {} },
             "serverInfo": { "name": "legion", "version": env!("CARGO_PKG_VERSION") }
         }),
-        "notifications/initialized" => return (StatusCode::ACCEPTED, Json(json!({}))),
+        "notifications/initialized" => {
+            return (StatusCode::ACCEPTED, Json(json!({})));
+        }
         "tools/list" => mcp_tools_schema(),
         "tools/call" => {
             let params = body.get("params").cloned().unwrap_or(json!({}));
-            let tool = params.get("name").and_then(|v| v.as_str()).unwrap_or("");
-            let args = params.get("arguments").cloned().unwrap_or(json!({}));
-            let text = handle_mcp_tool(&state, &default_id, tool, &args);
-            json!({
-                "content": [{ "type": "text", "text": text }]
-            })
+            let tool = params
+                .get("name")
+                .and_then(|value| value.as_str())
+                .unwrap_or("");
+            let arguments = params.get("arguments").cloned().unwrap_or(json!({}));
+            let text = handle_mcp_tool(&state, &session, tool, &arguments);
+            json!({ "content": [{ "type": "text", "text": text }] })
         }
         _ => {
             return (
@@ -331,11 +547,7 @@ async fn api_mcp(
 
     (
         StatusCode::OK,
-        Json(json!({
-            "jsonrpc": "2.0",
-            "id": rpc_id,
-            "result": result
-        })),
+        Json(json!({ "jsonrpc": "2.0", "id": rpc_id, "result": result })),
     )
 }
 
@@ -344,11 +556,11 @@ pub fn mcp_tools_schema() -> Value {
         "tools": [
             {
                 "name": "pub",
-                "description": "Send msg to session ID or #group. Returns unread inbox.",
+                "description": "Send msg to session ID or #room. Returns unread inbox.",
                 "inputSchema": {
                     "type": "object",
                     "properties": {
-                        "to": { "type": "string", "description": "Target ID or #group" },
+                        "to": { "type": "string", "description": "Target ID or #room" },
                         "msg": { "type": "string", "description": "Compact 1-line message" }
                     },
                     "required": ["to", "msg"]
@@ -356,56 +568,380 @@ pub fn mcp_tools_schema() -> Value {
             },
             {
                 "name": "sub",
-                "description": "Read unread msgs for my ID & joined groups.",
-                "inputSchema": {
-                    "type": "object",
-                    "properties": {}
-                }
+                "description": "Read unread msgs for my ID & assigned rooms.",
+                "inputSchema": { "type": "object", "properties": {} }
             },
             {
                 "name": "who",
-                "description": "List sessions with roles & groups.",
-                "inputSchema": {
-                    "type": "object",
-                    "properties": {}
-                }
+                "description": "Show my assigned rooms & all sessions.",
+                "inputSchema": { "type": "object", "properties": {} }
             }
         ]
     })
 }
 
-fn handle_mcp_tool(state: &AppState, session_id: &str, tool: &str, args: &Value) -> String {
+fn handle_mcp_tool(state: &AppState, session: &SessionInfo, tool: &str, arguments: &Value) -> String {
     match tool {
         "pub" => {
-            let to = args.get("to").and_then(|v| v.as_str()).unwrap_or("#all");
-            let msg = args.get("msg").and_then(|v| v.as_str()).unwrap_or("");
-            match state.store.insert_message(session_id, to, msg) {
-                Ok(rec) => {
-                    let _ = state.tx.send(rec.id);
+            let to = arguments
+                .get("to")
+                .and_then(|value| value.as_str())
+                .unwrap_or("#all");
+            let message = arguments
+                .get("msg")
+                .and_then(|value| value.as_str())
+                .unwrap_or("");
+            match state.store.insert_message(&session.id, to, message) {
+                Ok(record) => {
+                    let _ = state.tx.send(record.id);
                     let unread = state
                         .store
-                        .fetch_unread(session_id, true)
-                        .map(|m| format_wire_lines(&m))
+                        .fetch_unread(&session.id, true)
+                        .map(|messages| format_wire_lines(&messages))
                         .unwrap_or_else(|_| "EMPTY".to_string());
                     if unread == "EMPTY" {
-                        format!("SENT #{}", rec.id)
-                    } else {
-                        format!("SENT #{}\n{}", rec.id, unread)
+                        format!("SENT #{}", record.id)
+                    }
+                    else {
+                        format!("SENT #{}\n{}", record.id, unread)
                     }
                 }
-                Err(e) => format!("ERR {}", e),
+                Err(error) => format!("ERR {}", error),
             }
         }
         "sub" => state
             .store
-            .fetch_unread(session_id, true)
-            .map(|m| format_wire_lines(&m))
-            .unwrap_or_else(|e| format!("ERR {}", e)),
+            .fetch_unread(&session.id, true)
+            .map(|messages| format_wire_lines(&messages))
+            .unwrap_or_else(|error| format!("ERR {}", error)),
         "who" => state
             .store
             .list_sessions()
-            .map(|s| format_who_line(&s))
-            .unwrap_or_else(|e| format!("ERR {}", e)),
+            .map(|sessions| {
+                format!(
+                    "ME:{}[{}]\n{}",
+                    session.id,
+                    session.rooms.join(","),
+                    format_who_line(&sessions)
+                )
+            })
+            .unwrap_or_else(|error| format!("ERR {}", error)),
         _ => "ERR unknown tool".to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use reqwest::Client;
+
+    async fn spawn_test_server(admin_key: Option<String>) -> (String, Arc<AppState>) {
+        let store = Store::open(":memory:").unwrap();
+        let (tx, _) = broadcast::channel(64);
+        let state = Arc::new(AppState {
+            store,
+            admin_key,
+            tx,
+        });
+        let router = build_router(state.clone());
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            axum::serve(listener, router).await.unwrap();
+        });
+        (format!("http://{}", address), state)
+    }
+
+    #[tokio::test]
+    async fn test_http_auth_and_admin_key_protection() {
+        let (base_url, _) = spawn_test_server(Some("secret-admin".to_string())).await;
+        let client = Client::new();
+
+        let unauth_admin = client
+            .get(format!("{}/api/admin/sessions", base_url))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(unauth_admin.status(), StatusCode::UNAUTHORIZED);
+
+        let create_resp = client
+            .post(format!("{}/api/admin/sessions", base_url))
+            .bearer_auth("secret-admin")
+            .json(&json!({"id": "claude_ui", "role": "UI"}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(create_resp.status(), StatusCode::OK);
+        let created_json: Value = create_resp.json().await.unwrap();
+        let session_key = created_json["api_key"].as_str().unwrap().to_string();
+
+        let bad_key_resp = client
+            .get(format!("{}/api/me", base_url))
+            .bearer_auth("lg_wrong")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(bad_key_resp.status(), StatusCode::UNAUTHORIZED);
+
+        let good_key_resp = client
+            .get(format!("{}/api/me", base_url))
+            .bearer_auth(&session_key)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(good_key_resp.status(), StatusCode::OK);
+        assert_eq!(good_key_resp.text().await.unwrap(), "claude_ui(UI)[#all]");
+
+        let delete_all_resp = client
+            .delete(format!("{}/api/admin/rooms/%23all", base_url))
+            .bearer_auth("secret-admin")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(delete_all_resp.status(), StatusCode::BAD_REQUEST);
+    }
+
+    #[tokio::test]
+    async fn test_http_room_isolation_and_piggybacking() {
+        let (base_url, _) = spawn_test_server(None).await;
+        let client = Client::new();
+
+        let ui_session: Value = client
+            .post(format!("{}/api/admin/sessions", base_url))
+            .json(&json!({"id": "claude_ui", "role": "UI"}))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let srv_session: Value = client
+            .post(format!("{}/api/admin/sessions", base_url))
+            .json(&json!({"id": "anti_srv", "role": "Server"}))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+
+        let ui_key = ui_session["api_key"].as_str().unwrap();
+        let srv_key = srv_session["api_key"].as_str().unwrap();
+
+        client
+            .post(format!("{}/api/admin/rooms", base_url))
+            .json(&json!({"name": "#ui", "description": "UI room"}))
+            .send()
+            .await
+            .unwrap();
+        client
+            .post(format!("{}/api/admin/rooms", base_url))
+            .json(&json!({"name": "#server", "description": "Server room"}))
+            .send()
+            .await
+            .unwrap();
+
+        client
+            .post(format!("{}/api/admin/rooms/assign", base_url))
+            .json(&json!({"room": "#ui", "session_id": "claude_ui"}))
+            .send()
+            .await
+            .unwrap();
+        client
+            .post(format!("{}/api/admin/rooms/assign", base_url))
+            .json(&json!({"room": "#server", "session_id": "anti_srv"}))
+            .send()
+            .await
+            .unwrap();
+
+        client
+            .post(format!("{}/api/pub", base_url))
+            .bearer_auth(ui_key)
+            .json(&json!({"target": "#ui", "payload": "ui only", "piggyback": true}))
+            .send()
+            .await
+            .unwrap();
+
+        client
+            .post(format!("{}/api/pub", base_url))
+            .bearer_auth(srv_key)
+            .json(&json!({"target": "#all", "payload": "srv to all", "piggyback": true}))
+            .send()
+            .await
+            .unwrap();
+
+        let ui_pub_resp: Value = client
+            .post(format!("{}/api/pub", base_url))
+            .bearer_auth(ui_key)
+            .json(&json!({"target": "#all", "payload": "ui reply", "piggyback": true}))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(ui_pub_resp["unread"].as_str().unwrap(), "#2 anti_srv>#all:srv to all");
+
+        let srv_sub = client
+            .get(format!("{}/api/sub?wait=0&ack=true", base_url))
+            .bearer_auth(srv_key)
+            .send()
+            .await
+            .unwrap()
+            .text()
+            .await
+            .unwrap();
+        assert_eq!(srv_sub, "#3 claude_ui>#all:ui reply");
+    }
+
+    #[tokio::test]
+    async fn test_http_long_poll_wakes_immediately() {
+        let (base_url, _) = spawn_test_server(None).await;
+        let client = Client::new();
+
+        let waiter: Value = client
+            .post(format!("{}/api/admin/sessions", base_url))
+            .json(&json!({"id": "waiter", "role": ""}))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let waiter_key = waiter["api_key"].as_str().unwrap().to_string();
+
+        let sender: Value = client
+            .post(format!("{}/api/admin/sessions", base_url))
+            .json(&json!({"id": "sender", "role": ""}))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let sender_key = sender["api_key"].as_str().unwrap().to_string();
+
+        let poll_client = client.clone();
+        let poll_url = format!("{}/api/sub?wait=10&ack=true", base_url);
+        let poll_task = tokio::spawn(async move {
+            poll_client
+                .get(poll_url)
+                .bearer_auth(waiter_key)
+                .send()
+                .await
+                .unwrap()
+                .text()
+                .await
+                .unwrap()
+        });
+
+        tokio::time::sleep(Duration::from_millis(80)).await;
+        let started = tokio::time::Instant::now();
+
+        client
+            .post(format!("{}/api/pub", base_url))
+            .bearer_auth(sender_key)
+            .json(&json!({"target": "waiter", "payload": "wake up", "piggyback": false}))
+            .send()
+            .await
+            .unwrap();
+
+        let received = tokio::time::timeout(Duration::from_secs(2), poll_task)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(started.elapsed() < Duration::from_secs(2));
+        assert_eq!(received, "#1 sender>waiter:wake up");
+    }
+
+    #[tokio::test]
+    async fn test_remote_mcp_endpoint() {
+        let (base_url, _) = spawn_test_server(None).await;
+        let client = Client::new();
+
+        let plan_session: Value = client
+            .post(format!("{}/api/admin/sessions", base_url))
+            .json(&json!({"id": "gemini_plan", "role": "Plan"}))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let plan_key = plan_session["api_key"].as_str().unwrap();
+
+        let init_resp: Value = client
+            .post(format!("{}/mcp?key={}", base_url, plan_key))
+            .json(&json!({"jsonrpc": "2.0", "id": 1, "method": "initialize"}))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(
+            init_resp["result"]["serverInfo"]["version"],
+            env!("CARGO_PKG_VERSION")
+        );
+
+        let tools_resp: Value = client
+            .post(format!("{}/mcp?key={}", base_url, plan_key))
+            .json(&json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let tools = tools_resp["result"]["tools"].as_array().unwrap();
+        assert_eq!(tools.len(), 3);
+
+        client
+            .post(format!("{}/api/admin/pub", base_url))
+            .json(&json!({"sender": "human", "target": "#all", "payload": "start sprint"}))
+            .send()
+            .await
+            .unwrap();
+
+        let pub_resp: Value = client
+            .post(format!("{}/mcp?key={}", base_url, plan_key))
+            .json(&json!({
+                "jsonrpc": "2.0",
+                "id": 3,
+                "method": "tools/call",
+                "params": {
+                    "name": "pub",
+                    "arguments": { "to": "#all", "msg": "plan ready" }
+                }
+            }))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(
+            pub_resp["result"]["content"][0]["text"],
+            "SENT #2\n#1 human>#all:start sprint"
+        );
+
+        let who_resp: Value = client
+            .post(format!("{}/mcp?key={}", base_url, plan_key))
+            .json(&json!({
+                "jsonrpc": "2.0",
+                "id": 4,
+                "method": "tools/call",
+                "params": { "name": "who", "arguments": {} }
+            }))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(
+            who_resp["result"]["content"][0]["text"],
+            "ME:gemini_plan[#all]\ngemini_plan(Plan)[#all]"
+        );
     }
 }

@@ -3,11 +3,8 @@ use crate::cli::ClientConfig;
 use serde_json::{json, Value};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
-/// Local Stdio MCP server bridge (`legion mcp`)
-/// Forwards tool calls to the HTTP broker using ultra-compact 3-tool schema.
-pub async fn run_stdio_mcp(cfg: ClientConfig) -> Result<(), Box<dyn std::error::Error>> {
-    let _ = cfg.reg().await;
-
+/// Local Stdio MCP server bridge (`legion mcp`) using only LEGION_KEY.
+pub async fn run_stdio_mcp(client_config: ClientConfig) -> Result<(), Box<dyn std::error::Error>> {
     let stdin = tokio::io::stdin();
     let mut stdout = tokio::io::stdout();
     let mut reader = BufReader::new(stdin).lines();
@@ -17,13 +14,15 @@ pub async fn run_stdio_mcp(cfg: ClientConfig) -> Result<(), Box<dyn std::error::
         if trimmed.is_empty() {
             continue;
         }
-        let Ok(req) = serde_json::from_str::<Value>(trimmed) else {
+        let Ok(request) = serde_json::from_str::<Value>(trimmed) else {
             continue;
         };
 
-        let rpc_id = req.get("id").cloned();
-        let method = req.get("method").and_then(|m| m.as_str()).unwrap_or("");
-
+        let rpc_id = request.get("id").cloned();
+        let method = request
+            .get("method")
+            .and_then(|value| value.as_str())
+            .unwrap_or("");
         if method == "notifications/initialized" || rpc_id.is_none() {
             continue;
         }
@@ -36,44 +35,58 @@ pub async fn run_stdio_mcp(cfg: ClientConfig) -> Result<(), Box<dyn std::error::
             }),
             "tools/list" => mcp_tools_schema(),
             "tools/call" => {
-                let params = req.get("params").cloned().unwrap_or(json!({}));
-                let name = params.get("name").and_then(|v| v.as_str()).unwrap_or("");
-                let args = params.get("arguments").cloned().unwrap_or(json!({}));
+                let params = request.get("params").cloned().unwrap_or(json!({}));
+                let name = params
+                    .get("name")
+                    .and_then(|value| value.as_str())
+                    .unwrap_or("");
+                let arguments = params.get("arguments").cloned().unwrap_or(json!({}));
 
                 let text = match name {
                     "pub" => {
-                        let to = args.get("to").and_then(|v| v.as_str()).unwrap_or("#all");
-                        let msg = args.get("msg").and_then(|v| v.as_str()).unwrap_or("");
-                        cfg.publish(to, msg).await.unwrap_or_else(|e| format!("ERR {}", e))
+                        let to = arguments
+                            .get("to")
+                            .and_then(|value| value.as_str())
+                            .unwrap_or("#all");
+                        let message = arguments
+                            .get("msg")
+                            .and_then(|value| value.as_str())
+                            .unwrap_or("");
+                        client_config
+                            .publish(to, message)
+                            .await
+                            .unwrap_or_else(|error| format!("ERR {}", error))
                     }
-                    "sub" => cfg.subscribe(0, false).await.unwrap_or_else(|e| format!("ERR {}", e)),
-                    "who" => cfg.who().await.unwrap_or_else(|e| format!("ERR {}", e)),
+                    "sub" => client_config
+                        .subscribe(0, false)
+                        .await
+                        .unwrap_or_else(|error| format!("ERR {}", error)),
+                    "who" => client_config
+                        .who()
+                        .await
+                        .unwrap_or_else(|error| format!("ERR {}", error)),
                     _ => "ERR unknown tool".to_string(),
                 };
-                json!({
-                    "content": [{ "type": "text", "text": text }]
-                })
+                json!({ "content": [{ "type": "text", "text": text }] })
             }
             _ => {
-                let err_resp = json!({
+                let error_response = json!({
                     "jsonrpc": "2.0",
                     "id": rpc_id,
                     "error": { "code": -32601, "message": "Method not found" }
                 });
-                let out = format!("{}\n", err_resp);
-                stdout.write_all(out.as_bytes()).await?;
+                stdout
+                    .write_all(format!("{}\n", error_response).as_bytes())
+                    .await?;
                 stdout.flush().await?;
                 continue;
             }
         };
 
-        let resp = json!({
-            "jsonrpc": "2.0",
-            "id": rpc_id,
-            "result": result
-        });
-        let out = format!("{}\n", resp);
-        stdout.write_all(out.as_bytes()).await?;
+        let response = json!({ "jsonrpc": "2.0", "id": rpc_id, "result": result });
+        stdout
+            .write_all(format!("{}\n", response).as_bytes())
+            .await?;
         stdout.flush().await?;
     }
 

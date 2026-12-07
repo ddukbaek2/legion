@@ -3,52 +3,86 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>legion — Live Session Console</title>
+<title>legion v2 — Command Console</title>
 <style>
-  :root { --bg: #0f1117; --card: #171a23; --border: #262b38; --text: #e6e9f2; --muted: #8a93a6; --accent: #6c8cff; }
+  :root { --bg: #0e1017; --card: #161923; --panel: #12151e; --border: #252b3b; --text: #e6e9f2; --muted: #8a93a6; --accent: #6c8cff; --green: #7ee787; --danger: #f87171; }
   * { box-sizing: border-box; }
   body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--text); display: flex; flex-direction: column; height: 100vh; }
-  header { padding: 12px 18px; border-bottom: 1px solid var(--border); display: flex; gap: 12px; align-items: center; justify-content: space-between; background: var(--card); }
-  header h1 { margin: 0; font-size: 16px; letter-spacing: 0.5px; }
-  .controls { display: flex; gap: 8px; align-items: center; }
-  input, select, button { background: #10131a; color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 6px 10px; font-size: 13px; }
+  header { padding: 10px 16px; border-bottom: 1px solid var(--border); display: flex; gap: 12px; align-items: center; justify-content: space-between; background: var(--card); }
+  header h1 { margin: 0; font-size: 15px; letter-spacing: 0.5px; }
+  .row { display: flex; gap: 6px; align-items: center; }
+  input, button { background: #0f1219; color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 6px 9px; font-size: 12px; }
   button { background: var(--accent); border-color: var(--accent); color: #fff; cursor: pointer; font-weight: 600; }
-  main { flex: 1; display: grid; grid-template-columns: 240px 1fr; overflow: hidden; }
-  aside { border-right: 1px solid var(--border); padding: 12px; overflow-y: auto; background: #13161f; }
-  aside h2 { margin: 0 0 10px; font-size: 12px; color: var(--muted); text-transform: uppercase; }
-  .session { padding: 8px; border: 1px solid var(--border); border-radius: 6px; margin-bottom: 8px; font-size: 12px; background: var(--card); }
-  .session .id { font-weight: 700; color: #9db4ff; }
-  .session .meta { color: var(--muted); margin-top: 3px; }
+  button.ghost { background: transparent; border-color: var(--border); color: var(--muted); }
+  button.danger { background: transparent; border-color: var(--danger); color: var(--danger); padding: 2px 6px; font-size: 11px; }
+  .status-banner { display: none; padding: 7px 16px; background: rgba(248, 113, 113, 0.14); border-bottom: 1px solid var(--danger); color: #fecaca; font-size: 12px; }
+  .status-banner.visible { display: block; }
+  main { flex: 1; display: grid; grid-template-columns: 270px 300px 1fr; overflow: hidden; }
+  aside { border-right: 1px solid var(--border); padding: 12px; overflow-y: auto; background: var(--panel); display: flex; flex-direction: column; gap: 10px; }
+  h2 { margin: 0; font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.6px; }
+  .card { padding: 9px; border: 1px solid var(--border); border-radius: 8px; background: var(--card); font-size: 12px; }
+  .session-card { cursor: grab; }
+  .session-card:active { cursor: grabbing; opacity: 0.7; }
+  .session-head { display: flex; justify-content: space-between; align-items: center; }
+  .session-id { font-weight: 700; color: #9db4ff; }
+  .key-box { margin-top: 5px; font-family: ui-monospace, monospace; font-size: 11px; background: #0b0d13; padding: 4px 6px; border-radius: 4px; display: flex; justify-content: space-between; align-items: center; color: #cbd5e1; }
+  .room-card { border: 1px dashed var(--border); transition: border-color 0.15s, background 0.15s; }
+  .room-card.drag-over { border-color: var(--accent); background: #1a2136; }
+  .members { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 8px; }
+  .chip { background: #1e263b; color: #c7d2fe; padding: 3px 7px; border-radius: 12px; font-size: 11px; display: inline-flex; align-items: center; gap: 5px; }
+  .chip button.remove-member { background: transparent; border: none; padding: 0 2px; cursor: pointer; color: var(--danger); font-weight: 700; font-size: 12px; line-height: 1; }
   .feed { display: flex; flex-direction: column; overflow: hidden; }
-  #logs { flex: 1; overflow-y: auto; padding: 14px 18px; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 13px; line-height: 1.55; }
-  .msg { padding: 6px 10px; border-bottom: 1px solid #1d212d; display: flex; gap: 10px; }
-  .msg .num { color: var(--muted); min-width: 42px; }
-  .msg .route { color: #7ee787; min-width: 170px; font-weight: 600; }
+  #logs { flex: 1; overflow-y: auto; padding: 12px 16px; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 13px; line-height: 1.5; }
+  .msg { padding: 5px 8px; border-bottom: 1px solid #1b1f2b; display: flex; gap: 10px; }
+  .msg .num { color: var(--muted); min-width: 38px; }
+  .msg .route { color: var(--green); min-width: 160px; font-weight: 600; }
   .msg .body { white-space: pre-wrap; word-break: break-word; flex: 1; }
   .msg .time { color: var(--muted); font-size: 11px; }
-  form.composer { display: flex; gap: 8px; padding: 12px 18px; border-top: 1px solid var(--border); background: var(--card); }
+  form.composer { display: flex; gap: 8px; padding: 10px 14px; border-top: 1px solid var(--border); background: var(--card); }
   form.composer input[name="payload"] { flex: 1; }
+  .hint { font-size: 11px; color: var(--muted); }
 </style>
 </head>
 <body>
 <header>
-  <h1>LEGION // Live Console</h1>
-  <div class="controls">
-    <input id="psk" type="password" placeholder="LEGION_PSK (선택)" />
-    <input id="filter" type="text" placeholder="필터 (ID 또는 #그룹)" />
+  <h1>LEGION v2 // Command Console</h1>
+  <div class="row">
+    <input id="adminKey" type="password" placeholder="LEGION_ADMIN_KEY (선택)" />
+    <input id="filter" type="text" placeholder="로그 필터 (ID / #방)" />
     <button id="connectBtn" type="button">연결</button>
   </div>
 </header>
+<div id="statusBanner" class="status-banner" role="alert"></div>
 <main>
+  <!-- 1. Sessions Panel (Issue Key + Draggable Cards) -->
   <aside>
-    <h2>Active Sessions</h2>
-    <div id="sessions"></div>
+    <h2>1. Sessions (키 발급 &amp; 드래그)</h2>
+    <form id="addSessionForm" class="card" style="display:flex;flex-direction:column;gap:6px;">
+      <input name="id" placeholder="세션 ID (예: claude_ui)" required />
+      <input name="role" placeholder="역할 (예: UI, 서버, 기획)" />
+      <button type="submit">+ 세션 생성 및 키 발급</button>
+    </form>
+    <div class="hint">세션 카드를 오른쪽 방으로 드래그해서 배치하세요.</div>
+    <div id="sessions" style="display:flex;flex-direction:column;gap:8px;"></div>
   </aside>
+
+  <!-- 2. Rooms Panel (Create Room + Drop Zones) -->
+  <aside>
+    <h2>2. Rooms (방 생성 &amp; 드롭존)</h2>
+    <form id="addRoomForm" class="card" style="display:flex;flex-direction:column;gap:6px;">
+      <input name="name" placeholder="방 이름 (예: #ui, #combat)" required />
+      <input name="description" placeholder="설명 (선택)" />
+      <button type="submit">+ 방 만들기</button>
+    </form>
+    <div id="rooms" style="display:flex;flex-direction:column;gap:8px;"></div>
+  </aside>
+
+  <!-- 3. Live Feed & Human Direct Command -->
   <section class="feed">
     <div id="logs"></div>
     <form class="composer" id="sendForm">
-      <input name="sender" value="human" style="width:90px" title="발신자 ID" />
-      <input name="target" value="#all" style="width:120px" placeholder="대상ID / #그룹" />
+      <input name="sender" value="human" style="width:80px" />
+      <input name="target" value="#all" style="width:110px" placeholder="대상ID / #방" />
       <input name="payload" placeholder="세션들에게 직접 지시 보내기..." required />
       <button type="submit">전송</button>
     </form>
@@ -57,92 +91,370 @@
 <script>
   let lastId = 0;
   let allLogs = [];
-  const pskInput = document.getElementById('psk');
+  let isDragging = false;
+  let lastSessionsJson = '';
+  let lastRoomsJson = '';
+
+  const adminKeyInput = document.getElementById('adminKey');
   const filterInput = document.getElementById('filter');
   const logsEl = document.getElementById('logs');
   const sessionsEl = document.getElementById('sessions');
+  const roomsEl = document.getElementById('rooms');
+  const statusBanner = document.getElementById('statusBanner');
 
-  pskInput.value = localStorage.getItem('legion_psk') || '';
+  adminKeyInput.value = localStorage.getItem('legion_admin_key') || '';
+
+  function showStatusError(message) {
+    statusBanner.textContent = message;
+    statusBanner.classList.add('visible');
+  }
+
+  function clearStatusError() {
+    statusBanner.textContent = '';
+    statusBanner.classList.remove('visible');
+  }
+
   document.getElementById('connectBtn').onclick = () => {
-    localStorage.setItem('legion_psk', pskInput.value);
-    lastId = 0; allLogs = [];
-    poll();
+    localStorage.setItem('legion_admin_key', adminKeyInput.value);
+    lastId = 0;
+    allLogs = [];
+    lastSessionsJson = '';
+    lastRoomsJson = '';
+    clearStatusError();
+    refreshAll();
   };
   filterInput.oninput = renderLogs;
 
-  function headers() {
-    const h = { 'Content-Type': 'application/json' };
-    if (pskInput.value) h['Authorization'] = 'Bearer ' + pskInput.value;
-    return h;
+  function buildHeaders() {
+    const headersMap = { 'Content-Type': 'application/json' };
+    if (adminKeyInput.value) {
+      headersMap['Authorization'] = 'Bearer ' + adminKeyInput.value;
+    }
+    return headersMap;
+  }
+
+  function escapeHtml(text) {
+    return String(text).replace(/[&<>"']/g, (character) => ({
+      '&': '&amp;',
+      '<': '&lt;',
+      '>': '&gt;',
+      '"': '&quot;',
+      "'": '&#39;'
+    }[character]));
+  }
+
+  async function copyKey(keyValue, buttonElement) {
+    try {
+      await navigator.clipboard.writeText(keyValue);
+      const originalLabel = buttonElement.textContent;
+      buttonElement.textContent = '복사됨';
+      setTimeout(() => {
+        buttonElement.textContent = originalLabel;
+      }, 1200);
+    }
+    catch (error) {
+      showStatusError('클립보드 복사에 실패했습니다.');
+    }
+  }
+
+  async function deleteSession(sessionId) {
+    if (!confirm(sessionId + ' 세션을 삭제할까요?')) {
+      return;
+    }
+    const response = await fetch('/api/admin/sessions/' + encodeURIComponent(sessionId), {
+      method: 'DELETE',
+      headers: buildHeaders()
+    });
+    if (response.status === 401) {
+      showStatusError('관리자 키 인증에 실패했습니다(401). 상단 LEGION_ADMIN_KEY를 확인하세요.');
+      return;
+    }
+    refreshAll();
+  }
+
+  async function deleteRoom(roomName) {
+    if (!confirm(roomName + ' 방을 삭제할까요?')) {
+      return;
+    }
+    const response = await fetch('/api/admin/rooms/' + encodeURIComponent(roomName), {
+      method: 'DELETE',
+      headers: buildHeaders()
+    });
+    if (response.status === 401) {
+      showStatusError('관리자 키 인증에 실패했습니다(401). 상단 LEGION_ADMIN_KEY를 확인하세요.');
+      return;
+    }
+    refreshAll();
+  }
+
+  async function assignMember(roomName, sessionId) {
+    if (!roomName || !sessionId) {
+      return;
+    }
+    const response = await fetch('/api/admin/rooms/assign', {
+      method: 'POST',
+      headers: buildHeaders(),
+      body: JSON.stringify({ room: roomName, session_id: sessionId })
+    });
+    if (response.status === 401) {
+      showStatusError('관리자 키 인증에 실패했습니다(401). 상단 LEGION_ADMIN_KEY를 확인하세요.');
+      return;
+    }
+    refreshAll();
+  }
+
+  async function unassignMember(roomName, sessionId) {
+    const response = await fetch('/api/admin/rooms/unassign', {
+      method: 'POST',
+      headers: buildHeaders(),
+      body: JSON.stringify({ room: roomName, session_id: sessionId })
+    });
+    if (response.status === 401) {
+      showStatusError('관리자 키 인증에 실패했습니다(401). 상단 LEGION_ADMIN_KEY를 확인하세요.');
+      return;
+    }
+    refreshAll();
+  }
+
+  function renderSessions(sessions) {
+    sessionsEl.innerHTML = sessions.map((session) => `
+      <div class="card session-card" draggable="true" data-session-id="${escapeHtml(session.id)}">
+        <div class="session-head">
+          <span class="session-id">${escapeHtml(session.id)} ${session.role ? `(${escapeHtml(session.role)})` : ''}</span>
+          <button type="button" class="danger" data-action="delete-session" data-session-id="${escapeHtml(session.id)}">삭제</button>
+        </div>
+        <div class="hint" style="margin-top:3px;">cursor #${session.last_read_id}</div>
+        <div class="key-box">
+          <span>${escapeHtml(session.api_key)}</span>
+          <button type="button" class="ghost" style="padding:2px 6px;font-size:10px;" data-action="copy-key" data-api-key="${escapeHtml(session.api_key)}">복사</button>
+        </div>
+      </div>
+    `).join('');
+  }
+
+  function renderRooms(rooms) {
+    roomsEl.innerHTML = rooms.map((room) => `
+      <div class="card room-card" data-room-name="${escapeHtml(room.name)}">
+        <div class="session-head">
+          <strong>${escapeHtml(room.name)}</strong>
+          ${room.name !== '#all' ? `<button type="button" class="danger" data-action="delete-room" data-room-name="${escapeHtml(room.name)}">삭제</button>` : ''}
+        </div>
+        ${room.description ? `<div class="hint">${escapeHtml(room.description)}</div>` : ''}
+        <div class="members">
+          ${room.members.length ? room.members.map((member) => `
+            <span class="chip">${escapeHtml(member)} <button type="button" class="remove-member" data-action="unassign-member" data-room-name="${escapeHtml(room.name)}" data-session-id="${escapeHtml(member)}" title="방에서 제외">×</button></span>
+          `).join('') : '<span class="hint">여기로 세션을 드래그하세요</span>'}
+        </div>
+      </div>
+    `).join('');
   }
 
   function renderLogs() {
-    const f = filterInput.value.trim().toLowerCase();
-    const filtered = f ? allLogs.filter(m =>
-      m.sender.toLowerCase().includes(f) ||
-      m.target.toLowerCase().includes(f) ||
-      m.payload.toLowerCase().includes(f)
+    const filterText = filterInput.value.trim().toLowerCase();
+    const filteredLogs = filterText ? allLogs.filter((message) =>
+      message.sender.toLowerCase().includes(filterText) ||
+      message.target.toLowerCase().includes(filterText) ||
+      message.payload.toLowerCase().includes(filterText)
     ) : allLogs;
-    logsEl.innerHTML = filtered.map(m => `
+    logsEl.innerHTML = filteredLogs.map((message) => `
       <div class="msg">
-        <span class="num">#${m.id}</span>
-        <span class="route">${esc(m.sender)} &gt; ${esc(m.target)}</span>
-        <span class="body">${esc(m.payload)}</span>
-        <span class="time">${(m.created_at || '').slice(11, 19)}</span>
+        <span class="num">#${message.id}</span>
+        <span class="route">${escapeHtml(message.sender)} &gt; ${escapeHtml(message.target)}</span>
+        <span class="body">${escapeHtml(message.payload)}</span>
+        <span class="time">${(message.created_at || '').slice(11, 19)}</span>
       </div>
     `).join('');
     logsEl.scrollTop = logsEl.scrollHeight;
   }
 
-  function esc(s) {
-    return String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-  }
+  sessionsEl.addEventListener('dragstart', (event) => {
+    const card = event.target.closest('.session-card');
+    if (!card) {
+      return;
+    }
+    isDragging = true;
+    event.dataTransfer.setData('text/plain', card.dataset.sessionId || '');
+  });
 
-  async function poll() {
+  sessionsEl.addEventListener('dragend', () => {
+    isDragging = false;
+  });
+
+  sessionsEl.addEventListener('click', (event) => {
+    const button = event.target.closest('button[data-action]');
+    if (!button) {
+      return;
+    }
+    const action = button.dataset.action;
+    if (action === 'delete-session') {
+      deleteSession(button.dataset.sessionId);
+    }
+    else if (action === 'copy-key') {
+      copyKey(button.dataset.apiKey, button);
+    }
+  });
+
+  roomsEl.addEventListener('dragover', (event) => {
+    const roomCard = event.target.closest('.room-card');
+    if (!roomCard) {
+      return;
+    }
+    event.preventDefault();
+    roomCard.classList.add('drag-over');
+  });
+
+  roomsEl.addEventListener('dragleave', (event) => {
+    const roomCard = event.target.closest('.room-card');
+    if (!roomCard) {
+      return;
+    }
+    if (!roomCard.contains(event.relatedTarget)) {
+      roomCard.classList.remove('drag-over');
+    }
+  });
+
+  roomsEl.addEventListener('drop', (event) => {
+    const roomCard = event.target.closest('.room-card');
+    if (!roomCard) {
+      return;
+    }
+    event.preventDefault();
+    roomCard.classList.remove('drag-over');
+    isDragging = false;
+    const sessionId = event.dataTransfer.getData('text/plain');
+    assignMember(roomCard.dataset.roomName, sessionId);
+  });
+
+  roomsEl.addEventListener('click', (event) => {
+    const button = event.target.closest('button[data-action]');
+    if (!button) {
+      return;
+    }
+    const action = button.dataset.action;
+    if (action === 'delete-room') {
+      deleteRoom(button.dataset.roomName);
+    }
+    else if (action === 'unassign-member') {
+      unassignMember(button.dataset.roomName, button.dataset.sessionId);
+    }
+  });
+
+  async function refreshAll() {
     try {
-      const [lr, sr] = await Promise.all([
-        fetch(`/api/logs?after=${lastId}&limit=200`, { headers: headers() }),
-        fetch(`/api/sessions`, { headers: headers() })
+      const requestHeaders = buildHeaders();
+      const [sessionsResponse, roomsResponse, logsResponse] = await Promise.all([
+        fetch('/api/admin/sessions', { headers: requestHeaders }),
+        fetch('/api/admin/rooms', { headers: requestHeaders }),
+        fetch(`/api/admin/logs?after=${lastId}&limit=200`, { headers: requestHeaders })
       ]);
-      if (lr.ok) {
-        const msgs = await lr.json();
-        if (msgs.length) {
-          allLogs.push(...msgs);
-          lastId = msgs[msgs.length - 1].id;
+
+      if (sessionsResponse.status === 401 || roomsResponse.status === 401 || logsResponse.status === 401) {
+        showStatusError('관리자 키 인증에 실패했습니다(401). 상단 LEGION_ADMIN_KEY를 입력하고 연결을 누르세요.');
+        return;
+      }
+
+      clearStatusError();
+
+      if (sessionsResponse.ok && !isDragging) {
+        const sessionsText = await sessionsResponse.text();
+        if (sessionsText !== lastSessionsJson) {
+          lastSessionsJson = sessionsText;
+          const sessions = JSON.parse(sessionsText);
+          renderSessions(sessions);
+        }
+      }
+
+      if (roomsResponse.ok && !isDragging) {
+        const roomsText = await roomsResponse.text();
+        if (roomsText !== lastRoomsJson) {
+          lastRoomsJson = roomsText;
+          const rooms = JSON.parse(roomsText);
+          renderRooms(rooms);
+        }
+      }
+
+      if (logsResponse.ok) {
+        const messages = await logsResponse.json();
+        if (messages.length) {
+          allLogs.push(...messages);
+          lastId = messages[messages.length - 1].id;
           renderLogs();
         }
       }
-      if (sr.ok) {
-        const list = await sr.json();
-        sessionsEl.innerHTML = list.map(s => `
-          <div class="session">
-            <div class="id">${esc(s.id)} ${s.role ? `(${esc(s.role)})` : ''}</div>
-            <div class="meta">${esc(s.groups.join(', '))} · cursor #${s.last_read_id}</div>
-          </div>
-        `).join('');
-      }
-    } catch (e) {}
+    }
+    catch (error) {}
   }
 
-  document.getElementById('sendForm').onsubmit = async (e) => {
-    e.preventDefault();
-    const fd = new FormData(e.target);
-    await fetch('/api/pub', {
+  document.getElementById('addSessionForm').onsubmit = async (event) => {
+    event.preventDefault();
+    const formData = new FormData(event.target);
+    const response = await fetch('/api/admin/sessions', {
       method: 'POST',
-      headers: headers(),
+      headers: buildHeaders(),
       body: JSON.stringify({
-        sender: fd.get('sender') || 'human',
-        target: fd.get('target') || '#all',
-        payload: fd.get('payload'),
-        piggyback: false
+        id: formData.get('id'),
+        role: formData.get('role') || ''
       })
     });
-    e.target.payload.value = '';
-    poll();
+    if (response.status === 401) {
+      showStatusError('관리자 키 인증에 실패했습니다(401).');
+      return;
+    }
+    if (!response.ok) {
+      const errData = await response.json().catch(() => ({}));
+      showStatusError(errData.error || '세션 생성에 실패했습니다.');
+      return;
+    }
+    event.target.reset();
+    refreshAll();
   };
 
-  poll();
-  setInterval(poll, 1500);
+  document.getElementById('addRoomForm').onsubmit = async (event) => {
+    event.preventDefault();
+    const formData = new FormData(event.target);
+    const response = await fetch('/api/admin/rooms', {
+      method: 'POST',
+      headers: buildHeaders(),
+      body: JSON.stringify({
+        name: formData.get('name'),
+        description: formData.get('description') || ''
+      })
+    });
+    if (response.status === 401) {
+      showStatusError('관리자 키 인증에 실패했습니다(401).');
+      return;
+    }
+    if (!response.ok) {
+      const errData = await response.json().catch(() => ({}));
+      showStatusError(errData.error || '방 생성에 실패했습니다.');
+      return;
+    }
+    event.target.reset();
+    refreshAll();
+  };
+
+  document.getElementById('sendForm').onsubmit = async (event) => {
+    event.preventDefault();
+    const formData = new FormData(event.target);
+    const response = await fetch('/api/admin/pub', {
+      method: 'POST',
+      headers: buildHeaders(),
+      body: JSON.stringify({
+        sender: formData.get('sender') || 'human',
+        target: formData.get('target') || '#all',
+        payload: formData.get('payload')
+      })
+    });
+    if (response.status === 401) {
+      showStatusError('관리자 키 인증에 실패했습니다(401).');
+      return;
+    }
+    event.target.payload.value = '';
+    refreshAll();
+  };
+
+  refreshAll();
+  setInterval(refreshAll, 2000);
 </script>
 </body>
 </html>
