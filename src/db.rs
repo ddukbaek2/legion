@@ -259,10 +259,6 @@ impl Store {
              ON CONFLICT(id) DO UPDATE SET role = excluded.role, last_seen = excluded.last_seen",
             params![trimmed_id, api_key, role.trim(), now],
         )?;
-        connection.execute(
-            "INSERT OR IGNORE INTO room_members (room_name, session_id) VALUES ('#all', ?1)",
-            params![trimmed_id],
-        )?;
 
         Ok(self.get_session_locked(&connection, trimmed_id)?)
     }
@@ -520,11 +516,13 @@ impl Store {
             if message.id > max_seen_id {
                 max_seen_id = message.id;
             }
+            let is_assigned = !session.rooms.is_empty();
             let is_direct_message = message.target == session.id;
             let is_room = message.target.starts_with('#')
                 && session.rooms.iter().any(|room| room == &message.target)
                 && message.sender != session.id;
-            let is_broadcast = message.target == "*" && message.sender != session.id;
+            let is_broadcast =
+                is_assigned && message.target == "*" && message.sender != session.id;
 
             if is_direct_message || is_room || is_broadcast {
                 matched.push(message);
@@ -644,7 +642,7 @@ mod tests {
         assert_eq!(created.id, "claude_ui");
         assert_eq!(created.role, "UI");
         assert!(created.api_key.starts_with("lg_"));
-        assert_eq!(created.rooms, vec!["#all".to_string()]);
+        assert!(created.rooms.is_empty());
 
         let resolved = store.resolve_by_key(&created.api_key).unwrap().unwrap();
         assert_eq!(resolved.id, "claude_ui");
@@ -659,11 +657,11 @@ mod tests {
 
         assert_eq!(
             format_session_line(&updated),
-            "claude_ui(Frontend)[#all]"
+            "claude_ui(Frontend)[]"
         );
 
         let no_role = store.create_session("worker_1", "").unwrap();
-        assert_eq!(format_session_line(&no_role), "worker_1[#all]");
+        assert_eq!(format_session_line(&no_role), "worker_1[]");
     }
 
     #[test]
@@ -671,6 +669,7 @@ mod tests {
         let store = Store::open(":memory:").unwrap();
         store.create_session("claude_ui", "UI").unwrap();
         store.create_session("anti_srv", "Server").unwrap();
+        store.create_session("unassigned_bot", "Idle").unwrap();
 
         assert!(matches!(
             store.create_room("   ", "").unwrap_err(),
@@ -692,11 +691,15 @@ mod tests {
         store.assign_member("#ui", "claude_ui").unwrap();
         store.assign_member("#combat", "anti_srv").unwrap();
 
+        store.insert_message("human", "#all", "All room notice").unwrap();
         store.insert_message("human", "#ui", "UI fix needed").unwrap();
         store.insert_message("human", "#combat", "Damage check").unwrap();
         store.insert_message("claude_ui", "#ui", "Working on HUD").unwrap();
         store.insert_message("anti_srv", "claude_ui", "Direct ping").unwrap();
         store.insert_message("human", "*", "Global notice").unwrap();
+
+        let unassigned_unread = store.fetch_unread("unassigned_bot", true).unwrap();
+        assert!(unassigned_unread.is_empty());
 
         let ui_unread = store.fetch_unread("claude_ui", true).unwrap();
         assert_eq!(ui_unread.len(), 3);
@@ -711,6 +714,7 @@ mod tests {
 
         store.unassign_member("#ui", "claude_ui").unwrap();
         store.insert_message("human", "#ui", "After unassign").unwrap();
+        store.insert_message("human", "*", "Global after unassign").unwrap();
         let after_unassign = store.fetch_unread("claude_ui", true).unwrap();
         assert!(after_unassign.is_empty());
     }
@@ -719,6 +723,7 @@ mod tests {
     fn test_offline_cursor_recovery_and_no_ack() {
         let store = Store::open(":memory:").unwrap();
         store.create_session("gemini_plan", "Plan").unwrap();
+        store.assign_member("#all", "gemini_plan").unwrap();
 
         store.insert_message("human", "#all", "msg1").unwrap();
         store.insert_message("human", "#all", "msg2").unwrap();

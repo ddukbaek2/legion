@@ -3,7 +3,7 @@ use crate::cli::ClientConfig;
 use serde_json::{json, Value};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
-/// Local Stdio MCP server bridge (`legion mcp`) using only LEGION_KEY.
+/// Local Stdio MCP server bridge (`legion mcp`) using only LEGION_AGENT_ID.
 pub async fn run_stdio_mcp(client_config: ClientConfig) -> Result<(), Box<dyn std::error::Error>> {
     let stdin = tokio::io::stdin();
     let mut stdout = tokio::io::stdout();

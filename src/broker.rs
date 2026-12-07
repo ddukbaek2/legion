@@ -21,7 +21,7 @@ const DASHBOARD_HTML: &str = include_str!("web.html");
 #[derive(Clone)]
 pub struct AppState {
     pub store: Store,
-    pub admin_key: Option<String>,
+    pub server_password: Option<String>,
     pub tx: broadcast::Sender<i64>,
 }
 
@@ -97,6 +97,7 @@ fn default_limit() -> i64 {
 
 #[derive(Deserialize)]
 pub struct KeyQuery {
+    pub id: Option<String>,
     pub key: Option<String>,
 }
 
@@ -113,7 +114,11 @@ fn extract_token(headers: &HeaderMap, query_key: Option<&str>) -> Option<String>
             }
         }
     }
-    if let Some(header_key) = headers.get("x-legion-key").and_then(|value| value.to_str().ok()) {
+    if let Some(header_key) = headers
+        .get("x-legion-agent-id")
+        .or_else(|| headers.get("x-legion-key"))
+        .and_then(|value| value.to_str().ok())
+    {
         if !header_key.is_empty() {
             return Some(header_key.to_string());
         }
@@ -122,7 +127,7 @@ fn extract_token(headers: &HeaderMap, query_key: Option<&str>) -> Option<String>
 }
 
 fn check_admin(state: &AppState, headers: &HeaderMap) -> bool {
-    let Some(expected) = &state.admin_key else {
+    let Some(expected) = &state.server_password else {
         return true;
     };
     if expected.is_empty() {
@@ -182,12 +187,12 @@ pub fn build_router(state: Arc<AppState>) -> Router {
 pub async fn run_server(
     bind: &str,
     db_path: &str,
-    admin_key: Option<String>,
+    server_password: Option<String>,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let admin_key_unset = admin_key.as_ref().map_or(true, |value| value.is_empty());
-    if admin_key_unset && !is_loopback_bind(bind) {
+    let server_password_unset = server_password.as_ref().map_or(true, |value| value.is_empty());
+    if server_password_unset && !is_loopback_bind(bind) {
         eprintln!(
-            "WARNING: LEGION_ADMIN_KEY is not set while binding to '{}'. Set LEGION_ADMIN_KEY before exposing the dashboard remotely.",
+            "WARNING: LEGION_SERVER_PASSWORD is not set while binding to '{}'. Set LEGION_SERVER_PASSWORD before exposing the dashboard remotely.",
             bind
         );
     }
@@ -196,7 +201,7 @@ pub async fn run_server(
     let (tx, _) = broadcast::channel(256);
     let state = Arc::new(AppState {
         store,
-        admin_key,
+        server_password,
         tx,
     });
     let app = build_router(state);
@@ -496,14 +501,15 @@ async fn admin_human_pub(
     }
 }
 
-/// Remote HTTP MCP Endpoint (/mcp?key=<session_key>)
+/// Remote HTTP MCP Endpoint (/mcp?id=<LEGION_AGENT_ID>)
 async fn api_mcp(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     Query(query): Query<KeyQuery>,
     Json(body): Json<Value>,
 ) -> impl IntoResponse {
-    let Some(session) = resolve_session(&state, &headers, query.key.as_deref()) else {
+    let query_agent_id = query.id.as_deref().or(query.key.as_deref());
+    let Some(session) = resolve_session(&state, &headers, query_agent_id) else {
         return (
             StatusCode::UNAUTHORIZED,
             Json(json!({"error": "INVALID_KEY"})),
@@ -635,12 +641,12 @@ mod tests {
     use super::*;
     use reqwest::Client;
 
-    async fn spawn_test_server(admin_key: Option<String>) -> (String, Arc<AppState>) {
+    async fn spawn_test_server(server_password: Option<String>) -> (String, Arc<AppState>) {
         let store = Store::open(":memory:").unwrap();
         let (tx, _) = broadcast::channel(64);
         let state = Arc::new(AppState {
             store,
-            admin_key,
+            server_password,
             tx,
         });
         let router = build_router(state.clone());
@@ -690,7 +696,7 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(good_key_resp.status(), StatusCode::OK);
-        assert_eq!(good_key_resp.text().await.unwrap(), "claude_ui(UI)[#all]");
+        assert_eq!(good_key_resp.text().await.unwrap(), "claude_ui(UI)[]");
 
         let delete_all_resp = client
             .delete(format!("{}/api/admin/rooms/%23all", base_url))
@@ -724,9 +730,19 @@ mod tests {
             .json()
             .await
             .unwrap();
+        let unassigned_session: Value = client
+            .post(format!("{}/api/admin/sessions", base_url))
+            .json(&json!({"id": "unassigned_bot", "role": "Idle"}))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
 
         let ui_key = ui_session["api_key"].as_str().unwrap();
         let srv_key = srv_session["api_key"].as_str().unwrap();
+        let unassigned_key = unassigned_session["api_key"].as_str().unwrap();
 
         client
             .post(format!("{}/api/admin/rooms", base_url))
@@ -741,6 +757,18 @@ mod tests {
             .await
             .unwrap();
 
+        client
+            .post(format!("{}/api/admin/rooms/assign", base_url))
+            .json(&json!({"room": "#all", "session_id": "claude_ui"}))
+            .send()
+            .await
+            .unwrap();
+        client
+            .post(format!("{}/api/admin/rooms/assign", base_url))
+            .json(&json!({"room": "#all", "session_id": "anti_srv"}))
+            .send()
+            .await
+            .unwrap();
         client
             .post(format!("{}/api/admin/rooms/assign", base_url))
             .json(&json!({"room": "#ui", "session_id": "claude_ui"}))
@@ -770,6 +798,24 @@ mod tests {
             .await
             .unwrap();
 
+        client
+            .post(format!("{}/api/admin/pub", base_url))
+            .json(&json!({"sender": "human", "target": "*", "payload": "global ping"}))
+            .send()
+            .await
+            .unwrap();
+
+        let unassigned_sub = client
+            .get(format!("{}/api/sub?wait=0&ack=true", base_url))
+            .bearer_auth(unassigned_key)
+            .send()
+            .await
+            .unwrap()
+            .text()
+            .await
+            .unwrap();
+        assert_eq!(unassigned_sub, "EMPTY");
+
         let ui_pub_resp: Value = client
             .post(format!("{}/api/pub", base_url))
             .bearer_auth(ui_key)
@@ -780,7 +826,10 @@ mod tests {
             .json()
             .await
             .unwrap();
-        assert_eq!(ui_pub_resp["unread"].as_str().unwrap(), "#2 anti_srv>#all:srv to all");
+        assert_eq!(
+            ui_pub_resp["unread"].as_str().unwrap(),
+            "#2 anti_srv>#all:srv to all\n#3 human>*:global ping"
+        );
 
         let srv_sub = client
             .get(format!("{}/api/sub?wait=0&ack=true", base_url))
@@ -791,7 +840,10 @@ mod tests {
             .text()
             .await
             .unwrap();
-        assert_eq!(srv_sub, "#3 claude_ui>#all:ui reply");
+        assert_eq!(
+            srv_sub,
+            "#3 human>*:global ping\n#4 claude_ui>#all:ui reply"
+        );
     }
 
     #[tokio::test]
@@ -870,8 +922,23 @@ mod tests {
             .unwrap();
         let plan_key = plan_session["api_key"].as_str().unwrap();
 
+        client
+            .post(format!("{}/api/admin/rooms/assign", base_url))
+            .json(&json!({"room": "#all", "session_id": "gemini_plan"}))
+            .send()
+            .await
+            .unwrap();
+
+        let bad_mcp = client
+            .post(format!("{}/mcp?id=lg_wrong", base_url))
+            .json(&json!({"jsonrpc": "2.0", "id": 0, "method": "initialize"}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(bad_mcp.status(), StatusCode::UNAUTHORIZED);
+
         let init_resp: Value = client
-            .post(format!("{}/mcp?key={}", base_url, plan_key))
+            .post(format!("{}/mcp?id={}", base_url, plan_key))
             .json(&json!({"jsonrpc": "2.0", "id": 1, "method": "initialize"}))
             .send()
             .await
@@ -885,7 +952,7 @@ mod tests {
         );
 
         let tools_resp: Value = client
-            .post(format!("{}/mcp?key={}", base_url, plan_key))
+            .post(format!("{}/mcp?id={}", base_url, plan_key))
             .json(&json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}))
             .send()
             .await
@@ -904,7 +971,7 @@ mod tests {
             .unwrap();
 
         let pub_resp: Value = client
-            .post(format!("{}/mcp?key={}", base_url, plan_key))
+            .post(format!("{}/mcp?id={}", base_url, plan_key))
             .json(&json!({
                 "jsonrpc": "2.0",
                 "id": 3,
@@ -926,7 +993,7 @@ mod tests {
         );
 
         let who_resp: Value = client
-            .post(format!("{}/mcp?key={}", base_url, plan_key))
+            .post(format!("{}/mcp?id={}", base_url, plan_key))
             .json(&json!({
                 "jsonrpc": "2.0",
                 "id": 4,

@@ -9,17 +9,17 @@ use cli::ClientConfig;
 #[derive(Parser)]
 #[command(name = "legion", version, about = "Key-based AI session messenger (v2)")]
 struct Cli {
-    /// Broker base URL
-    #[arg(long, env = "LEGION_HOST", default_value = "http://127.0.0.1:8787")]
+    /// Broker server base URL
+    #[arg(long = "server-host", alias = "host", env = "LEGION_SERVER_HOST", default_value = "http://127.0.0.1:8787")]
     host: String,
 
-    /// Session key issued from the dashboard (for CLI / MCP clients)
-    #[arg(long, env = "LEGION_KEY", default_value = "")]
+    /// Agent ID issued from the dashboard (for CLI / MCP clients)
+    #[arg(long = "agent-id", alias = "key", env = "LEGION_AGENT_ID", default_value = "")]
     key: String,
 
-    /// Optional admin key for dashboard / server management
-    #[arg(long, env = "LEGION_ADMIN_KEY")]
-    admin_key: Option<String>,
+    /// Optional server password for dashboard / server management
+    #[arg(long = "server-password", env = "LEGION_SERVER_PASSWORD")]
+    server_password: Option<String>,
 
     #[command(subcommand)]
     command: Commands,
@@ -34,7 +34,7 @@ enum Commands {
         #[arg(long, default_value = "legion.db")]
         db: String,
     },
-    /// Run local Stdio MCP bridge (requires LEGION_KEY)
+    /// Run local Stdio MCP bridge (requires LEGION_AGENT_ID)
     Mcp,
     /// Show my session identity and assigned rooms
     Me,
@@ -64,7 +64,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     match parsed_arguments.command {
         Commands::Serve { bind, db } => {
-            broker::run_server(&bind, &db, parsed_arguments.admin_key).await?;
+            broker::run_server(&bind, &db, parsed_arguments.server_password).await?;
         }
         Commands::Mcp => {
             mcp::run_stdio_mcp(client_config).await?;
