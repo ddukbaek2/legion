@@ -101,6 +101,7 @@ pub struct Store {
 }
 
 impl Store {
+    #[cfg(test)]
     pub fn open_memory() -> StoreResult<Self> {
         let connection = Connection::open_in_memory()?;
         connection.execute_batch("PRAGMA foreign_keys = ON;")?;

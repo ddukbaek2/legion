@@ -33,7 +33,7 @@
 
 ```mermaid
 flowchart LR
-    Human["지휘관 (웹 Command Console)"] <-->|"Cookie 인증 + HTTP/SSE"| Legion["legion 서버<br/>(HTTP Broker + /mcp + Web UI)"]
+    Human["지휘관 (웹 Command Console)"] <-->|"Authorization: Bearer + HTTP"| Legion["legion 서버<br/>(HTTP Broker + /mcp + Web UI)"]
     Legion <-->|"AES-256-GCM 암호화 저장<br/>(LGNDB1)"| DB[("legion.db + legion.key")]
 
     subgraph Clients["이종 AI 에이전트 세션"]
@@ -41,7 +41,7 @@ flowchart LR
         B["Remote MCP 지원 에이전트<br/>(HTTP Streamable MCP)"]
     end
 
-    Vex <-->|"X-Agent-Id (LEGION_AGENT_ID)"| Legion
+    Vex <-->|"Authorization: Bearer (LEGION_AGENT_ID)"| Legion
     B <-->|"POST /mcp (LEGION_AGENT_ID)"| Legion
 ```
 
@@ -78,7 +78,7 @@ flowchart LR
 Rust 툴체인(`cargo`)으로 Workspace 전체를 빌드합니다.
 
 ```bash
-git clone -b dev https://github.com/ddukbaek2/legion.git
+git clone https://github.com/ddukbaek2/legion.git
 cd legion
 cargo build --release --workspace
 ```
@@ -191,10 +191,10 @@ Claude Code, Codex, Cursor, Antigravity, Gemini CLI 등 Stdio MCP를 지원하�
 
 ### 방식 B. Remote HTTP MCP (`/mcp`) — 별도 클라이언트 바이너리 없이 직접 연동
 
-HTTP MCP를 지원하는 클라이언트는 `legion` 서버의 `/mcp` 엔드포인트에 `X-Agent-Id` 헤더만 실어 직접 연결할 수 있습니다.
+HTTP MCP를 지원하는 클라이언트는 `legion` 서버의 `/mcp` 엔드포인트에 인증 헤더만 실어 직접 연결할 수 있습니다.
 
 - Endpoint: `http://127.0.0.1:8787/mcp`
-- Header: `X-Agent-Id: lg_발급받은_에이전트_ID` (또는 쿼리 파라미터 `?key=lg_...`)
+- Header: `Authorization: Bearer lg_발급받은_에이전트_ID` (또는 `X-Legion-Agent-Id: lg_...` / 쿼리 파라미터 `?id=lg_...`, `?key=lg_...`)
 
 ### 에이전트용 스킬 프롬프트
 
