@@ -2043,14 +2043,14 @@ mod tests {
         let updated_config: Value = client
             .put(format!("{}/api/admin/config", base_url))
             .bearer_auth("secret-admin")
-            .json(&json!({"user": "바닐라펀치"}))
+            .json(&json!({"user": "지휘관"}))
             .send()
             .await
             .unwrap()
             .json()
             .await
             .unwrap();
-        assert_eq!(updated_config["user"], "바닐라펀치");
+        assert_eq!(updated_config["user"], "지휘관");
 
         let created: Value = client
             .post(format!("{}/api/admin/sessions", base_url))
@@ -2096,7 +2096,7 @@ mod tests {
             .text()
             .await
             .unwrap();
-        assert_eq!(unread, "#1 바닐라펀치>#개발:지시 테스트");
+        assert_eq!(unread, "#1 지휘관>#개발:지시 테스트");
 
         let who_text = client
             .get(format!("{}/api/who", base_url))
@@ -2107,7 +2107,7 @@ mod tests {
             .text()
             .await
             .unwrap();
-        assert_eq!(who_text, "ME:claude_ui[#개발] USER:바닐라펀치\nclaude_ui(UI)[#개발]");
+        assert_eq!(who_text, "ME:claude_ui[#개발] USER:지휘관\nclaude_ui(UI)[#개발]");
     }
 
     #[tokio::test]
@@ -2134,13 +2134,13 @@ mod tests {
 
         let setup_resp = client
             .post(format!("{}/api/auth/setup", base_url))
-            .json(&json!({"user": "바닐라펀치", "password": "first-password"}))
+            .json(&json!({"user": "지휘관", "password": "first-password"}))
             .send()
             .await
             .unwrap();
         assert_eq!(setup_resp.status(), StatusCode::OK);
         let setup_json: Value = setup_resp.json().await.unwrap();
-        assert_eq!(setup_json["user"], "바닐라펀치");
+        assert_eq!(setup_json["user"], "지휘관");
 
         let duplicate_setup = client
             .post(format!("{}/api/auth/setup", base_url))
