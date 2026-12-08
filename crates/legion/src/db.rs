@@ -5,6 +5,7 @@ use rusqlite::ffi;
 use rusqlite::serialize::OwnedData;
 use rusqlite::{params, Connection, DatabaseName};
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::fmt;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -13,7 +14,9 @@ use std::sync::{Arc, Mutex};
 use uuid::Uuid;
 
 const DB_MAGIC: &[u8; 6] = b"LGNDB1";
+const ATTACHMENT_MAGIC: &[u8; 6] = b"LGNAT1";
 const NONCE_LEN: usize = 12;
+pub const MAX_ATTACHMENT_BYTES: usize = 25 * 1024 * 1024;
 
 #[derive(Debug)]
 pub enum StoreError {
@@ -70,6 +73,20 @@ pub struct SessionInfo {
     pub rooms: Vec<String>,
     pub last_read_id: i64,
     pub last_seen: String,
+    #[serde(default)]
+    pub wake_url: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AttachmentInfo {
+    pub id: String,
+    pub message_id: Option<i64>,
+    pub room: String,
+    pub sender: String,
+    pub filename: String,
+    pub mime_type: String,
+    pub size_bytes: i64,
+    pub created_at: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -86,11 +103,21 @@ pub struct MessageRecord {
     pub target: String,
     pub payload: String,
     pub created_at: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub attachments: Vec<AttachmentInfo>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WakeConfig {
+    pub auto_enabled: bool,
+    pub webhook_url: String,
+    pub webhook_token: String,
 }
 
 #[derive(Clone)]
 struct PersistenceConfig {
     db_path: PathBuf,
+    attachments_dir: PathBuf,
     key: [u8; 32],
 }
 
@@ -98,6 +125,7 @@ struct PersistenceConfig {
 pub struct Store {
     connection: Arc<Mutex<Connection>>,
     persistence: Option<PersistenceConfig>,
+    memory_attachments: Arc<Mutex<HashMap<String, Vec<u8>>>>,
 }
 
 impl Store {
@@ -109,15 +137,18 @@ impl Store {
         Ok(Self {
             connection: Arc::new(Mutex::new(connection)),
             persistence: None,
+            memory_attachments: Arc::new(Mutex::new(HashMap::new())),
         })
     }
 
     pub fn open_encrypted(db_path: &str, key_path: &str) -> StoreResult<Self> {
         let key_file_path = PathBuf::from(key_path);
         let db_file_path = PathBuf::from(db_path);
+        let attachments_dir = PathBuf::from(format!("{}.attachments", db_file_path.display()));
         let key = load_or_create_key(&key_file_path)?;
         let persistence = PersistenceConfig {
             db_path: db_file_path.clone(),
+            attachments_dir,
             key,
         };
 
@@ -151,6 +182,7 @@ impl Store {
         Ok(Self {
             connection: Arc::new(Mutex::new(connection)),
             persistence: Some(persistence),
+            memory_attachments: Arc::new(Mutex::new(HashMap::new())),
         })
     }
 
@@ -161,7 +193,8 @@ impl Store {
                  api_key TEXT UNIQUE NOT NULL,
                  role TEXT NOT NULL DEFAULT '',
                  last_read_id INTEGER NOT NULL DEFAULT 0,
-                 last_seen TEXT NOT NULL
+                 last_seen TEXT NOT NULL,
+                 wake_url TEXT NOT NULL DEFAULT ''
              );
              CREATE TABLE IF NOT EXISTS rooms (
                  name TEXT PRIMARY KEY,
@@ -186,8 +219,33 @@ impl Store {
                  payload TEXT NOT NULL,
                  created_at TEXT NOT NULL
              );
-             CREATE INDEX IF NOT EXISTS idx_messages_target ON messages(target);",
-        )
+             CREATE INDEX IF NOT EXISTS idx_messages_target ON messages(target);
+             CREATE TABLE IF NOT EXISTS attachments (
+                 id TEXT PRIMARY KEY,
+                 message_id INTEGER,
+                 room TEXT NOT NULL,
+                 sender TEXT NOT NULL,
+                 filename TEXT NOT NULL,
+                 mime_type TEXT NOT NULL,
+                 size_bytes INTEGER NOT NULL,
+                 created_at TEXT NOT NULL,
+                 FOREIGN KEY (message_id) REFERENCES messages(id) ON DELETE CASCADE
+             );
+             CREATE INDEX IF NOT EXISTS idx_attachments_message_id ON attachments(message_id);
+             CREATE INDEX IF NOT EXISTS idx_attachments_room ON attachments(room);",
+        )?;
+
+        let mut pragma_statement = connection.prepare("PRAGMA table_info(sessions)")?;
+        let column_names: Vec<String> = pragma_statement
+            .query_map([], |row| row.get::<_, String>(1))?
+            .collect::<rusqlite::Result<Vec<String>>>()?;
+        if !column_names.iter().any(|column| column == "wake_url") {
+            connection.execute(
+                "ALTER TABLE sessions ADD COLUMN wake_url TEXT NOT NULL DEFAULT ''",
+                [],
+            )?;
+        }
+        Ok(())
     }
 
     fn persist_locked(&self, connection: &Connection) -> StoreResult<()> {
@@ -220,11 +278,22 @@ impl Store {
         Ok(self.get_session_locked(&connection, trimmed_id)?)
     }
 
+    #[cfg(test)]
     pub fn update_session(
         &self,
         current_id: &str,
         new_raw_id: &str,
         new_role: &str,
+    ) -> StoreResult<SessionInfo> {
+        self.update_session_with_wake(current_id, new_raw_id, new_role, None)
+    }
+
+    pub fn update_session_with_wake(
+        &self,
+        current_id: &str,
+        new_raw_id: &str,
+        new_role: &str,
+        new_wake_url: Option<&str>,
     ) -> StoreResult<SessionInfo> {
         let trimmed_current_id = current_id.trim();
         let trimmed_new_id = new_raw_id.trim();
@@ -246,11 +315,16 @@ impl Store {
             }
         };
 
+        let resolved_wake_url = match new_wake_url {
+            Some(url_value) => url_value.trim().to_string(),
+            None => existing.wake_url.clone(),
+        };
+
         if trimmed_new_id == trimmed_current_id {
             let now = Utc::now().to_rfc3339();
             connection.execute(
-                "UPDATE sessions SET role = ?1, last_seen = ?2 WHERE id = ?3",
-                params![trimmed_role, now, trimmed_current_id],
+                "UPDATE sessions SET role = ?1, last_seen = ?2, wake_url = ?3 WHERE id = ?4",
+                params![trimmed_role, now, resolved_wake_url, trimmed_current_id],
             )?;
             self.persist_locked(&connection)?;
             return Ok(self.get_session_locked(&connection, trimmed_current_id)?);
@@ -275,14 +349,15 @@ impl Store {
             params![trimmed_current_id],
         )?;
         transaction.execute(
-            "INSERT INTO sessions (id, api_key, role, last_read_id, last_seen)
-             VALUES (?1, ?2, ?3, ?4, ?5)",
+            "INSERT INTO sessions (id, api_key, role, last_read_id, last_seen, wake_url)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
             params![
                 trimmed_new_id,
                 existing.api_key,
                 trimmed_role,
                 existing.last_read_id,
-                existing.last_seen
+                existing.last_seen,
+                resolved_wake_url
             ],
         )?;
         for room_name in &existing.rooms {
@@ -297,6 +372,10 @@ impl Store {
         )?;
         transaction.execute(
             "UPDATE messages SET target = ?1 WHERE target = ?2",
+            params![trimmed_new_id, trimmed_current_id],
+        )?;
+        transaction.execute(
+            "UPDATE attachments SET sender = ?1 WHERE sender = ?2",
             params![trimmed_new_id, trimmed_current_id],
         )?;
         transaction.commit()?;
@@ -338,14 +417,15 @@ impl Store {
         connection: &Connection,
         session_id: &str,
     ) -> rusqlite::Result<SessionInfo> {
-        let (resolved_id, api_key, role, last_read_id, last_seen): (
+        let (resolved_id, api_key, role, last_read_id, last_seen, wake_url): (
             String,
             String,
             String,
             i64,
             String,
+            String,
         ) = connection.query_row(
-            "SELECT id, api_key, role, last_read_id, last_seen FROM sessions WHERE id = ?1",
+            "SELECT id, api_key, role, last_read_id, last_seen, wake_url FROM sessions WHERE id = ?1",
             params![session_id],
             |row| {
                 Ok((
@@ -354,6 +434,7 @@ impl Store {
                     row.get(2)?,
                     row.get(3)?,
                     row.get(4)?,
+                    row.get(5)?,
                 ))
             },
         )?;
@@ -365,6 +446,7 @@ impl Store {
             rooms,
             last_read_id,
             last_seen,
+            wake_url,
         })
     }
 
@@ -383,7 +465,7 @@ impl Store {
     pub fn list_sessions(&self) -> StoreResult<Vec<SessionInfo>> {
         let connection = self.connection.lock().unwrap();
         let mut statement = connection.prepare(
-            "SELECT id, api_key, role, last_read_id, last_seen FROM sessions ORDER BY id ASC",
+            "SELECT id, api_key, role, last_read_id, last_seen, wake_url FROM sessions ORDER BY id ASC",
         )?;
         let rows = statement.query_map([], |row| {
             Ok((
@@ -392,11 +474,12 @@ impl Store {
                 row.get::<_, String>(2)?,
                 row.get::<_, i64>(3)?,
                 row.get::<_, String>(4)?,
+                row.get::<_, String>(5)?,
             ))
         })?;
         let mut sessions = Vec::new();
         for row_result in rows {
-            let (id, api_key, role, last_read_id, last_seen) = row_result?;
+            let (id, api_key, role, last_read_id, last_seen, wake_url) = row_result?;
             let rooms = self.session_rooms_locked(&connection, &id)?;
             sessions.push(SessionInfo {
                 id,
@@ -405,6 +488,7 @@ impl Store {
                 rooms,
                 last_read_id,
                 last_seen,
+                wake_url,
             });
         }
         Ok(sessions)
@@ -510,6 +594,22 @@ impl Store {
         target: &str,
         payload: &str,
     ) -> StoreResult<MessageRecord> {
+        self.insert_message_with_attachments(sender, target, payload, &[])
+    }
+
+    pub fn insert_message_with_attachments(
+        &self,
+        sender: &str,
+        target: &str,
+        payload: &str,
+        attachment_ids: &[String],
+    ) -> StoreResult<MessageRecord> {
+        if payload.trim().is_empty() && attachment_ids.is_empty() {
+            return Err(StoreError::Validation(
+                "message payload or attachment is required".to_string(),
+            ));
+        }
+
         let connection = self.connection.lock().unwrap();
         let now = Utc::now().to_rfc3339();
         connection.execute(
@@ -517,6 +617,19 @@ impl Store {
             params![sender, target, payload, now],
         )?;
         let id = connection.last_insert_rowid();
+
+        let room_value = normalize_room_or_target(target);
+        for attachment_id in attachment_ids.iter().take(10) {
+            let trimmed_attachment_id = attachment_id.trim();
+            if !trimmed_attachment_id.is_empty() {
+                connection.execute(
+                    "UPDATE attachments SET message_id = ?1, room = ?2 WHERE id = ?3 AND message_id IS NULL",
+                    params![id, room_value, trimmed_attachment_id],
+                )?;
+            }
+        }
+
+        let attachments = self.attachments_for_message_locked(&connection, id)?;
         self.persist_locked(&connection)?;
         Ok(MessageRecord {
             id,
@@ -524,7 +637,21 @@ impl Store {
             target: target.to_string(),
             payload: payload.to_string(),
             created_at: now,
+            attachments,
         })
+    }
+
+    fn attachments_for_message_locked(
+        &self,
+        connection: &Connection,
+        message_id: i64,
+    ) -> rusqlite::Result<Vec<AttachmentInfo>> {
+        let mut statement = connection.prepare(
+            "SELECT id, message_id, room, sender, filename, mime_type, size_bytes, created_at
+             FROM attachments WHERE message_id = ?1 ORDER BY created_at ASC, id ASC",
+        )?;
+        let rows = statement.query_map(params![message_id], map_attachment_row)?;
+        rows.collect()
     }
 
     /// Strict server-side room isolation:
@@ -549,6 +676,7 @@ impl Store {
                 target: row.get(2)?,
                 payload: row.get(3)?,
                 created_at: row.get(4)?,
+                attachments: Vec::new(),
             })
         })?;
 
@@ -556,7 +684,7 @@ impl Store {
         let mut max_seen_id = session.last_read_id;
 
         for row_result in rows {
-            let message = row_result?;
+            let mut message = row_result?;
             if message.id > max_seen_id {
                 max_seen_id = message.id;
             }
@@ -569,6 +697,7 @@ impl Store {
                 is_assigned && message.target == "*" && message.sender != session.id;
 
             if is_direct_message || is_room || is_broadcast {
+                message.attachments = self.attachments_for_message_locked(&connection, message.id)?;
                 matched.push(message);
             }
         }
@@ -587,7 +716,7 @@ impl Store {
 
     pub fn recent_logs(&self, limit: i64, after_id: i64) -> StoreResult<Vec<MessageRecord>> {
         let connection = self.connection.lock().unwrap();
-        if after_id > 0 {
+        let mut records: Vec<MessageRecord> = if after_id > 0 {
             let mut statement = connection.prepare(
                 "SELECT id, sender, target, payload, created_at
                  FROM messages WHERE id > ?1 ORDER BY id ASC LIMIT ?2",
@@ -599,27 +728,256 @@ impl Store {
                     target: row.get(2)?,
                     payload: row.get(3)?,
                     created_at: row.get(4)?,
+                    attachments: Vec::new(),
                 })
             })?;
             let collected: rusqlite::Result<Vec<MessageRecord>> = rows.collect();
-            return Ok(collected?);
+            collected?
+        }
+        else {
+            let mut statement = connection.prepare(
+                "SELECT id, sender, target, payload, created_at
+                 FROM (SELECT * FROM messages ORDER BY id DESC LIMIT ?1)
+                 ORDER BY id ASC",
+            )?;
+            let rows = statement.query_map(params![limit], |row| {
+                Ok(MessageRecord {
+                    id: row.get(0)?,
+                    sender: row.get(1)?,
+                    target: row.get(2)?,
+                    payload: row.get(3)?,
+                    created_at: row.get(4)?,
+                    attachments: Vec::new(),
+                })
+            })?;
+            let collected: rusqlite::Result<Vec<MessageRecord>> = rows.collect();
+            collected?
+        };
+
+        for record in &mut records {
+            record.attachments = self.attachments_for_message_locked(&connection, record.id)?;
+        }
+        Ok(records)
+    }
+
+    pub fn create_attachment(
+        &self,
+        sender: &str,
+        raw_room: &str,
+        raw_filename: &str,
+        header_mime: Option<&str>,
+        data: &[u8],
+    ) -> StoreResult<AttachmentInfo> {
+        if data.is_empty() {
+            return Err(StoreError::Validation(
+                "attachment file cannot be empty".to_string(),
+            ));
+        }
+        if data.len() > MAX_ATTACHMENT_BYTES {
+            return Err(StoreError::Validation(
+                "attachment file exceeds maximum size limit".to_string(),
+            ));
+        }
+
+        let trimmed_room = normalize_room_or_target(raw_room);
+        if trimmed_room.is_empty() {
+            return Err(StoreError::Validation(
+                "attachment room cannot be empty".to_string(),
+            ));
+        }
+
+        let filename = sanitize_filename(raw_filename);
+        let mime_type = detect_mime_type(&filename, header_mime);
+        let attachment_id = generate_attachment_id();
+        let now = Utc::now().to_rfc3339();
+        let size_bytes = data.len() as i64;
+
+        if let Some(persistence) = &self.persistence {
+            save_encrypted_attachment(&persistence.attachments_dir, &persistence.key, &attachment_id, data)?;
+        }
+        else {
+            let mut memory_map = self.memory_attachments.lock().unwrap();
+            memory_map.insert(attachment_id.clone(), data.to_vec());
+        }
+
+        let connection = self.connection.lock().unwrap();
+        connection.execute(
+            "INSERT INTO attachments (id, message_id, room, sender, filename, mime_type, size_bytes, created_at)
+             VALUES (?1, NULL, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![
+                attachment_id,
+                trimmed_room,
+                sender.trim(),
+                filename,
+                mime_type,
+                size_bytes,
+                now
+            ],
+        )?;
+        self.persist_locked(&connection)?;
+
+        Ok(AttachmentInfo {
+            id: attachment_id,
+            message_id: None,
+            room: trimmed_room,
+            sender: sender.trim().to_string(),
+            filename,
+            mime_type,
+            size_bytes,
+            created_at: now,
+        })
+    }
+
+    pub fn list_attachments(&self, room_filter: Option<&str>) -> StoreResult<Vec<AttachmentInfo>> {
+        let connection = self.connection.lock().unwrap();
+        if let Some(raw_room) = room_filter {
+            let normalized = normalize_room_or_target(raw_room);
+            if !normalized.is_empty() {
+                let mut statement = connection.prepare(
+                    "SELECT id, message_id, room, sender, filename, mime_type, size_bytes, created_at
+                     FROM attachments
+                     WHERE message_id IS NOT NULL AND room = ?1
+                     ORDER BY created_at DESC, rowid DESC",
+                )?;
+                let rows = statement.query_map(params![normalized], map_attachment_row)?;
+                let collected: rusqlite::Result<Vec<AttachmentInfo>> = rows.collect();
+                return Ok(collected?);
+            }
         }
         let mut statement = connection.prepare(
-            "SELECT id, sender, target, payload, created_at
-             FROM (SELECT * FROM messages ORDER BY id DESC LIMIT ?1)
-             ORDER BY id ASC",
+            "SELECT id, message_id, room, sender, filename, mime_type, size_bytes, created_at
+             FROM attachments
+             WHERE message_id IS NOT NULL
+             ORDER BY created_at DESC, rowid DESC",
         )?;
-        let rows = statement.query_map(params![limit], |row| {
-            Ok(MessageRecord {
-                id: row.get(0)?,
-                sender: row.get(1)?,
-                target: row.get(2)?,
-                payload: row.get(3)?,
-                created_at: row.get(4)?,
-            })
-        })?;
-        let collected: rusqlite::Result<Vec<MessageRecord>> = rows.collect();
+        let rows = statement.query_map([], map_attachment_row)?;
+        let collected: rusqlite::Result<Vec<AttachmentInfo>> = rows.collect();
         Ok(collected?)
+    }
+
+    pub fn get_attachment_with_bytes(&self, attachment_id: &str) -> StoreResult<(AttachmentInfo, Vec<u8>)> {
+        let connection = self.connection.lock().unwrap();
+        let info = match connection.query_row(
+            "SELECT id, message_id, room, sender, filename, mime_type, size_bytes, created_at
+             FROM attachments WHERE id = ?1",
+            params![attachment_id.trim()],
+            map_attachment_row,
+        ) {
+            Ok(record) => record,
+            Err(rusqlite::Error::QueryReturnedNoRows) => {
+                return Err(StoreError::NotFound("attachment not found".to_string()));
+            }
+            Err(error) => {
+                return Err(StoreError::Sqlite(error));
+            }
+        };
+
+        let bytes = if let Some(persistence) = &self.persistence {
+            load_encrypted_attachment(&persistence.attachments_dir, &persistence.key, &info.id)?
+        }
+        else {
+            let memory_map = self.memory_attachments.lock().unwrap();
+            memory_map
+                .get(&info.id)
+                .cloned()
+                .ok_or_else(|| StoreError::NotFound("attachment payload missing".to_string()))?
+        };
+        Ok((info, bytes))
+    }
+
+    pub fn delete_attachment(&self, attachment_id: &str) -> StoreResult<()> {
+        let trimmed_id = attachment_id.trim();
+        let connection = self.connection.lock().unwrap();
+        let affected = connection.execute("DELETE FROM attachments WHERE id = ?1", params![trimmed_id])?;
+        if affected == 0 {
+            return Err(StoreError::NotFound("attachment not found".to_string()));
+        }
+        self.persist_locked(&connection)?;
+        drop(connection);
+
+        if let Some(persistence) = &self.persistence {
+            let file_path = persistence.attachments_dir.join(format!("{}.lgn", trimmed_id));
+            if file_path.exists() {
+                let _ = fs::remove_file(file_path);
+            }
+        }
+        else {
+            let mut memory_map = self.memory_attachments.lock().unwrap();
+            memory_map.remove(trimmed_id);
+        }
+        Ok(())
+    }
+
+    pub fn get_wake_config(&self) -> StoreResult<WakeConfig> {
+        let connection = self.connection.lock().unwrap();
+        let auto_raw: Option<String> = connection
+            .query_row(
+                "SELECT value FROM settings WHERE key = 'wake_auto_enabled'",
+                [],
+                |row| row.get(0),
+            )
+            .ok();
+        let url_raw: Option<String> = connection
+            .query_row(
+                "SELECT value FROM settings WHERE key = 'wake_webhook_url'",
+                [],
+                |row| row.get(0),
+            )
+            .ok();
+        let token_raw: Option<String> = connection
+            .query_row(
+                "SELECT value FROM settings WHERE key = 'wake_webhook_token'",
+                [],
+                |row| row.get(0),
+            )
+            .ok();
+
+        let auto_enabled = matches!(auto_raw.as_deref(), Some("true") | Some("1"));
+        Ok(WakeConfig {
+            auto_enabled,
+            webhook_url: url_raw.unwrap_or_default(),
+            webhook_token: token_raw.unwrap_or_default(),
+        })
+    }
+
+    pub fn set_wake_config(&self, config: &WakeConfig) -> StoreResult<WakeConfig> {
+        let auto_text = if config.auto_enabled {
+            "true"
+        }
+        else {
+            "false"
+        };
+        let trimmed_url = config.webhook_url.trim().to_string();
+        let trimmed_token = config.webhook_token.trim().to_string();
+
+        let connection = self.connection.lock().unwrap();
+        connection.execute(
+            "INSERT INTO settings (key, value) VALUES ('wake_auto_enabled', ?1)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            params![auto_text],
+        )?;
+        connection.execute(
+            "INSERT INTO settings (key, value) VALUES ('wake_webhook_url', ?1)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            params![trimmed_url],
+        )?;
+        connection.execute(
+            "INSERT INTO settings (key, value) VALUES ('wake_webhook_token', ?1)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            params![trimmed_token],
+        )?;
+        self.persist_locked(&connection)?;
+
+        Ok(WakeConfig {
+            auto_enabled: config.auto_enabled,
+            webhook_url: trimmed_url,
+            webhook_token: trimmed_token,
+        })
+    }
+
+    pub fn count_unread_for_session(&self, session_id: &str) -> StoreResult<i64> {
+        let unread_messages = self.fetch_unread(session_id, false)?;
+        Ok(unread_messages.len() as i64)
     }
 
     pub fn get_server_user(&self) -> StoreResult<String> {
@@ -698,6 +1056,157 @@ impl Store {
         self.persist_locked(&connection)?;
         Ok(temporary_password)
     }
+}
+
+fn map_attachment_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<AttachmentInfo> {
+    Ok(AttachmentInfo {
+        id: row.get(0)?,
+        message_id: row.get(1)?,
+        room: row.get(2)?,
+        sender: row.get(3)?,
+        filename: row.get(4)?,
+        mime_type: row.get(5)?,
+        size_bytes: row.get(6)?,
+        created_at: row.get(7)?,
+    })
+}
+
+fn save_encrypted_attachment(
+    attachments_dir: &Path,
+    key: &[u8; 32],
+    attachment_id: &str,
+    plaintext: &[u8],
+) -> StoreResult<()> {
+    fs::create_dir_all(attachments_dir)?;
+    let encrypted = encrypt_bytes_with_magic(key, ATTACHMENT_MAGIC, plaintext)?;
+    let target_path = attachments_dir.join(format!("{}.lgn", attachment_id));
+    let temp_path = attachments_dir.join(format!("{}.lgn.tmp", attachment_id));
+    fs::write(&temp_path, &encrypted)?;
+    fs::rename(&temp_path, &target_path)?;
+    Ok(())
+}
+
+fn load_encrypted_attachment(
+    attachments_dir: &Path,
+    key: &[u8; 32],
+    attachment_id: &str,
+) -> StoreResult<Vec<u8>> {
+    let target_path = attachments_dir.join(format!("{}.lgn", attachment_id));
+    if !target_path.exists() {
+        return Err(StoreError::NotFound(
+            "encrypted attachment file not found".to_string(),
+        ));
+    }
+    let encrypted_bytes = fs::read(&target_path)?;
+    decrypt_bytes_with_magic(key, ATTACHMENT_MAGIC, &encrypted_bytes)
+}
+
+fn encrypt_bytes_with_magic(key: &[u8; 32], magic: &[u8; 6], plaintext: &[u8]) -> StoreResult<Vec<u8>> {
+    let cipher = Aes256Gcm::new(Key::<Aes256Gcm>::from_slice(key));
+    let nonce = Aes256Gcm::generate_nonce(&mut OsRng);
+    let ciphertext = cipher
+        .encrypt(&nonce, plaintext)
+        .map_err(|_| StoreError::Crypto("failed to encrypt payload".to_string()))?;
+
+    let mut output = Vec::with_capacity(magic.len() + NONCE_LEN + ciphertext.len());
+    output.extend_from_slice(magic);
+    output.extend_from_slice(nonce.as_slice());
+    output.extend_from_slice(&ciphertext);
+    Ok(output)
+}
+
+fn decrypt_bytes_with_magic(
+    key: &[u8; 32],
+    magic: &[u8; 6],
+    encrypted_bytes: &[u8],
+) -> StoreResult<Vec<u8>> {
+    let header_length = magic.len() + NONCE_LEN;
+    if encrypted_bytes.len() < header_length {
+        return Err(StoreError::Crypto(
+            "encrypted file is too small or corrupted".to_string(),
+        ));
+    }
+    if &encrypted_bytes[..magic.len()] != magic {
+        return Err(StoreError::Crypto(
+            "unrecognized encrypted file header".to_string(),
+        ));
+    }
+    let nonce_slice = &encrypted_bytes[magic.len()..header_length];
+    let ciphertext_slice = &encrypted_bytes[header_length..];
+    let cipher = Aes256Gcm::new(Key::<Aes256Gcm>::from_slice(key));
+    let nonce = Nonce::from_slice(nonce_slice);
+    cipher
+        .decrypt(nonce, ciphertext_slice)
+        .map_err(|_| StoreError::Crypto("failed to decrypt payload (wrong key or tampered file)".to_string()))
+}
+
+fn sanitize_filename(raw_filename: &str) -> String {
+    let base_name = raw_filename
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or("")
+        .trim();
+    let cleaned: String = base_name
+        .chars()
+        .filter(|character| !character.is_control() && *character != '"' && *character != '\'')
+        .collect();
+    let trimmed = cleaned.trim_matches('.').trim();
+    if trimmed.is_empty() {
+        return "file.bin".to_string();
+    }
+    let truncated: String = trimmed.chars().take(180).collect();
+    truncated
+}
+
+pub fn detect_mime_type(filename: &str, header_mime: Option<&str>) -> String {
+    if let Some(provided) = header_mime {
+        let base_mime = provided.split(';').next().unwrap_or("").trim().to_lowercase();
+        if !base_mime.is_empty() && base_mime != "application/octet-stream" {
+            return base_mime;
+        }
+    }
+    let extension = filename
+        .rsplit('.')
+        .next()
+        .unwrap_or("")
+        .trim()
+        .to_lowercase();
+    match extension.as_str() {
+        "png" => "image/png".to_string(),
+        "jpg" | "jpeg" => "image/jpeg".to_string(),
+        "gif" => "image/gif".to_string(),
+        "webp" => "image/webp".to_string(),
+        "svg" => "image/svg+xml".to_string(),
+        "bmp" => "image/bmp".to_string(),
+        "ico" => "image/x-icon".to_string(),
+        "mp3" => "audio/mpeg".to_string(),
+        "wav" => "audio/wav".to_string(),
+        "ogg" | "oga" => "audio/ogg".to_string(),
+        "m4a" => "audio/mp4".to_string(),
+        "flac" => "audio/flac".to_string(),
+        "weba" => "audio/webm".to_string(),
+        "mp4" | "m4v" => "video/mp4".to_string(),
+        "webm" => "video/webm".to_string(),
+        "mov" => "video/quicktime".to_string(),
+        "html" | "htm" => "text/html".to_string(),
+        "pdf" => "application/pdf".to_string(),
+        "txt" | "md" | "log" => "text/plain".to_string(),
+        "json" => "application/json".to_string(),
+        _ => "application/octet-stream".to_string(),
+    }
+}
+
+fn generate_attachment_id() -> String {
+    let raw = Uuid::new_v4().simple().to_string();
+    format!("att_{}", &raw[..16])
+}
+
+fn normalize_room_or_target(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed.starts_with('#') {
+        return normalize_room(trimmed).unwrap_or_default();
+    }
+    trimmed.to_string()
 }
 
 fn save_locked(connection: &Connection, persistence: &PersistenceConfig) -> StoreResult<()> {
@@ -839,7 +1348,29 @@ pub fn format_wire_lines(messages: &[MessageRecord]) -> String {
         .iter()
         .map(|message| {
             let escaped = message.payload.replace('\r', "").replace('\n', "\\n");
-            format!("#{} {}>{}:{}", message.id, message.sender, message.target, escaped)
+            if message.attachments.is_empty() {
+                format!("#{} {}>{}:{}", message.id, message.sender, message.target, escaped)
+            }
+            else {
+                let attachment_tags: Vec<String> = message
+                    .attachments
+                    .iter()
+                    .map(|attachment| format!("{}:{}", attachment.id, attachment.filename))
+                    .collect();
+                let joined_tags = attachment_tags.join(",");
+                if escaped.is_empty() {
+                    format!(
+                        "#{} {}>{} [att:{}]",
+                        message.id, message.sender, message.target, joined_tags
+                    )
+                }
+                else {
+                    format!(
+                        "#{} {}>{}:{} [att:{}]",
+                        message.id, message.sender, message.target, escaped, joined_tags
+                    )
+                }
+            }
         })
         .collect::<Vec<_>>()
         .join("\n")
@@ -1097,5 +1628,127 @@ mod tests {
         let _ = fs::remove_file(&db_path);
         let _ = fs::remove_file(&key_path);
         let _ = fs::remove_file(&wrong_key_path);
+    }
+
+    #[test]
+    fn test_attachment_encrypted_storage_linking_wire_and_delete() {
+        let unique_suffix = Uuid::new_v4().to_string();
+        let db_path = std::env::temp_dir().join(format!("legion_att_{}.db", unique_suffix));
+        let key_path = std::env::temp_dir().join(format!("legion_att_{}.key", unique_suffix));
+        let wrong_key_path = std::env::temp_dir().join(format!("legion_att_wrong_{}.key", unique_suffix));
+
+        let db_string = db_path.to_string_lossy().to_string();
+        let key_string = key_path.to_string_lossy().to_string();
+        let wrong_key_string = wrong_key_path.to_string_lossy().to_string();
+
+        let created_id: String;
+        {
+            let store = Store::open_encrypted(&db_string, &key_string).unwrap();
+            store.create_session("claude_ui", "UI").unwrap();
+            store.create_room("#ui", "UI room").unwrap();
+            store.assign_member("#ui", "claude_ui").unwrap();
+
+            let secret_payload = b"secret-audio-or-image-bytes-hello";
+            let attachment = store
+                .create_attachment("human", "#ui", "../../preview.png", None, secret_payload)
+                .unwrap();
+            assert_eq!(attachment.filename, "preview.png");
+            assert_eq!(attachment.mime_type, "image/png");
+            created_id = attachment.id.clone();
+
+            let attachment_path = PathBuf::from(format!("{}.attachments", db_string))
+                .join(format!("{}.lgn", created_id));
+            let disk_bytes = fs::read(&attachment_path).unwrap();
+            assert!(disk_bytes.starts_with(ATTACHMENT_MAGIC));
+            assert!(
+                !disk_bytes
+                    .windows(secret_payload.len())
+                    .any(|window| window == secret_payload)
+            );
+
+            let message = store
+                .insert_message_with_attachments(
+                    "human",
+                    "#ui",
+                    "check image",
+                    std::slice::from_ref(&created_id),
+                )
+                .unwrap();
+            assert_eq!(message.attachments.len(), 1);
+            assert_eq!(
+                format_wire_lines(&[message]),
+                format!("#1 human>#ui:check image [att:{}:preview.png]", created_id)
+            );
+
+            let room_attachments = store.list_attachments(Some("#ui")).unwrap();
+            assert_eq!(room_attachments.len(), 1);
+            assert!(store.list_attachments(Some("#other")).unwrap().is_empty());
+
+            let (loaded_info, loaded_bytes) = store.get_attachment_with_bytes(&created_id).unwrap();
+            assert_eq!(loaded_info.id, created_id);
+            assert_eq!(loaded_bytes, secret_payload);
+        }
+
+        let _wrong_store = Store::open_encrypted(&db_string, &wrong_key_string);
+        let attachment_path = PathBuf::from(format!("{}.attachments", db_string))
+            .join(format!("{}.lgn", created_id));
+        let wrong_key_bytes = decode_hex_key(fs::read_to_string(&wrong_key_path).unwrap().trim()).unwrap();
+        let encrypted_on_disk = fs::read(&attachment_path).unwrap();
+        assert!(decrypt_bytes_with_magic(&wrong_key_bytes, ATTACHMENT_MAGIC, &encrypted_on_disk).is_err());
+
+        {
+            let reopened = Store::open_encrypted(&db_string, &key_string).unwrap();
+            let logs = reopened.recent_logs(10, 0).unwrap();
+            assert_eq!(logs[0].attachments.len(), 1);
+            assert_eq!(logs[0].attachments[0].filename, "preview.png");
+
+            reopened.delete_attachment(&created_id).unwrap();
+            assert!(!attachment_path.exists());
+            assert!(reopened.list_attachments(None).unwrap().is_empty());
+        }
+
+        let _ = fs::remove_dir_all(format!("{}.attachments", db_string));
+        let _ = fs::remove_file(&db_path);
+        let _ = fs::remove_file(&key_path);
+        let _ = fs::remove_file(&wrong_key_path);
+    }
+
+    #[test]
+    fn test_wake_config_and_session_wake_url() {
+        let store = Store::open_memory().unwrap();
+        let initial_config = store.get_wake_config().unwrap();
+        assert!(!initial_config.auto_enabled);
+        assert!(initial_config.webhook_url.is_empty());
+
+        let saved_config = store
+            .set_wake_config(&WakeConfig {
+                auto_enabled: true,
+                webhook_url: " http://127.0.0.1:9999/wake ".to_string(),
+                webhook_token: " tok_123 ".to_string(),
+            })
+            .unwrap();
+        assert!(saved_config.auto_enabled);
+        assert_eq!(saved_config.webhook_url, "http://127.0.0.1:9999/wake");
+        assert_eq!(saved_config.webhook_token, "tok_123");
+
+        let loaded_config = store.get_wake_config().unwrap();
+        assert!(loaded_config.auto_enabled);
+        assert_eq!(loaded_config.webhook_url, "http://127.0.0.1:9999/wake");
+        assert_eq!(loaded_config.webhook_token, "tok_123");
+
+        store.create_session("claude_ui", "UI").unwrap();
+        let updated = store
+            .update_session_with_wake(
+                "claude_ui",
+                "claude_hud",
+                "HUD",
+                Some("http://127.0.0.1:9001/hook"),
+            )
+            .unwrap();
+        assert_eq!(updated.id, "claude_hud");
+        assert_eq!(updated.wake_url, "http://127.0.0.1:9001/hook");
+
+        let resolved = store.resolve_by_key(&updated.api_key).unwrap().unwrap();
+        assert_eq!(resolved.wake_url, "http://127.0.0.1:9001/hook");
     }
 }

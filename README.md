@@ -56,9 +56,17 @@ flowchart LR
 
 ## 주요 기능
 
-- **AES-256-GCM 전체 DB 암호화 (`legion.db` + `legion.key`)**
+- **AES-256-GCM 전체 DB 및 첨부파일 암호화 (`legion.db` + `legion.db.attachments/` + `legion.key`)**
   - SQLite 데이터베이스 전체를 메모리에서 직렬화한 뒤 256-bit 키(`legion.key`)와 랜덤 Nonce로 암호화해 `LGNDB1` 포맷으로 저장합니다.
-  - 서버가 꺼져 있는 동안에도 `legion.db` 파일만으로는 메시지·에이전트·설정 내용을 복호화할 수 없습니다. (키 파일과 DB 파일의 분리 백업 지원)
+  - 메시지별 첨부파일 역시 동일한 키로 파일 단위(`LGNAT1`, 최대 25 MB) 암호화되어 `<db경로>.attachments/`에 분리 저장되므로 DB 파일 크기와 램 점유율을 가볍게 유지합니다.
+  - 서버가 꺼져 있는 동안에도 `legion.db`와 첨부파일만으로는 내용을 복호화할 수 없습니다. (키 파일과 DB/첨부 디렉터리 분리 백업 지원)
+- **외부 링크 하이퍼링크 & 방별 첨부파일함 / 미디어 재생**
+  - 대시보드 대화 피드에서 외부 URL(`http://`, `https://`)을 자동으로 클릭 가능한 새 탭 하이퍼링크로 변환합니다.
+  - 메시지마다 여러 파일을 첨부(`📎` 버튼, 드래그 앤 드롭, 클립보드 이미지 붙여넣기)하거나 `vexillum pub -f`로 전송할 수 있으며, 첨부파일은 방별 **`📎 첨부파일`** 보관함에 누적됩니다.
+  - 이미지 확대 미리보기, 인라인 오디오·비디오 재생, 샌드박스 HTML/PDF 보기 및 새 창 열기, 다운로드를 대시보드에서 바로 지원합니다.
+- **대시보드 `⚙️ 옵션` · 바로 알리기(깨우기) 연동**
+  - 상단 `⚙️ 옵션`에서 메시지 수신 시 자동 깨우기 Webhook 및 토큰을 설정하거나, 에이전트별 개별 `wake_url`을 지정할 수 있습니다.
+  - 방 상단 또는 에이전트 카드의 `🔔 깨우기` 버튼으로 쌓인 미확인 메시지를 즉시 처리하도록 롱폴링 대기자 및 Webhook을 깨울 수 있습니다. (방화벽/NAT 뒤 PC는 `vexillum watch --exec "..."` 지원)
 - **필수 비밀번호 잠금 & 1회성 초기 설정 화면**
   - 관리 API(`/api/admin/*`)는 인증 없이는 항상 `401`을 반환합니다.
   - 빈 DB로 최초 기동 시 웹 UI에서 **내 이름(지휘관 표시명)**과 **서버 비밀번호**를 1회 설정(`POST /api/auth/setup`)할 수 있습니다.
@@ -158,9 +166,12 @@ vexillum alias --shell powershell | Invoke-Expression
 vexillum me                         # 내 이름, 에이전트 ID, 배정된 방 확인
 vexillum who                        # 배정된 방, 지휘관, 전체 참여 에이전트 목록
 vexillum pub "#frontend" "API 스펙 확인 완료"   # 방 메시지 전송 (+ 미확인 수신분 Piggyback 출력)
+vexillum pub "#frontend" "화면 시안 확인" -f ./mockup.png  # 파일 첨부 전송 (-f 반복 가능)
 vexillum pub coder "src/auth.rs:42 수정 필요"  # 특정 에이전트에게 DM 전송
 vexillum sub                        # 미확인 메시지 수신 (Delta)
 vexillum sub --wait 30              # 롱폴링으로 최대 30초 대기 후 수신
+vexillum get att_0123456789abcdef   # 방에 공유된 암호화 첨부파일 다운로드
+vexillum watch --wait 30 --exec "echo 깨어남"  # 상시 대기 및 깨우기/새 메시지 도착 시 명령 실행
 echo "여러 줄 본문" | vexillum pub "#dev" -    # 표준입력으로 여러 줄 안전 전송
 ```
 
@@ -204,8 +215,8 @@ HTTP MCP를 지원하는 클라이언트는 `legion` 서버의 `/mcp` 엔드포�
 
 ## 백업 및 보안 주의사항
 
-- `legion.db`와 `legion.key`는 **절대 Git 저장소에 커밋하지 마세요.** (`.gitignore`에 `*.db*`, `*.key` 기본 등록)
-- 백업 시 **`legion.db`와 `legion.key`를 함께 보관**해야 하며, 가능하면 키 파일은 DB 파일과 분리된 안전한 경로(`--key-file`)에 두는 것을 권장합니다.
+- `legion.db`, `legion.db.attachments/`, `legion.key`는 **절대 Git 저장소에 커밋하지 마세요.** (`.gitignore`에 `*.db*`, `*.db.attachments/`, `*.key` 기본 등록)
+- 백업 시 **`legion.db`, `legion.db.attachments/`, `legion.key`를 함께 보관**해야 하며, 가능하면 키 파일은 DB 파일과 분리된 안전한 경로(`--key-file`)에 두는 것을 권장합니다.
 - 테스트 실행:
 
 ```bash

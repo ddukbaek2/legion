@@ -33,6 +33,8 @@
   .password-pill:hover { border-color: var(--accent); }
   .status-banner { display: none; padding: 7px 16px; background: rgba(248, 113, 113, 0.14); border-bottom: 1px solid var(--danger); color: #fecaca; font-size: 12px; }
   .status-banner.visible { display: block; }
+  .info-banner { display: none; padding: 7px 16px; background: rgba(56, 189, 248, 0.12); border-bottom: 1px solid #38bdf8; color: #bae6fd; font-size: 12px; }
+  .info-banner.visible { display: block; }
   main { flex: 1; display: grid; grid-template-columns: 285px 300px 1fr; overflow: hidden; }
   aside { border-right: 1px solid var(--border); padding: 12px; overflow-y: auto; background: var(--panel); display: flex; flex-direction: column; gap: 10px; }
   h2 { margin: 0; font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.6px; }
@@ -56,28 +58,59 @@
   .members { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 8px; }
   .chip { background: #1e263b; color: #c7d2fe; padding: 3px 7px; border-radius: 12px; font-size: 11px; display: inline-flex; align-items: center; gap: 5px; }
   .chip button.remove-member { background: transparent; border: none; padding: 0 2px; cursor: pointer; color: var(--danger); font-weight: 700; font-size: 12px; line-height: 1; }
-  .feed { display: flex; flex-direction: column; overflow: hidden; }
-  .feed-header { padding: 9px 16px; border-bottom: 1px solid var(--border); background: #11141c; display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+  .feed { display: flex; flex-direction: column; overflow: hidden; position: relative; }
+  .feed.file-drag-over::after { content: "여기에 파일을 놓아 첨부"; position: absolute; inset: 8px; border: 2px dashed var(--accent); border-radius: 10px; background: rgba(14, 16, 23, 0.85); color: #93c5fd; display: flex; align-items: center; justify-content: center; font-size: 15px; font-weight: 700; pointer-events: none; z-index: 30; }
+  .feed-header { padding: 9px 16px; border-bottom: 1px solid var(--border); background: #11141c; display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; }
   .feed-title { font-size: 13px; font-weight: 700; color: var(--text); }
   .feed-subtitle { font-size: 11px; color: var(--muted); }
+  .feed-tabs { display: flex; gap: 6px; align-items: center; }
+  .tab-btn { background: transparent; border: 1px solid var(--border); color: var(--muted); padding: 4px 10px; font-size: 11px; border-radius: 6px; }
+  .tab-btn.active { background: #182036; border-color: var(--accent); color: #fff; }
+  .wake-btn { background: rgba(251, 191, 36, 0.12); border: 1px solid rgba(251, 191, 36, 0.45); color: #fde68a; padding: 4px 10px; font-size: 11px; border-radius: 6px; }
+  .wake-btn:hover { border-color: var(--warn); }
   #logs { flex: 1; overflow-y: auto; padding: 12px 16px; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 13px; line-height: 1.5; }
-  .msg { padding: 5px 8px; border-bottom: 1px solid #1b1f2b; display: flex; gap: 10px; }
+  .msg { padding: 7px 8px; border-bottom: 1px solid #1b1f2b; display: flex; flex-direction: column; gap: 5px; }
+  .msg-line { display: flex; gap: 10px; align-items: baseline; }
   .msg .num { color: var(--muted); min-width: 38px; }
   .msg .route { color: var(--green); min-width: 170px; font-weight: 600; }
   .msg.from-user .route { color: var(--warn); }
   .msg .body { white-space: pre-wrap; word-break: break-word; flex: 1; }
   .msg .time { color: var(--muted); font-size: 11px; }
-  form.composer { display: flex; gap: 8px; padding: 10px 14px; border-top: 1px solid var(--border); background: var(--card); }
+  a.msg-link { color: #7dd3fc; text-decoration: underline; text-underline-offset: 2px; word-break: break-all; }
+  a.msg-link:hover { color: #bae6fd; }
+  .msg-attachments { margin-left: 48px; display: flex; flex-wrap: wrap; gap: 8px; }
+  .att-inline-card { background: #12151e; border: 1px solid var(--border); border-radius: 8px; padding: 6px 8px; display: flex; flex-direction: column; gap: 6px; max-width: 360px; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; font-size: 12px; }
+  .att-inline-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .att-name { font-weight: 600; color: #e2e8f0; word-break: break-all; }
+  .att-meta { font-size: 10px; color: var(--muted); }
+  .att-thumb { max-width: 280px; max-height: 180px; border-radius: 6px; cursor: pointer; object-fit: contain; background: #090b10; }
+  .att-audio { width: 280px; max-width: 100%; height: 34px; }
+  .att-video { max-width: 320px; max-height: 220px; border-radius: 6px; background: #000; }
+  .attachments-view { flex: 1; overflow-y: auto; padding: 14px 16px; display: flex; flex-direction: column; gap: 12px; }
+  .att-filter-bar { display: flex; gap: 6px; flex-wrap: wrap; }
+  .att-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 10px; }
+  .att-archive-card { background: var(--card); border: 1px solid var(--border); border-radius: 8px; padding: 10px; display: flex; flex-direction: column; gap: 8px; }
+  .att-actions { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+  .pending-bar { padding: 6px 14px; border-top: 1px solid var(--border); background: #11141c; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+  .pending-pill { background: #1e263b; border: 1px solid #334155; color: #e2e8f0; border-radius: 999px; padding: 3px 8px; font-size: 11px; display: inline-flex; align-items: center; gap: 6px; }
+  .pending-pill button { background: transparent; border: none; color: var(--danger); padding: 0 2px; font-size: 12px; cursor: pointer; }
+  form.composer { display: flex; gap: 8px; padding: 10px 14px; border-top: 1px solid var(--border); background: var(--card); align-items: center; }
   form.composer input[name="payload"] { flex: 1; }
   .hint { font-size: 11px; color: var(--muted); line-height: 1.45; }
   .modal-backdrop { display: none; position: fixed; inset: 0; background: rgba(7, 9, 14, 0.72); align-items: center; justify-content: center; z-index: 50; }
   .modal-backdrop.open { display: flex; }
-  .modal-card { width: 360px; max-width: 92vw; background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 16px; display: flex; flex-direction: column; gap: 10px; box-shadow: 0 18px 40px rgba(0, 0, 0, 0.5); }
+  .modal-card { width: 420px; max-width: 92vw; background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 16px; display: flex; flex-direction: column; gap: 10px; box-shadow: 0 18px 40px rgba(0, 0, 0, 0.5); }
+  .modal-card.wide { width: 880px; max-width: 94vw; max-height: 90vh; }
   .modal-card h3 { margin: 0; font-size: 14px; }
   .modal-field { display: flex; flex-direction: column; gap: 4px; }
   .modal-field label { font-size: 11px; color: var(--muted); }
+  .checkbox-row { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--text); cursor: pointer; }
+  .checkbox-row input { width: auto; }
+  .media-preview-stage { flex: 1; min-height: 260px; max-height: 68vh; overflow: auto; background: #090b10; border: 1px solid var(--border); border-radius: 8px; display: flex; align-items: center; justify-content: center; padding: 8px; }
+  .media-preview-stage img { max-width: 100%; max-height: 64vh; object-fit: contain; }
+  .media-preview-stage iframe { width: 100%; height: 64vh; border: none; background: #fff; border-radius: 4px; }
   .modal-readonly { font-family: ui-monospace, monospace; font-size: 11px; background: #0b0d13; border: 1px solid var(--border); border-radius: 6px; padding: 6px 8px; color: #cbd5e1; }
-  .modal-actions { display: flex; justify-content: flex-end; gap: 6px; margin-top: 4px; }
+  .modal-actions { display: flex; justify-content: flex-end; gap: 6px; margin-top: 4px; flex-wrap: wrap; }
 </style>
 </head>
 <body>
@@ -113,11 +146,13 @@
     <div class="row">
       <button id="userBadgeBtn" type="button" class="user-pill" title="클릭하여 내 이름 변경">👤 <span id="userBadgeName">human</span></button>
       <button id="passwordBadgeBtn" type="button" class="password-pill" title="클릭하여 서버 비밀번호 변경">🔒 비밀번호 변경</button>
+      <button id="optionsBadgeBtn" type="button" class="password-pill" title="바로 알리기(깨우기) 및 연동 옵션">⚙️ 옵션</button>
       <input id="filter" type="text" placeholder="로그 필터 (ID / #방)" style="width:170px;" />
       <button id="logoutBtn" type="button" class="ghost">잠금 / 나가기</button>
     </div>
   </header>
   <div id="statusBanner" class="status-banner" role="alert"></div>
+  <div id="infoBanner" class="info-banner" role="status"></div>
   <main>
     <!-- 1. Agents Panel (Create + Issue LEGION_AGENT_ID + Edit + Draggable Cards) -->
     <aside>
@@ -150,16 +185,38 @@
       <div id="rooms" style="display:flex;flex-direction:column;gap:8px;"></div>
     </aside>
 
-    <!-- 3. Live Feed & Room Composer -->
-    <section class="feed">
+    <!-- 3. Live Feed, Attachment Archive & Room Composer -->
+    <section class="feed" id="feedSection">
       <div class="feed-header">
-        <span id="feedTitle" class="feed-title">전체 메시지</span>
-        <span id="feedSubtitle" class="feed-subtitle">모든 방과 DM 대화를 표시 중입니다 (읽기 전용).</span>
+        <div>
+          <div id="feedTitle" class="feed-title">전체 메시지</div>
+          <div id="feedSubtitle" class="feed-subtitle">모든 방과 DM 대화를 표시 중입니다 (읽기 전용).</div>
+        </div>
+        <div class="row">
+          <div class="feed-tabs">
+            <button id="tabChatBtn" type="button" class="tab-btn active">💬 대화</button>
+            <button id="tabAttachmentsBtn" type="button" class="tab-btn">📎 첨부파일 (0)</button>
+          </div>
+          <button id="wakeRoomBtn" type="button" class="wake-btn hidden" title="이 방 에이전트에게 쌓인 메시지를 바로 알리기">🔔 깨우기</button>
+        </div>
       </div>
       <div id="logs"></div>
+      <div id="attachmentsView" class="attachments-view hidden">
+        <div class="att-filter-bar" id="attFilterBar">
+          <button type="button" class="tab-btn active" data-media-filter="all">전체</button>
+          <button type="button" class="tab-btn" data-media-filter="image">이미지</button>
+          <button type="button" class="tab-btn" data-media-filter="audio">오디오</button>
+          <button type="button" class="tab-btn" data-media-filter="video">비디오</button>
+          <button type="button" class="tab-btn" data-media-filter="doc">HTML · 문서</button>
+        </div>
+        <div id="attachmentsGrid" class="att-grid"></div>
+      </div>
+      <div id="pendingAttachmentsBar" class="pending-bar hidden"></div>
       <form class="composer hidden" id="sendForm">
-        <input id="composerPayload" name="payload" placeholder="방에 메시지 입력..." required />
-        <button type="submit">전송</button>
+        <input id="composerFileInput" type="file" multiple class="hidden" />
+        <button id="attachFileBtn" type="button" class="ghost" title="파일 첨부 (드래그 앤 드롭 또는 이미지 붙여넣기 가능)">📎</button>
+        <input id="composerPayload" name="payload" placeholder="방에 메시지 입력... (URL 링크, 파일 드롭/붙여넣기 가능)" />
+        <button id="composerSendBtn" type="submit">전송</button>
       </form>
     </section>
   </main>
@@ -175,6 +232,10 @@
     <div class="modal-field">
       <label for="editAgentRole">역할</label>
       <input id="editAgentRole" name="role" placeholder="역할 (예: UI, 서버, 기획)" />
+    </div>
+    <div class="modal-field">
+      <label for="editAgentWakeUrl">개별 깨우기 Webhook URL (선택)</label>
+      <input id="editAgentWakeUrl" name="wake_url" placeholder="비우면 전역 옵션의 기본 Webhook 사용" />
     </div>
     <div class="modal-field">
       <label>LEGION_AGENT_ID (유지됨)</label>
@@ -227,12 +288,61 @@
   </form>
 </div>
 
+<div id="optionsModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="optionsModalTitle">
+  <form id="optionsForm" class="modal-card">
+    <h3 id="optionsModalTitle">⚙️ 옵션 · 바로 알리기(깨우기) 연동</h3>
+    <label class="checkbox-row">
+      <input id="wakeAutoEnabledInput" type="checkbox" />
+      <span>메시지 전송 시 자동 깨우기 (Webhook 호출)</span>
+    </label>
+    <div class="modal-field">
+      <label for="wakeWebhookUrlInput">기본 깨우기 Webhook URL</label>
+      <input id="wakeWebhookUrlInput" placeholder="예: http://127.0.0.1:9000/wake" />
+    </div>
+    <div class="modal-field">
+      <label for="wakeWebhookTokenInput">Webhook 인증 토큰 (선택 · Bearer)</label>
+      <input id="wakeWebhookTokenInput" type="password" placeholder="Authorization: Bearer <토큰>" />
+    </div>
+    <div class="hint">외부 PC(NAT 내부)의 에이전트는 <code>vexillum watch --exec "..."</code>로 실행해 두면 깨우기/새 메시지 도착 시 즉시 실행됩니다.</div>
+    <div id="optionsTestResult" class="modal-readonly hidden"></div>
+    <div class="modal-actions">
+      <button id="testWakeBtn" type="button" class="wake-btn">🔔 테스트 깨우기</button>
+      <button id="cancelOptionsBtn" type="button" class="ghost">닫기</button>
+      <button type="submit">저장</button>
+    </div>
+  </form>
+</div>
+
+<div id="mediaPreviewModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="mediaPreviewTitle">
+  <div class="modal-card wide">
+    <div class="session-head">
+      <h3 id="mediaPreviewTitle">미디어 미리보기</h3>
+      <button id="closeMediaPreviewBtn" type="button" class="ghost">닫기</button>
+    </div>
+    <div id="mediaPreviewStage" class="media-preview-stage"></div>
+    <div class="modal-actions">
+      <button id="mediaOpenNewTabBtn" type="button" class="secondary">↗ 새 창으로 열기</button>
+      <button id="mediaDownloadBtn" type="button">⬇ 다운로드</button>
+    </div>
+  </div>
+</div>
+
 <script>
   let lastId = 0;
   let allLogs = [];
   let cachedSessions = [];
   let cachedRooms = [];
+  let cachedAttachments = [];
+  let pendingFiles = [];
   let selectedRoom = null;
+  let activeFeedTab = 'chat';
+  let activeMediaFilter = 'all';
+  let currentLogViewKey = '';
+  let renderedMessageIds = new Set();
+  let lastAttachmentsJson = '';
+  let attachmentBlobCache = new Map();
+  let currentPreviewAttachment = null;
+  let currentPreviewBlobUrl = '';
   let editingOriginalId = null;
   let isDragging = false;
   let lastSessionsJson = '';
@@ -242,6 +352,7 @@
   let setupRequired = false;
   let passwordFromEnv = false;
   let pollTimer = null;
+  let infoBannerTimer = null;
 
   const loginScreen = document.getElementById('loginScreen');
   const appScreen = document.getElementById('appScreen');
@@ -260,23 +371,51 @@
   const userBadgeBtn = document.getElementById('userBadgeBtn');
   const userBadgeName = document.getElementById('userBadgeName');
   const passwordBadgeBtn = document.getElementById('passwordBadgeBtn');
+  const optionsBadgeBtn = document.getElementById('optionsBadgeBtn');
   const logoutBtn = document.getElementById('logoutBtn');
   const filterInput = document.getElementById('filter');
+  const feedSection = document.getElementById('feedSection');
   const logsEl = document.getElementById('logs');
+  const attachmentsView = document.getElementById('attachmentsView');
+  const attachmentsGrid = document.getElementById('attachmentsGrid');
+  const attFilterBar = document.getElementById('attFilterBar');
+  const tabChatBtn = document.getElementById('tabChatBtn');
+  const tabAttachmentsBtn = document.getElementById('tabAttachmentsBtn');
+  const wakeRoomBtn = document.getElementById('wakeRoomBtn');
   const sessionsEl = document.getElementById('sessions');
   const roomsEl = document.getElementById('rooms');
   const allMessagesItem = document.getElementById('allMessagesItem');
   const feedTitleEl = document.getElementById('feedTitle');
   const feedSubtitleEl = document.getElementById('feedSubtitle');
+  const pendingAttachmentsBar = document.getElementById('pendingAttachmentsBar');
   const sendForm = document.getElementById('sendForm');
+  const composerFileInput = document.getElementById('composerFileInput');
+  const attachFileBtn = document.getElementById('attachFileBtn');
   const composerPayloadInput = document.getElementById('composerPayload');
+  const composerSendBtn = document.getElementById('composerSendBtn');
   const statusBanner = document.getElementById('statusBanner');
+  const infoBanner = document.getElementById('infoBanner');
 
   const editAgentModal = document.getElementById('editAgentModal');
   const editAgentForm = document.getElementById('editAgentForm');
   const editAgentNameInput = document.getElementById('editAgentName');
   const editAgentRoleInput = document.getElementById('editAgentRole');
+  const editAgentWakeUrlInput = document.getElementById('editAgentWakeUrl');
   const editAgentKeyPreview = document.getElementById('editAgentKeyPreview');
+
+  const optionsModal = document.getElementById('optionsModal');
+  const optionsForm = document.getElementById('optionsForm');
+  const wakeAutoEnabledInput = document.getElementById('wakeAutoEnabledInput');
+  const wakeWebhookUrlInput = document.getElementById('wakeWebhookUrlInput');
+  const wakeWebhookTokenInput = document.getElementById('wakeWebhookTokenInput');
+  const optionsTestResult = document.getElementById('optionsTestResult');
+  const testWakeBtn = document.getElementById('testWakeBtn');
+
+  const mediaPreviewModal = document.getElementById('mediaPreviewModal');
+  const mediaPreviewTitle = document.getElementById('mediaPreviewTitle');
+  const mediaPreviewStage = document.getElementById('mediaPreviewStage');
+  const mediaOpenNewTabBtn = document.getElementById('mediaOpenNewTabBtn');
+  const mediaDownloadBtn = document.getElementById('mediaDownloadBtn');
 
   const editUserModal = document.getElementById('editUserModal');
   const editUserForm = document.getElementById('editUserForm');
@@ -322,6 +461,27 @@
     statusBanner.classList.remove('visible');
   }
 
+  function showInfoToast(message) {
+    infoBanner.textContent = message;
+    infoBanner.classList.add('visible');
+    if (infoBannerTimer !== null) {
+      clearTimeout(infoBannerTimer);
+    }
+    infoBannerTimer = setTimeout(() => {
+      infoBanner.textContent = '';
+      infoBanner.classList.remove('visible');
+    }, 4500);
+  }
+
+  function buildAuthOnlyHeaders(passwordOverride) {
+    const headersMap = {};
+    const passwordValue = passwordOverride !== undefined ? passwordOverride : currentServerPassword;
+    if (passwordValue) {
+      headersMap['Authorization'] = 'Bearer ' + passwordValue;
+    }
+    return headersMap;
+  }
+
   function buildHeaders(passwordOverride) {
     const headersMap = { 'Content-Type': 'application/json' };
     const passwordValue = passwordOverride !== undefined ? passwordOverride : currentServerPassword;
@@ -365,13 +525,387 @@
     }
   }
 
+  function formatBytes(byteCount) {
+    if (!byteCount || byteCount < 1024) {
+      return (byteCount || 0) + ' B';
+    }
+    if (byteCount < 1024 * 1024) {
+      return (byteCount / 1024).toFixed(1) + ' KB';
+    }
+    return (byteCount / (1024 * 1024)).toFixed(2) + ' MB';
+  }
+
+  function classifyMedia(mimeType) {
+    const normalized = String(mimeType || '').toLowerCase();
+    if (normalized.startsWith('image/')) {
+      return 'image';
+    }
+    if (normalized.startsWith('audio/')) {
+      return 'audio';
+    }
+    if (normalized.startsWith('video/')) {
+      return 'video';
+    }
+    if (normalized === 'text/html' || normalized === 'application/pdf') {
+      return 'doc';
+    }
+    return 'file';
+  }
+
+  function renderMessageBodyWithLinks(payloadText) {
+    const source = String(payloadText || '');
+    const urlPattern = /https?:\/\/[^\s<>"'`)\]]+/g;
+    let htmlParts = [];
+    let cursorIndex = 0;
+    let match = urlPattern.exec(source);
+    while (match !== null) {
+      const startIndex = match.index;
+      if (startIndex > cursorIndex) {
+        htmlParts.push(escapeHtml(source.slice(cursorIndex, startIndex)));
+      }
+      let rawUrl = match[0];
+      let trailing = '';
+      while (rawUrl.length > 0 && /[.,!?;:]$/.test(rawUrl)) {
+        trailing = rawUrl.slice(-1) + trailing;
+        rawUrl = rawUrl.slice(0, -1);
+      }
+      if (rawUrl) {
+        const escapedUrl = escapeHtml(rawUrl);
+        htmlParts.push('<a class="msg-link" href="' + escapedUrl + '" target="_blank" rel="noopener noreferrer">' + escapedUrl + '</a>');
+      }
+      if (trailing) {
+        htmlParts.push(escapeHtml(trailing));
+      }
+      cursorIndex = startIndex + match[0].length;
+      match = urlPattern.exec(source);
+    }
+    if (cursorIndex < source.length) {
+      htmlParts.push(escapeHtml(source.slice(cursorIndex)));
+    }
+    return htmlParts.join('');
+  }
+
+  async function fetchAttachmentBlobUrl(attachmentId) {
+    if (attachmentBlobCache.has(attachmentId)) {
+      return attachmentBlobCache.get(attachmentId);
+    }
+    const response = await fetch('/api/admin/attachments/' + encodeURIComponent(attachmentId), {
+      headers: buildAuthOnlyHeaders()
+    });
+    if (!response.ok) {
+      throw new Error('HTTP ' + response.status);
+    }
+    const blob = await response.blob();
+    const objectUrl = URL.createObjectURL(blob);
+    attachmentBlobCache.set(attachmentId, objectUrl);
+    return objectUrl;
+  }
+
+  async function downloadAttachment(attachmentRecord) {
+    try {
+      const objectUrl = await fetchAttachmentBlobUrl(attachmentRecord.id);
+      const anchor = document.createElement('a');
+      anchor.href = objectUrl;
+      anchor.download = attachmentRecord.filename || 'attachment';
+      document.body.appendChild(anchor);
+      anchor.click();
+      anchor.remove();
+    }
+    catch (error) {
+      showStatusError('첨부파일 다운로드에 실패했습니다.');
+    }
+  }
+
+  async function openMediaPreviewModal(attachmentRecord) {
+    currentPreviewAttachment = attachmentRecord;
+    mediaPreviewTitle.textContent = attachmentRecord.filename + ' (' + formatBytes(attachmentRecord.size_bytes) + ')';
+    mediaPreviewStage.innerHTML = '<div class="hint">불러오는 중...</div>';
+    mediaPreviewModal.classList.add('open');
+
+    try {
+      const objectUrl = await fetchAttachmentBlobUrl(attachmentRecord.id);
+      currentPreviewBlobUrl = objectUrl;
+      const mediaKind = classifyMedia(attachmentRecord.mime_type);
+      mediaPreviewStage.innerHTML = '';
+      if (mediaKind === 'image') {
+        const imageEl = document.createElement('img');
+        imageEl.src = objectUrl;
+        imageEl.alt = attachmentRecord.filename;
+        mediaPreviewStage.appendChild(imageEl);
+      }
+      else {
+        const frameEl = document.createElement('iframe');
+        frameEl.setAttribute('sandbox', 'allow-scripts allow-forms');
+        frameEl.src = objectUrl;
+        mediaPreviewStage.appendChild(frameEl);
+      }
+    }
+    catch (error) {
+      mediaPreviewStage.innerHTML = '<div class="hint">미리보기를 불러오지 못했습니다.</div>';
+    }
+  }
+
+  function closeMediaPreviewModal() {
+    mediaPreviewModal.classList.remove('open');
+    mediaPreviewStage.innerHTML = '';
+    currentPreviewAttachment = null;
+    currentPreviewBlobUrl = '';
+  }
+
+  function createAttachmentCardElement(attachmentRecord, isArchiveMode) {
+    const card = document.createElement('div');
+    card.className = isArchiveMode ? 'att-archive-card' : 'att-inline-card';
+
+    const header = document.createElement('div');
+    header.className = 'att-inline-head';
+
+    const nameBlock = document.createElement('div');
+    const nameSpan = document.createElement('div');
+    nameSpan.className = 'att-name';
+    nameSpan.textContent = attachmentRecord.filename;
+    const metaSpan = document.createElement('div');
+    metaSpan.className = 'att-meta';
+    const roomPart = isArchiveMode ? (attachmentRecord.room + ' · ' + attachmentRecord.sender + ' · ') : '';
+    metaSpan.textContent = roomPart + formatBytes(attachmentRecord.size_bytes) + ' · ' + formatLocalTime(attachmentRecord.created_at);
+    nameBlock.appendChild(nameSpan);
+    nameBlock.appendChild(metaSpan);
+    header.appendChild(nameBlock);
+    card.appendChild(header);
+
+    const mediaKind = classifyMedia(attachmentRecord.mime_type);
+    if (mediaKind === 'image') {
+      const thumbImg = document.createElement('img');
+      thumbImg.className = 'att-thumb';
+      thumbImg.alt = attachmentRecord.filename;
+      thumbImg.onclick = () => {
+        openMediaPreviewModal(attachmentRecord);
+      };
+      card.appendChild(thumbImg);
+      fetchAttachmentBlobUrl(attachmentRecord.id).then((url) => {
+        thumbImg.src = url;
+      }).catch(() => {});
+    }
+    else if (mediaKind === 'audio') {
+      const audioEl = document.createElement('audio');
+      audioEl.className = 'att-audio';
+      audioEl.controls = true;
+      audioEl.preload = 'metadata';
+      card.appendChild(audioEl);
+      fetchAttachmentBlobUrl(attachmentRecord.id).then((url) => {
+        audioEl.src = url;
+      }).catch(() => {});
+    }
+    else if (mediaKind === 'video') {
+      const videoEl = document.createElement('video');
+      videoEl.className = 'att-video';
+      videoEl.controls = true;
+      videoEl.preload = 'metadata';
+      card.appendChild(videoEl);
+      fetchAttachmentBlobUrl(attachmentRecord.id).then((url) => {
+        videoEl.src = url;
+      }).catch(() => {});
+    }
+
+    const actions = document.createElement('div');
+    actions.className = 'att-actions';
+
+    if (mediaKind === 'image' || mediaKind === 'doc') {
+      const previewBtn = document.createElement('button');
+      previewBtn.type = 'button';
+      previewBtn.className = 'secondary';
+      previewBtn.textContent = mediaKind === 'image' ? '🔍 확대' : '🌐 보기';
+      previewBtn.onclick = () => {
+        openMediaPreviewModal(attachmentRecord);
+      };
+      actions.appendChild(previewBtn);
+    }
+
+    if (mediaKind === 'doc') {
+      const newTabBtn = document.createElement('button');
+      newTabBtn.type = 'button';
+      newTabBtn.className = 'secondary';
+      newTabBtn.textContent = '↗ 새 창';
+      newTabBtn.onclick = async () => {
+        try {
+          const url = await fetchAttachmentBlobUrl(attachmentRecord.id);
+          window.open(url, '_blank', 'noopener,noreferrer');
+        }
+        catch (error) {
+          showStatusError('새 창으로 열지 못했습니다.');
+        }
+      };
+      actions.appendChild(newTabBtn);
+    }
+
+    const downloadBtn = document.createElement('button');
+    downloadBtn.type = 'button';
+    downloadBtn.className = 'secondary';
+    downloadBtn.textContent = '⬇ 다운로드';
+    downloadBtn.onclick = () => {
+      downloadAttachment(attachmentRecord);
+    };
+    actions.appendChild(downloadBtn);
+
+    if (isArchiveMode) {
+      const deleteBtn = document.createElement('button');
+      deleteBtn.type = 'button';
+      deleteBtn.className = 'danger';
+      deleteBtn.textContent = '삭제';
+      deleteBtn.onclick = () => {
+        deleteAttachmentRecord(attachmentRecord);
+      };
+      actions.appendChild(deleteBtn);
+    }
+
+    card.appendChild(actions);
+    return card;
+  }
+
   function updateComposerVisibility() {
     if (selectedRoom === null) {
       sendForm.classList.add('hidden');
+      pendingAttachmentsBar.classList.add('hidden');
+      wakeRoomBtn.classList.add('hidden');
       return;
     }
     sendForm.classList.remove('hidden');
+    wakeRoomBtn.classList.remove('hidden');
     composerPayloadInput.placeholder = selectedRoom + ' 방에 지시 보내기... (' + currentServerUser + ')';
+    renderPendingFiles();
+  }
+
+  function renderPendingFiles() {
+    if (selectedRoom === null || pendingFiles.length === 0) {
+      pendingAttachmentsBar.classList.add('hidden');
+      pendingAttachmentsBar.innerHTML = '';
+      return;
+    }
+    pendingAttachmentsBar.classList.remove('hidden');
+    pendingAttachmentsBar.innerHTML = '';
+    for (let index = 0; index < pendingFiles.length; index++) {
+      const fileItem = pendingFiles[index];
+      const pill = document.createElement('span');
+      pill.className = 'pending-pill';
+      const label = document.createElement('span');
+      label.textContent = '📎 ' + fileItem.name + ' (' + formatBytes(fileItem.size) + ')';
+      const removeButton = document.createElement('button');
+      removeButton.type = 'button';
+      removeButton.textContent = '×';
+      removeButton.title = '첨부 취소';
+      const removeIndex = index;
+      removeButton.onclick = () => {
+        pendingFiles.splice(removeIndex, 1);
+        renderPendingFiles();
+      };
+      pill.appendChild(label);
+      pill.appendChild(removeButton);
+      pendingAttachmentsBar.appendChild(pill);
+    }
+  }
+
+  function addPendingFiles(fileList) {
+    if (selectedRoom === null) {
+      showStatusError('파일 첨부는 왼쪽 목록에서 방을 선택한 뒤 사용할 수 있습니다.');
+      return;
+    }
+    for (const fileItem of fileList) {
+      if (pendingFiles.length >= 10) {
+        showStatusError('한 메시지에 최대 10개까지 첨부할 수 있습니다.');
+        break;
+      }
+      pendingFiles.push(fileItem);
+    }
+    renderPendingFiles();
+  }
+
+  function setFeedTab(tabName) {
+    activeFeedTab = tabName;
+    if (activeFeedTab === 'attachments') {
+      tabChatBtn.classList.remove('active');
+      tabAttachmentsBtn.classList.add('active');
+      logsEl.classList.add('hidden');
+      attachmentsView.classList.remove('hidden');
+      renderAttachmentsArchive();
+    }
+    else {
+      tabChatBtn.classList.add('active');
+      tabAttachmentsBtn.classList.remove('active');
+      attachmentsView.classList.add('hidden');
+      logsEl.classList.remove('hidden');
+    }
+  }
+
+  function updateAttachmentsTabLabel() {
+    const visibleAttachments = selectedRoom === null
+      ? cachedAttachments
+      : cachedAttachments.filter((item) => item.room === selectedRoom);
+    tabAttachmentsBtn.textContent = '📎 첨부파일 (' + visibleAttachments.length + ')';
+  }
+
+  function renderAttachmentsArchive() {
+    updateAttachmentsTabLabel();
+    let visibleAttachments = selectedRoom === null
+      ? cachedAttachments
+      : cachedAttachments.filter((item) => item.room === selectedRoom);
+    if (activeMediaFilter !== 'all') {
+      visibleAttachments = visibleAttachments.filter((item) => classifyMedia(item.mime_type) === activeMediaFilter);
+    }
+    attachmentsGrid.innerHTML = '';
+    if (!visibleAttachments.length) {
+      attachmentsGrid.innerHTML = '<div class="hint">표시할 첨부파일이 없습니다.</div>';
+      return;
+    }
+    for (const attachmentRecord of visibleAttachments) {
+      attachmentsGrid.appendChild(createAttachmentCardElement(attachmentRecord, true));
+    }
+  }
+
+  async function deleteAttachmentRecord(attachmentRecord) {
+    if (!confirm(attachmentRecord.filename + ' 첨부파일을 삭제할까요?')) {
+      return;
+    }
+    const response = await fetch('/api/admin/attachments/' + encodeURIComponent(attachmentRecord.id), {
+      method: 'DELETE',
+      headers: buildHeaders()
+    });
+    if (response.status === 401) {
+      lockDashboard('인증이 만료되었거나 비밀번호가 변경되었습니다.');
+      return;
+    }
+    if (!response.ok) {
+      showStatusError('첨부파일 삭제에 실패했습니다.');
+      return;
+    }
+    if (attachmentBlobCache.has(attachmentRecord.id)) {
+      URL.revokeObjectURL(attachmentBlobCache.get(attachmentRecord.id));
+      attachmentBlobCache.delete(attachmentRecord.id);
+    }
+    lastId = 0;
+    allLogs = [];
+    currentLogViewKey = '';
+    renderedMessageIds.clear();
+    lastAttachmentsJson = '';
+    refreshAll();
+  }
+
+  async function triggerManualWake(payloadBody) {
+    const response = await fetch('/api/admin/wake', {
+      method: 'POST',
+      headers: buildHeaders(),
+      body: JSON.stringify(payloadBody)
+    });
+    if (response.status === 401) {
+      lockDashboard('인증이 만료되었거나 비밀번호가 변경되었습니다.');
+      return null;
+    }
+    if (!response.ok) {
+      const errorData = await response.json().catch(() => ({}));
+      showStatusError(errorData.error || '깨우기 신호 전송에 실패했습니다.');
+      return null;
+    }
+    const report = await response.json();
+    showInfoToast(report.note || '깨우기 신호를 전송했습니다.');
+    return report;
   }
 
   function selectRoomView(roomName) {
@@ -386,6 +920,7 @@
     renderRooms(cachedRooms);
     updateFeedHeader();
     renderLogs();
+    renderAttachmentsArchive();
   }
 
   function updateFeedHeader() {
@@ -470,9 +1005,19 @@
     allLogs = [];
     cachedSessions = [];
     cachedRooms = [];
+    cachedAttachments = [];
+    pendingFiles = [];
+    currentLogViewKey = '';
+    renderedMessageIds.clear();
     lastSessionsJson = '';
     lastRoomsJson = '';
+    lastAttachmentsJson = '';
+    for (const objectUrl of attachmentBlobCache.values()) {
+      URL.revokeObjectURL(objectUrl);
+    }
+    attachmentBlobCache.clear();
     selectedRoom = null;
+    setFeedTab('chat');
     allMessagesItem.classList.add('selected');
 
     try {
@@ -617,9 +1162,31 @@
     editingOriginalId = session.id;
     editAgentNameInput.value = session.id;
     editAgentRoleInput.value = session.role || '';
+    editAgentWakeUrlInput.value = session.wake_url || '';
     editAgentKeyPreview.textContent = session.api_key;
     editAgentModal.classList.add('open');
     editAgentNameInput.focus();
+  }
+
+  async function openOptionsModal() {
+    optionsTestResult.classList.add('hidden');
+    optionsTestResult.textContent = '';
+    const response = await fetch('/api/admin/wake-config', { headers: buildHeaders() });
+    if (response.status === 401) {
+      lockDashboard('인증이 만료되었거나 비밀번호가 변경되었습니다.');
+      return;
+    }
+    if (response.ok) {
+      const wakeConfig = await response.json();
+      wakeAutoEnabledInput.checked = Boolean(wakeConfig.auto_enabled);
+      wakeWebhookUrlInput.value = wakeConfig.webhook_url || '';
+      wakeWebhookTokenInput.value = wakeConfig.webhook_token || '';
+    }
+    optionsModal.classList.add('open');
+  }
+
+  function closeOptionsModal() {
+    optionsModal.classList.remove('open');
   }
 
   function closeEditModal() {
@@ -750,6 +1317,7 @@
         <div class="session-head">
           <span class="session-id">${escapeHtml(session.id)} ${session.role ? `(${escapeHtml(session.role)})` : ''}</span>
           <div class="session-actions">
+            <button type="button" class="wake-btn" style="padding:2px 6px;font-size:11px;" data-action="wake-session" data-session-id="${escapeHtml(session.id)}" title="이 에이전트 바로 깨우기">🔔</button>
             <button type="button" class="secondary" data-action="edit-session" data-session-id="${escapeHtml(session.id)}">수정</button>
             <button type="button" class="danger" data-action="delete-session" data-session-id="${escapeHtml(session.id)}">삭제</button>
           </div>
@@ -790,6 +1358,7 @@
 
   function renderLogs() {
     const filterText = filterInput.value.trim().toLowerCase();
+    const viewKey = (selectedRoom || '__ALL__') + '\u0000' + filterText;
     let visibleLogs = allLogs;
     if (selectedRoom !== null) {
       visibleLogs = visibleLogs.filter((message) => message.target === selectedRoom);
@@ -798,26 +1367,80 @@
       visibleLogs = visibleLogs.filter((message) =>
         message.sender.toLowerCase().includes(filterText) ||
         message.target.toLowerCase().includes(filterText) ||
-        message.payload.toLowerCase().includes(filterText)
+        message.payload.toLowerCase().includes(filterText) ||
+        (message.attachments && message.attachments.some((att) => att.filename.toLowerCase().includes(filterText)))
       );
     }
+
+    if (viewKey !== currentLogViewKey) {
+      currentLogViewKey = viewKey;
+      renderedMessageIds.clear();
+      logsEl.innerHTML = '';
+    }
+
     if (!visibleLogs.length) {
-      logsEl.innerHTML = '<div class="hint">표시할 메시지가 없습니다.</div>';
+      if (logsEl.children.length === 0 || !logsEl.querySelector('.msg')) {
+        logsEl.innerHTML = '<div class="hint">표시할 메시지가 없습니다.</div>';
+      }
       return;
     }
-    logsEl.innerHTML = visibleLogs.map((message) => {
-      const userClass = message.sender === currentServerUser ? ' from-user' : '';
-      const timeLabel = formatLocalTime(message.created_at);
-      return `
-        <div class="msg${userClass}">
-          <span class="num">#${message.id}</span>
-          <span class="route">${escapeHtml(message.sender)} &gt; ${escapeHtml(message.target)}</span>
-          <span class="body">${escapeHtml(message.payload)}</span>
-          <span class="time">${escapeHtml(timeLabel)}</span>
-        </div>
-      `;
-    }).join('');
-    logsEl.scrollTop = logsEl.scrollHeight;
+
+    const emptyHint = logsEl.querySelector(':scope > .hint');
+    if (emptyHint) {
+      emptyHint.remove();
+    }
+
+    let appendedAny = false;
+    for (const message of visibleLogs) {
+      if (renderedMessageIds.has(message.id)) {
+        continue;
+      }
+      renderedMessageIds.add(message.id);
+      appendedAny = true;
+
+      const row = document.createElement('div');
+      row.className = 'msg' + (message.sender === currentServerUser ? ' from-user' : '');
+
+      const line = document.createElement('div');
+      line.className = 'msg-line';
+
+      const numEl = document.createElement('span');
+      numEl.className = 'num';
+      numEl.textContent = '#' + message.id;
+
+      const routeEl = document.createElement('span');
+      routeEl.className = 'route';
+      routeEl.textContent = message.sender + ' > ' + message.target;
+
+      const bodyEl = document.createElement('span');
+      bodyEl.className = 'body';
+      bodyEl.innerHTML = renderMessageBodyWithLinks(message.payload);
+
+      const timeEl = document.createElement('span');
+      timeEl.className = 'time';
+      timeEl.textContent = formatLocalTime(message.created_at);
+
+      line.appendChild(numEl);
+      line.appendChild(routeEl);
+      line.appendChild(bodyEl);
+      line.appendChild(timeEl);
+      row.appendChild(line);
+
+      if (message.attachments && message.attachments.length > 0) {
+        const attRow = document.createElement('div');
+        attRow.className = 'msg-attachments';
+        for (const attachmentRecord of message.attachments) {
+          attRow.appendChild(createAttachmentCardElement(attachmentRecord, false));
+        }
+        row.appendChild(attRow);
+      }
+
+      logsEl.appendChild(row);
+    }
+
+    if (appendedAny) {
+      logsEl.scrollTop = logsEl.scrollHeight;
+    }
   }
 
   allMessagesItem.addEventListener('click', () => {
@@ -826,6 +1449,87 @@
 
   userBadgeBtn.addEventListener('click', openUserEditModal);
   passwordBadgeBtn.addEventListener('click', openPasswordEditModal);
+  optionsBadgeBtn.addEventListener('click', openOptionsModal);
+
+  tabChatBtn.addEventListener('click', () => {
+    setFeedTab('chat');
+  });
+  tabAttachmentsBtn.addEventListener('click', () => {
+    setFeedTab('attachments');
+  });
+  wakeRoomBtn.addEventListener('click', () => {
+    if (selectedRoom !== null) {
+      triggerManualWake({ room: selectedRoom });
+    }
+  });
+
+  attFilterBar.addEventListener('click', (event) => {
+    const button = event.target.closest('button[data-media-filter]');
+    if (!button) {
+      return;
+    }
+    activeMediaFilter = button.dataset.mediaFilter || 'all';
+    for (const childButton of attFilterBar.querySelectorAll('button[data-media-filter]')) {
+      childButton.classList.toggle('active', childButton === button);
+    }
+    renderAttachmentsArchive();
+  });
+
+  attachFileBtn.addEventListener('click', () => {
+    composerFileInput.click();
+  });
+
+  composerFileInput.addEventListener('change', () => {
+    if (composerFileInput.files && composerFileInput.files.length > 0) {
+      addPendingFiles(composerFileInput.files);
+      composerFileInput.value = '';
+    }
+  });
+
+  composerPayloadInput.addEventListener('paste', (event) => {
+    if (!event.clipboardData || !event.clipboardData.items) {
+      return;
+    }
+    const pastedFiles = [];
+    for (const item of event.clipboardData.items) {
+      if (item.kind === 'file') {
+        const fileObj = item.getAsFile();
+        if (fileObj) {
+          pastedFiles.push(fileObj);
+        }
+      }
+    }
+    if (pastedFiles.length > 0) {
+      addPendingFiles(pastedFiles);
+    }
+  });
+
+  feedSection.addEventListener('dragover', (event) => {
+    if (selectedRoom === null || isDragging) {
+      return;
+    }
+    if (event.dataTransfer && Array.from(event.dataTransfer.types || []).includes('Files')) {
+      event.preventDefault();
+      feedSection.classList.add('file-drag-over');
+    }
+  });
+
+  feedSection.addEventListener('dragleave', (event) => {
+    if (!feedSection.contains(event.relatedTarget)) {
+      feedSection.classList.remove('file-drag-over');
+    }
+  });
+
+  feedSection.addEventListener('drop', (event) => {
+    feedSection.classList.remove('file-drag-over');
+    if (isDragging) {
+      return;
+    }
+    if (event.dataTransfer && event.dataTransfer.files && event.dataTransfer.files.length > 0) {
+      event.preventDefault();
+      addPendingFiles(event.dataTransfer.files);
+    }
+  });
 
   sessionsEl.addEventListener('dragstart', (event) => {
     const card = event.target.closest('.session-card');
@@ -848,6 +1552,9 @@
     const action = button.dataset.action;
     if (action === 'edit-session') {
       openEditModal(button.dataset.sessionId);
+    }
+    else if (action === 'wake-session') {
+      triggerManualWake({ session_id: button.dataset.sessionId });
     }
     else if (action === 'delete-session') {
       deleteSession(button.dataset.sessionId);
@@ -928,6 +1635,32 @@
     }
   });
 
+  document.getElementById('cancelOptionsBtn').addEventListener('click', closeOptionsModal);
+  optionsModal.addEventListener('click', (event) => {
+    if (event.target === optionsModal) {
+      closeOptionsModal();
+    }
+  });
+
+  document.getElementById('closeMediaPreviewBtn').addEventListener('click', closeMediaPreviewModal);
+  mediaPreviewModal.addEventListener('click', (event) => {
+    if (event.target === mediaPreviewModal) {
+      closeMediaPreviewModal();
+    }
+  });
+
+  mediaOpenNewTabBtn.addEventListener('click', () => {
+    if (currentPreviewBlobUrl) {
+      window.open(currentPreviewBlobUrl, '_blank', 'noopener,noreferrer');
+    }
+  });
+
+  mediaDownloadBtn.addEventListener('click', () => {
+    if (currentPreviewAttachment) {
+      downloadAttachment(currentPreviewAttachment);
+    }
+  });
+
   document.addEventListener('keydown', (event) => {
     if (event.key === 'Escape') {
       if (editAgentModal.classList.contains('open')) {
@@ -938,6 +1671,12 @@
       }
       if (editPasswordModal.classList.contains('open')) {
         closePasswordEditModal();
+      }
+      if (optionsModal.classList.contains('open')) {
+        closeOptionsModal();
+      }
+      if (mediaPreviewModal.classList.contains('open')) {
+        closeMediaPreviewModal();
       }
     }
   });
@@ -952,7 +1691,8 @@
       headers: buildHeaders(),
       body: JSON.stringify({
         id: editAgentNameInput.value,
-        role: editAgentRoleInput.value || ''
+        role: editAgentRoleInput.value || '',
+        wake_url: editAgentWakeUrlInput.value || ''
       })
     });
     if (response.status === 401) {
@@ -968,10 +1708,63 @@
     closeEditModal();
     lastId = 0;
     allLogs = [];
+    currentLogViewKey = '';
+    renderedMessageIds.clear();
     lastSessionsJson = '';
     lastRoomsJson = '';
     refreshAll();
   };
+
+  optionsForm.onsubmit = async (event) => {
+    event.preventDefault();
+    const response = await fetch('/api/admin/wake-config', {
+      method: 'PUT',
+      headers: buildHeaders(),
+      body: JSON.stringify({
+        auto_enabled: wakeAutoEnabledInput.checked,
+        webhook_url: wakeWebhookUrlInput.value || '',
+        webhook_token: wakeWebhookTokenInput.value || ''
+      })
+    });
+    if (response.status === 401) {
+      closeOptionsModal();
+      lockDashboard('인증이 만료되었거나 비밀번호가 변경되었습니다.');
+      return;
+    }
+    if (!response.ok) {
+      const errorData = await response.json().catch(() => ({}));
+      showStatusError(errorData.error || '옵션 저장에 실패했습니다.');
+      return;
+    }
+    closeOptionsModal();
+    showInfoToast('깨우기 및 연동 옵션이 저장되었습니다.');
+  };
+
+  testWakeBtn.addEventListener('click', async () => {
+    optionsTestResult.classList.remove('hidden');
+    optionsTestResult.textContent = '전송 중...';
+    const saveResponse = await fetch('/api/admin/wake-config', {
+      method: 'PUT',
+      headers: buildHeaders(),
+      body: JSON.stringify({
+        auto_enabled: wakeAutoEnabledInput.checked,
+        webhook_url: wakeWebhookUrlInput.value || '',
+        webhook_token: wakeWebhookTokenInput.value || ''
+      })
+    });
+    if (saveResponse.status === 401) {
+      closeOptionsModal();
+      lockDashboard('인증이 만료되었거나 비밀번호가 변경되었습니다.');
+      return;
+    }
+    const report = await triggerManualWake({ test: true, room: selectedRoom });
+    if (report) {
+      optionsTestResult.textContent = report.note || '완료';
+    }
+    else {
+      optionsTestResult.textContent = '테스트 실패';
+    }
+  });
 
   editUserForm.onsubmit = async (event) => {
     event.preventDefault();
@@ -995,6 +1788,8 @@
     const updatedData = await response.json();
     updateUserUi(updatedData.user);
     closeUserEditModal();
+    currentLogViewKey = '';
+    renderedMessageIds.clear();
     renderLogs();
   };
 
@@ -1045,18 +1840,20 @@
   async function refreshAll() {
     try {
       const requestHeaders = buildHeaders();
-      const [sessionsResponse, roomsResponse, logsResponse, configResponse] = await Promise.all([
+      const [sessionsResponse, roomsResponse, logsResponse, configResponse, attachmentsResponse] = await Promise.all([
         fetch('/api/admin/sessions', { headers: requestHeaders }),
         fetch('/api/admin/rooms', { headers: requestHeaders }),
         fetch(`/api/admin/logs?after=${lastId}&limit=200`, { headers: requestHeaders }),
-        fetch('/api/admin/config', { headers: requestHeaders })
+        fetch('/api/admin/config', { headers: requestHeaders }),
+        fetch('/api/admin/attachments', { headers: requestHeaders })
       ]);
 
       if (
         sessionsResponse.status === 401 ||
         roomsResponse.status === 401 ||
         logsResponse.status === 401 ||
-        configResponse.status === 401
+        configResponse.status === 401 ||
+        attachmentsResponse.status === 401
       ) {
         lockDashboard('비밀번호가 일치하지 않습니다.');
         return;
@@ -1069,6 +1866,8 @@
         passwordFromEnv = Boolean(configData.password_from_env);
         if (configData.user && configData.user !== currentServerUser) {
           updateUserUi(configData.user);
+          currentLogViewKey = '';
+          renderedMessageIds.clear();
           renderLogs();
         }
       }
@@ -1094,6 +1893,15 @@
           }
           renderRooms(cachedRooms);
           updateFeedHeader();
+        }
+      }
+
+      if (attachmentsResponse.ok) {
+        const attachmentsText = await attachmentsResponse.text();
+        if (attachmentsText !== lastAttachmentsJson) {
+          lastAttachmentsJson = attachmentsText;
+          cachedAttachments = JSON.parse(attachmentsText);
+          renderAttachmentsArchive();
         }
       }
 
@@ -1162,22 +1970,69 @@
     if (selectedRoom === null) {
       return;
     }
-    const formData = new FormData(event.target);
-    const response = await fetch('/api/admin/pub', {
-      method: 'POST',
-      headers: buildHeaders(),
-      body: JSON.stringify({
-        sender: currentServerUser,
-        target: selectedRoom,
-        payload: formData.get('payload')
-      })
-    });
-    if (response.status === 401) {
-      lockDashboard('인증이 만료되었거나 비밀번호가 변경되었습니다.');
+    const payloadText = composerPayloadInput.value;
+    if (!payloadText.trim() && pendingFiles.length === 0) {
       return;
     }
-    composerPayloadInput.value = '';
-    refreshAll();
+
+    composerSendBtn.disabled = true;
+    composerSendBtn.textContent = pendingFiles.length > 0 ? '업로드 중...' : '전송 중...';
+
+    try {
+      const attachmentIds = [];
+      for (const fileItem of pendingFiles) {
+        const uploadUrl = '/api/admin/attachments?filename=' + encodeURIComponent(fileItem.name) + '&room=' + encodeURIComponent(selectedRoom);
+        const uploadHeaders = buildAuthOnlyHeaders();
+        uploadHeaders['Content-Type'] = fileItem.type || 'application/octet-stream';
+        const uploadResponse = await fetch(uploadUrl, {
+          method: 'POST',
+          headers: uploadHeaders,
+          body: fileItem
+        });
+        if (uploadResponse.status === 401) {
+          lockDashboard('인증이 만료되었거나 비밀번호가 변경되었습니다.');
+          return;
+        }
+        if (!uploadResponse.ok) {
+          const errorData = await uploadResponse.json().catch(() => ({}));
+          showStatusError(errorData.error || ('파일 업로드 실패: ' + fileItem.name));
+          return;
+        }
+        const uploadedMeta = await uploadResponse.json();
+        attachmentIds.push(uploadedMeta.id);
+      }
+
+      const response = await fetch('/api/admin/pub', {
+        method: 'POST',
+        headers: buildHeaders(),
+        body: JSON.stringify({
+          sender: currentServerUser,
+          target: selectedRoom,
+          payload: payloadText,
+          attachment_ids: attachmentIds
+        })
+      });
+      if (response.status === 401) {
+        lockDashboard('인증이 만료되었거나 비밀번호가 변경되었습니다.');
+        return;
+      }
+      if (!response.ok) {
+        const errorData = await response.json().catch(() => ({}));
+        showStatusError(errorData.error || '메시지 전송에 실패했습니다.');
+        return;
+      }
+      composerPayloadInput.value = '';
+      pendingFiles = [];
+      renderPendingFiles();
+      refreshAll();
+    }
+    catch (error) {
+      showStatusError('메시지 전송 중 오류가 발생했습니다.');
+    }
+    finally {
+      composerSendBtn.disabled = false;
+      composerSendBtn.textContent = '전송';
+    }
   };
 
   initializeApp();

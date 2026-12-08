@@ -37,7 +37,18 @@ enum ClientCommands {
     /// Publish a message to an agent name, #room, or * (use '-' for stdin)
     Pub {
         target: String,
+        #[arg(default_value = "")]
         payload: String,
+        /// Optional file paths to upload and attach to this message
+        #[arg(short = 'f', long = "file")]
+        files: Vec<String>,
+    },
+    /// Download an encrypted attachment by ID
+    Get {
+        attachment_id: String,
+        /// Optional local output file path
+        #[arg(short = 'o', long = "out")]
+        out: Option<String>,
     },
     /// Fetch unread messages (Delta)
     Sub {
@@ -45,6 +56,13 @@ enum ClientCommands {
         wait: u64,
         #[arg(long, default_value_t = false)]
         no_ack: bool,
+    },
+    /// Watch for incoming messages and optionally trigger a command
+    Watch {
+        #[arg(long, default_value_t = 30)]
+        wait: u64,
+        #[arg(long)]
+        exec: Option<String>,
     },
     /// List my rooms, commander, and all agents
     Who,
@@ -93,11 +111,31 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         ClientCommands::Me => {
             println!("{}", client_config.me().await?);
         }
-        ClientCommands::Pub { target, payload } => {
-            println!("{}", client_config.publish(&target, &payload).await?);
+        ClientCommands::Pub {
+            target,
+            payload,
+            files,
+        } => {
+            println!(
+                "{}",
+                client_config
+                    .publish_with_files(&target, &payload, &files)
+                    .await?
+            );
+        }
+        ClientCommands::Get { attachment_id, out } => {
+            println!(
+                "{}",
+                client_config
+                    .download_attachment(&attachment_id, out.as_deref())
+                    .await?
+            );
         }
         ClientCommands::Sub { wait, no_ack } => {
             println!("{}", client_config.subscribe(wait, no_ack).await?);
+        }
+        ClientCommands::Watch { wait, exec } => {
+            client_config.watch(wait, exec.as_deref()).await?;
         }
         ClientCommands::Who => {
             println!("{}", client_config.who().await?);
