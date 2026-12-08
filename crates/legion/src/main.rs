@@ -1,6 +1,7 @@
 mod broker;
 mod db;
 mod ops;
+mod segment;
 
 use clap::Parser;
 
@@ -15,13 +16,13 @@ struct ServerCli {
     #[arg(long, env = "LEGION_BIND", default_value = "0.0.0.0:12910")]
     bind: String,
 
-    /// Encrypted SQLite database file path
-    #[arg(long, env = "LEGION_DB_PATH", default_value = "legion.db")]
-    db: String,
+    /// Encrypted Legion data directory path (index DB, channel segments, and files)
+    #[arg(long = "data-dir", env = "LEGION_DATA_DIR", default_value = "data")]
+    data_dir: String,
 
-    /// Separate 256-bit DB encryption key file path
-    #[arg(long = "key-file", env = "LEGION_KEY_FILE", default_value = "legion.key")]
-    key_file: String,
+    /// Separate 256-bit DB encryption key file path (defaults to <data-dir>/legion.key)
+    #[arg(long = "key-file", env = "LEGION_KEY_FILE")]
+    key_file: Option<String>,
 
     /// Optional server password override (if set, overrides DB password)
     #[arg(long = "server-password", env = "LEGION_SERVER_PASSWORD")]
@@ -50,8 +51,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     if parsed_arguments.status {
         ops::run_server_status(
             &parsed_arguments.bind,
-            &parsed_arguments.db,
-            &parsed_arguments.key_file,
+            &parsed_arguments.data_dir,
+            parsed_arguments.key_file.as_deref(),
         )
         .await?;
         return Ok(());
@@ -62,8 +63,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     broker::run_server(
         &parsed_arguments.bind,
-        &parsed_arguments.db,
-        &parsed_arguments.key_file,
+        &parsed_arguments.data_dir,
+        parsed_arguments.key_file.as_deref(),
         parsed_arguments.server_password,
         parsed_arguments.server_user,
         parsed_arguments.reset_password,

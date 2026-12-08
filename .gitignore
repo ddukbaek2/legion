@@ -1,9 +1,9 @@
 /target
+/data/
 *.db
 *.db-shm
 *.db-wal
 *.db-journal
-*.db.attachments/
 *.tmp
 *.key
 .vscode/

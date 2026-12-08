@@ -1424,12 +1424,45 @@
     color: var(--text);
   }
 
+  .modal-copy-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    background: var(--code-bg);
+    border: 1px solid var(--border);
+    padding: 8px 10px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 12px;
+    color: var(--text);
+  }
+
+  .modal-copy-row span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    min-width: 0;
+    flex: 1;
+    user-select: all;
+  }
+
   .modal-actions {
     display: flex;
     justify-content: flex-end;
     gap: 6px;
     margin-top: 4px;
     flex-wrap: wrap;
+  }
+
+  .modal-actions.split {
+    justify-content: space-between;
+    align-items: center;
+  }
+
+  .modal-actions-right {
+    display: flex;
+    gap: 6px;
+    align-items: center;
   }
 
   /* Bottom Status Bar */
@@ -1827,7 +1860,7 @@
 
 <div id="editAgentModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="editModalTitle">
   <form id="editAgentForm" class="modal-card">
-    <h3 id="editModalTitle">에이전트 수정</h3>
+    <h3 id="editModalTitle">에이전트 설정</h3>
     <div class="modal-field">
       <label for="editAgentName">이름</label>
       <input id="editAgentName" name="id" required />
@@ -1845,19 +1878,32 @@
       <span>자동 깨우기</span>
     </label>
     <div class="modal-field">
-      <label>LEGION_AGENT_ID</label>
-      <div id="editAgentKeyPreview" class="modal-readonly"></div>
+      <label>에이전트 ID</label>
+      <div class="modal-copy-row">
+        <span id="editAgentUidPreview"></span>
+        <button id="copyEditAgentUidBtn" type="button" class="icon-btn-sm" title="에이전트 ID 복사" aria-label="에이전트 ID 복사"><svg class="ico-sm"><use href="#ico-copy"/></svg></button>
+      </div>
     </div>
-    <div class="modal-actions">
-      <button id="cancelEditBtn" type="button" class="ghost">취소</button>
-      <button type="submit">저장</button>
+    <div class="modal-field">
+      <label>LEGION_AGENT_ID</label>
+      <div class="modal-copy-row">
+        <span id="editAgentKeyPreview"></span>
+        <button id="copyEditAgentKeyBtn" type="button" class="icon-btn-sm" title="LEGION_AGENT_ID 복사" aria-label="LEGION_AGENT_ID 복사"><svg class="ico-sm"><use href="#ico-copy"/></svg></button>
+      </div>
+    </div>
+    <div class="modal-actions split">
+      <button id="deleteEditAgentBtn" type="button" class="danger danger-btn">삭제</button>
+      <div class="modal-actions-right">
+        <button id="cancelEditBtn" type="button" class="ghost">취소</button>
+        <button type="submit">저장</button>
+      </div>
     </div>
   </form>
 </div>
 
 <div id="editRoomModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="editRoomModalTitle">
   <form id="editRoomForm" class="modal-card">
-    <h3 id="editRoomModalTitle">채널 수정</h3>
+    <h3 id="editRoomModalTitle">채널 설정</h3>
     <div class="modal-field">
       <label for="editRoomName">이름</label>
       <input id="editRoomName" name="name" required />
@@ -1876,11 +1922,17 @@
     </label>
     <div class="modal-field">
       <label>채널 ID</label>
-      <div id="editRoomIdPreview" class="modal-readonly"></div>
+      <div class="modal-copy-row">
+        <span id="editRoomIdPreview"></span>
+        <button id="copyEditRoomIdBtn" type="button" class="icon-btn-sm" title="채널 ID 복사" aria-label="채널 ID 복사"><svg class="ico-sm"><use href="#ico-copy"/></svg></button>
+      </div>
     </div>
-    <div class="modal-actions">
-      <button id="cancelRoomEditBtn" type="button" class="ghost">취소</button>
-      <button type="submit">저장</button>
+    <div class="modal-actions split">
+      <button id="deleteEditRoomBtn" type="button" class="danger danger-btn">삭제</button>
+      <div class="modal-actions-right">
+        <button id="cancelRoomEditBtn" type="button" class="ghost">취소</button>
+        <button type="submit">저장</button>
+      </div>
     </div>
   </form>
 </div>
@@ -1918,6 +1970,7 @@
   let currentPreviewBlobUrl = '';
   let editingOriginalId = null;
   let editingOriginalRoomId = null;
+  let editingOriginalRoomName = null;
   let isDragging = false;
   let fileDragDepth = 0;
   let lastSessionsJson = '';
@@ -2028,7 +2081,11 @@
   const editAgentRoleInput = document.getElementById('editAgentRole');
   const editAgentWakeUrlInput = document.getElementById('editAgentWakeUrl');
   const editAgentAutoWakeInput = document.getElementById('editAgentAutoWakeInput');
+  const editAgentUidPreview = document.getElementById('editAgentUidPreview');
+  const copyEditAgentUidBtn = document.getElementById('copyEditAgentUidBtn');
   const editAgentKeyPreview = document.getElementById('editAgentKeyPreview');
+  const copyEditAgentKeyBtn = document.getElementById('copyEditAgentKeyBtn');
+  const deleteEditAgentBtn = document.getElementById('deleteEditAgentBtn');
 
   const editRoomModal = document.getElementById('editRoomModal');
   const editRoomForm = document.getElementById('editRoomForm');
@@ -2037,6 +2094,8 @@
   const editRoomSystemPromptInput = document.getElementById('editRoomSystemPrompt');
   const editRoomAutoWakeInput = document.getElementById('editRoomAutoWakeInput');
   const editRoomIdPreview = document.getElementById('editRoomIdPreview');
+  const copyEditRoomIdBtn = document.getElementById('copyEditRoomIdBtn');
+  const deleteEditRoomBtn = document.getElementById('deleteEditRoomBtn');
 
   const mediaPreviewModal = document.getElementById('mediaPreviewModal');
   const mediaPreviewTitle = document.getElementById('mediaPreviewTitle');
@@ -2850,7 +2909,8 @@
     editAgentRoleInput.value = session.role || '';
     editAgentWakeUrlInput.value = session.wake_url || '';
     editAgentAutoWakeInput.checked = Boolean(session.auto_wake);
-    editAgentKeyPreview.textContent = session.api_key;
+    editAgentUidPreview.textContent = session.uid || '';
+    editAgentKeyPreview.textContent = session.api_key || '';
     editAgentModal.classList.add('open');
     editAgentNameInput.focus();
   }
@@ -2866,6 +2926,7 @@
       return;
     }
     editingOriginalRoomId = room.id || room.name;
+    editingOriginalRoomName = room.name;
     editRoomNameInput.value = room.name;
     editRoomDescriptionInput.value = room.description || '';
     editRoomSystemPromptInput.value = room.system_prompt || '';
@@ -2877,6 +2938,7 @@
 
   function closeRoomEditModal() {
     editingOriginalRoomId = null;
+    editingOriginalRoomName = null;
     editRoomModal.classList.remove('open');
   }
 
@@ -2897,7 +2959,7 @@
       '- 채널 이력 전체: vx r -c "#채널" -H --all   (읽음 커서 유지)',
       '- 채널 로그 검색: vx r -c "#채널" -q "auth AND -draft" -f <작성자> --since 2026-12-01',
       '- 이전 로그 페이징: vx r -c "#채널" -H --before <메시지ID> -n 20',
-      '- 다운로드: vexillum download <att_id> [-o 경로] (vx d <id>)',
+      '- 다운로드: vexillum download <id> [-o 경로] (vx d <id>)',
       '',
       '## MCP: send(to, msg) / read(channel?, history?, from?, since?, until?, query?, limit?, before?) / channel()',
       '규칙:',
@@ -3125,7 +3187,7 @@
 
   async function deleteSession(sessionId) {
     if (!confirm(sessionId + ' 에이전트를 삭제할까요?')) {
-      return;
+      return false;
     }
     const response = await fetch('/api/admin/sessions/' + encodeURIComponent(sessionId), {
       method: 'DELETE',
@@ -3133,14 +3195,15 @@
     });
     if (response.status === 401) {
       lockDashboard('인증이 만료되었거나 비밀번호가 변경되었습니다.');
-      return;
+      return false;
     }
     refreshAll();
+    return true;
   }
 
   async function deleteRoom(roomName) {
     if (!confirm(roomName + ' 채널을 삭제할까요?')) {
-      return;
+      return false;
     }
     const response = await fetch('/api/admin/rooms/' + encodeURIComponent(roomName), {
       method: 'DELETE',
@@ -3148,7 +3211,7 @@
     });
     if (response.status === 401) {
       lockDashboard('인증이 만료되었거나 비밀번호가 변경되었습니다.');
-      return;
+      return false;
     }
     if (selectedRoom === roomName) {
       selectedRoom = null;
@@ -3157,6 +3220,7 @@
       updateFeedHeader();
     }
     refreshAll();
+    return true;
   }
 
   async function assignSession(roomName, sessionId) {
@@ -3219,10 +3283,8 @@
 
   function renderSessions(sessions) {
     const bellIcon = svgIconMarkup('ico-bell', true);
-    const editIcon = svgIconMarkup('ico-edit', true);
-    const deleteIcon = svgIconMarkup('ico-delete', true);
+    const settingsIcon = svgIconMarkup('ico-settings', true);
     const boltIcon = svgIconMarkup('ico-bolt', true);
-    const copyIcon = svgIconMarkup('ico-copy', true);
 
     sessionsEl.innerHTML = sessions.map((session) => `
       <div class="card session-card" draggable="true" data-session-id="${escapeHtml(session.id)}">
@@ -3230,15 +3292,10 @@
           <span class="session-id">${escapeHtml(session.id)}${session.role ? ` (${escapeHtml(session.role)})` : ''}</span>
           <div class="session-actions">
             <button type="button" class="icon-btn-sm" data-action="wake-session" data-session-id="${escapeHtml(session.id)}" title="깨우기">${bellIcon}</button>
-            <button type="button" class="icon-btn-sm" data-action="edit-session" data-session-id="${escapeHtml(session.id)}" title="수정">${editIcon}</button>
-            <button type="button" class="icon-btn-sm danger-hover" data-action="delete-session" data-session-id="${escapeHtml(session.id)}" title="삭제">${deleteIcon}</button>
+            <button type="button" class="icon-btn-sm" data-action="edit-session" data-session-id="${escapeHtml(session.id)}" title="설정">${settingsIcon}</button>
           </div>
         </div>
         <div class="agent-rooms">${renderAgentRooms(session.rooms, session.room_unread)}${session.auto_wake ? `<span class="badge-auto-wake">${boltIcon}<span>자동</span></span>` : ''}</div>
-        <div class="key-box" title="LEGION_AGENT_ID">
-          <span>${escapeHtml(session.api_key)}</span>
-          <button type="button" class="icon-btn-sm" data-action="copy-key" data-api-key="${escapeHtml(session.api_key)}" title="복사">${copyIcon}</button>
-        </div>
       </div>
     `).join('');
   }
@@ -3249,10 +3306,8 @@
       return;
     }
     const boltIcon = svgIconMarkup('ico-bolt', true);
-    const editIcon = svgIconMarkup('ico-edit', true);
-    const deleteIcon = svgIconMarkup('ico-delete', true);
+    const settingsIcon = svgIconMarkup('ico-settings', true);
     const closeIcon = svgIconMarkup('ico-close', true);
-    const copyIcon = svgIconMarkup('ico-copy', true);
 
     roomsEl.innerHTML = rooms.map((room) => {
       const selectedClass = selectedRoom === room.name ? ' selected' : '';
@@ -3267,12 +3322,10 @@
             </div>
             <div class="session-actions">
               <button type="button" class="icon-btn-sm auto-toggle-btn${autoActiveClass}" data-action="toggle-room-auto-wake" data-room-name="${escapeHtml(room.name)}" title="자동 깨우기">${boltIcon}</button>
-              <button type="button" class="icon-btn-sm" data-action="edit-room" data-room-name="${escapeHtml(room.name)}" title="수정">${editIcon}</button>
-              <button type="button" class="icon-btn-sm danger-hover" data-action="delete-room" data-room-name="${escapeHtml(room.name)}" title="삭제">${deleteIcon}</button>
+              <button type="button" class="icon-btn-sm" data-action="edit-room" data-room-name="${escapeHtml(room.name)}" title="설정">${settingsIcon}</button>
             </div>
           </div>
           ${room.description ? `<div class="hint" style="margin-top:3px;">${escapeHtml(room.description)}</div>` : ''}
-          ${room.id ? `<div class="key-box" title="채널 ID"><span>${escapeHtml(room.id)}</span><button type="button" class="icon-btn-sm" data-action="copy-room-id" data-room-id="${escapeHtml(room.id)}" title="채널 ID 복사">${copyIcon}</button></div>` : ''}
           ${room.members.length ? `<div class="members">${room.members.map((member) => `
             <span class="chip">${escapeHtml(member)} <button type="button" class="remove-member" data-action="unassign-member" data-room-name="${escapeHtml(room.name)}" data-session-id="${escapeHtml(member)}" title="제외">${closeIcon}</button></span>
           `).join('')}</div>` : ''}
@@ -3572,12 +3625,6 @@
     else if (action === 'wake-session') {
       triggerManualWake({ session_id: button.dataset.sessionId });
     }
-    else if (action === 'delete-session') {
-      deleteSession(button.dataset.sessionId);
-    }
-    else if (action === 'copy-key') {
-      copyKey(button.dataset.apiKey, button);
-    }
   });
 
   roomsEl.addEventListener('dragover', (event) => {
@@ -3615,14 +3662,8 @@
     if (button) {
       event.stopPropagation();
       const action = button.dataset.action;
-      if (action === 'delete-room') {
-        deleteRoom(button.dataset.roomName);
-      }
-      else if (action === 'edit-room') {
+      if (action === 'edit-room') {
         openRoomEditModal(button.dataset.roomName);
-      }
-      else if (action === 'copy-room-id') {
-        copyKey(button.dataset.roomId || '', button);
       }
       else if (action === 'toggle-room-auto-wake') {
         toggleRoomAutoWake(button.dataset.roomName);
@@ -3639,6 +3680,21 @@
   });
 
   document.getElementById('cancelEditBtn').addEventListener('click', closeEditModal);
+  copyEditAgentUidBtn.addEventListener('click', () => {
+    copyKey(editAgentUidPreview.textContent || '', copyEditAgentUidBtn);
+  });
+  copyEditAgentKeyBtn.addEventListener('click', () => {
+    copyKey(editAgentKeyPreview.textContent || '', copyEditAgentKeyBtn);
+  });
+  deleteEditAgentBtn.addEventListener('click', async () => {
+    if (!editingOriginalId) {
+      return;
+    }
+    const deleted = await deleteSession(editingOriginalId);
+    if (deleted) {
+      closeEditModal();
+    }
+  });
   editAgentModal.addEventListener('click', (event) => {
     if (event.target === editAgentModal) {
       closeEditModal();
@@ -3646,6 +3702,18 @@
   });
 
   document.getElementById('cancelRoomEditBtn').addEventListener('click', closeRoomEditModal);
+  copyEditRoomIdBtn.addEventListener('click', () => {
+    copyKey(editRoomIdPreview.textContent || '', copyEditRoomIdBtn);
+  });
+  deleteEditRoomBtn.addEventListener('click', async () => {
+    if (!editingOriginalRoomName) {
+      return;
+    }
+    const deleted = await deleteRoom(editingOriginalRoomName);
+    if (deleted) {
+      closeRoomEditModal();
+    }
+  });
   editRoomModal.addEventListener('click', (event) => {
     if (event.target === editRoomModal) {
       closeRoomEditModal();

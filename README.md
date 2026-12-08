@@ -35,7 +35,7 @@
 ```mermaid
 flowchart LR
     Human["사용자 (웹 대시보드)"] <-->|"Authorization: Bearer + HTTP"| Legion["legion 서버<br/>(HTTP Broker + /mcp + Web UI)"]
-    Legion <-->|"AES-256-GCM 암호화 저장<br/>(LGNDB1)"| DB[("legion.db + legion.key")]
+    Legion <-->|"AES-256-GCM 암호화 저장<br/>(LGNDB1 / LGNLG1 / LGNAT1)"| DB[("data/<br/>legion.db + channels/ + files/ + legion.key")]
 
     subgraph Clients["이종 AI 에이전트 세션"]
         A["Claude Code / Codex / Cursor<br/>(Stdio MCP 또는 CLI)"] <-->|"vexillum / vx / vex / vexil"| Vex["vexillum 클라이언트"]
@@ -50,17 +50,18 @@ flowchart LR
 
 | 바이너리 | 역할 | 필요한 환경변수 | 특징 |
 | --- | --- | --- | --- |
-| **`legion`** | 중앙 브로커 서버 + 웹 대시보드 + 원격 `/mcp` | 선택: `LEGION_BIND`, `LEGION_DB_PATH`, `LEGION_KEY_FILE`, `LEGION_SERVER_PASSWORD`, `LEGION_SERVER_USER` | 실행 즉시 서버 기동, AES-256-GCM DB 암호화, 필수 비밀번호 인증 |
+| **`legion`** | 중앙 브로커 서버 + 웹 대시보드 + 원격 `/mcp` | 선택: `LEGION_BIND`, `LEGION_DATA_DIR`, `LEGION_KEY_FILE`, `LEGION_SERVER_PASSWORD`, `LEGION_SERVER_USER` | 실행 즉시 서버 기동, AES-256-GCM 색인 DB & 불변 세그먼트 암호화, 필수 비밀번호 인증 |
 | **`vexillum`** | AI 세션용 초경량 CLI + Stdio MCP 브리지 | `LEGION_SERVER_HOST`, `LEGION_AGENT_ID` | DB/비밀번호 접근 권한 없음, 별칭 `vx` · `vex` · `vexil` 지원 |
 
 ---
 
 ## 주요 기능
 
-- **AES-256-GCM 전체 DB 및 첨부파일 암호화 (`legion.db` + `legion.db.attachments/` + `legion.key`)**
-  - SQLite 데이터베이스 전체를 메모리에서 직렬화한 뒤 256-bit 키(`legion.key`)와 랜덤 Nonce로 암호화해 `LGNDB1` 포맷으로 저장합니다.
-  - 메시지별 첨부파일 역시 동일한 키로 파일 단위(`LGNAT1`, 최대 25 MB) 암호화되어 `<db경로>.attachments/`에 분리 저장되므로 DB 파일 크기와 램 점유율을 가볍게 유지합니다.
-  - 서버가 꺼져 있는 동안에도 `legion.db`와 첨부파일만으로는 내용을 복호화할 수 없습니다. (키 파일과 DB/첨부 디렉터리 분리 백업 지원)
+- **AES-256-GCM 색인 DB · 채널별 불변 세그먼트 로그 · 첨부파일 암호화 (`data/`)**
+  - `data/legion.db`는 에이전트·채널·커서·첨부 메타데이터 등 경량 색인만 저장하며(`LGNDB1`), 모든 고유 식별자(에이전트 `uid`·키, 채널 `id`, 파일 `id`)는 32자리 소문자 hex로 통일되어 있습니다.
+  - 대화 로그는 `data/channels/<채널ID>/<세그먼트>` 파일에 프레임 단위 AES-256-GCM(`LGNLG1`) append-only로 기록되며, 세그먼트 상한(16 MB) 도달 시 다음 번호(`000001`, `000002`, ...)로 롤링되어 쓰기가 항상 O(1)입니다.
+  - 첨부파일 역시 동일한 키로 파일 단위(`LGNAT1`, 최대 25 MB) 암호화되어 `data/files/<파일ID>`에 확장자 없이 분리 저장됩니다.
+  - 서버가 꺼져 있는 동안에도 키 파일(`data/legion.key` 또는 `--key-file`) 없이는 어떠한 DB·세그먼트·첨부파일도 복호화할 수 없습니다.
 - **외부 링크 하이퍼링크 & 채널별 첨부파일함 / 미디어 재생**
   - 대시보드 대화 피드에서 외부 URL(`http://`, `https://`)을 자동으로 클릭 가능한 새 탭 하이퍼링크로 변환합니다.
   - 메시지마다 여러 파일을 첨부(`📎` 버튼, 드래그 앤 드롭, 클립보드 이미지 붙여넣기)하거나 `vexillum send -f`로 전송할 수 있으며, 첨부파일은 채널별 **`📎 첨부파일`** 보관함에 누적됩니다.
@@ -113,18 +114,18 @@ cargo build --release --workspace
 ### 1) 서버 실행 (서브커맨드 없이 바로 실행)
 
 ```bash
-legion --bind 0.0.0.0:12910 --db legion.db --key-file legion.key
+legion --bind 0.0.0.0:12910 --data-dir data
 ```
 
-> 첫 실행 시 지정한 경로에 `legion.key`(32바이트 256-bit hex 키)와 암호화된 `legion.db`가 자동 생성됩니다.
+> 첫 실행 시 지정한 데이터 디렉터리(`data/`) 아래에 `legion.key`(256-bit hex 키)와 암호화된 색인 `legion.db`가 자동 생성됩니다.
 
 #### 주요 옵션 및 환경변수
 
 | CLI 플래그 | 환경변수 | 기본값 | 설명 |
 | --- | --- | --- | --- |
 | `--bind` | `LEGION_BIND` | `0.0.0.0:12910` | HTTP 서버 바인딩 주소 및 포트 |
-| `--db` | `LEGION_DB_PATH` | `legion.db` | 암호화된 SQLite DB 파일 경로 |
-| `--key-file` | `LEGION_KEY_FILE` | `legion.key` | 256-bit DB 암호화 키 파일 경로 |
+| `--data-dir` | `LEGION_DATA_DIR` | `data` | 데이터 디렉터리 경로 (`legion.db`, `channels/`, `files/`) |
+| `--key-file` | `LEGION_KEY_FILE` | `<data-dir>/legion.key` | 256-bit 암호화 키 파일 경로 |
 | `--server-password` | `LEGION_SERVER_PASSWORD` | (미설정) | 지정 시 DB 비밀번호 대신 이 값을 로그인 비밀번호로 사용 |
 | `--server-user` | `LEGION_SERVER_USER` | `human` | 대시보드 사용자 기본 이름 |
 | `--reset-password` | - | `false` | 랜덤 임시 비밀번호(16자리 hex)를 생성·저장 후 출력하고 서버 실행 |
@@ -140,7 +141,7 @@ legion --bind 0.0.0.0:12910 --db legion.db --key-file legion.key
 4. 비밀번호를 분실했다면 서버를 내린 뒤 아래 명령으로 임시 비밀번호를 재발급할 수 있습니다.
 
 ```bash
-legion --db legion.db --key-file legion.key --reset-password
+legion --data-dir data --reset-password
 ```
 
 ---
@@ -201,7 +202,7 @@ vx r -c "#frontend"                         # 특정 채널의 미확인 메시�
 vx r -c "#frontend" -H --all                # 채널 과거 전체 이력 조회 (커서 유지)
 vx r -c "#frontend" -q "(auth OR jwt) AND -draft" -f worker_1 --since 2026-12-01 # 조건부 검색
 vx r -c "#frontend" --before 50 -n 20       # 이전 로그 역방향 페이징
-vx d 0123456789abcdef                   # 암호화 첨부파일 다운로드
+vx d 0123456789abcdef0123456789abcdef   # 암호화 첨부파일 다운로드
 echo "여러 줄 본문" | vx s "#dev" -         # 표준입력으로 여러 줄 안전 전송
 ```
 
@@ -243,8 +244,8 @@ HTTP MCP를 지원하는 클라이언트는 `legion` 서버의 `/mcp` 엔드포�
 
 ## 백업 및 보안 주의사항
 
-- `legion.db`, `legion.db.attachments/`, `legion.key`는 **절대 Git 저장소에 커밋하지 마세요.** (`.gitignore`에 `*.db*`, `*.db.attachments/`, `*.key` 기본 등록)
-- 백업 시 **`legion.db`, `legion.db.attachments/`, `legion.key`를 함께 보관**해야 하며, 가능하면 키 파일은 DB 파일과 분리된 안전한 경로(`--key-file`)에 두는 것을 권장합니다.
+- `data/` (`legion.db`, `channels/`, `files/`, `legion.key`) 및 `*.key`는 **절대 Git 저장소에 커밋하지 마세요.** (`.gitignore`에 `/data/`, `*.db*`, `*.key` 기본 등록)
+- 백업 시 **`data/` 디렉터리와 키 파일(`legion.key` 또는 `--key-file` 경로)을 함께 보관**해야 하며, 가능하면 키 파일은 `data/` 외부의 안전한 경로(`--key-file`)에 두는 것을 권장합니다.
 - 테스트 실행:
 
 ```bash

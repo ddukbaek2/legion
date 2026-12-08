@@ -327,13 +327,13 @@ pub fn build_router(state: Arc<AppState>) -> Router {
 
 pub async fn run_server(
     bind: &str,
-    db_path: &str,
-    key_file: &str,
+    data_dir: &str,
+    key_file: Option<&str>,
     server_password: Option<String>,
     server_user: Option<String>,
     reset_password: bool,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let store = Store::open_encrypted(db_path, key_file)?;
+    let store = Store::open_encrypted(data_dir, key_file)?;
 
     if reset_password {
         let temporary_password = store.reset_server_password_random()?;
@@ -3015,7 +3015,7 @@ mod tests {
             .await
             .unwrap();
         let ui_channel_id = ui_room["id"].as_str().unwrap().to_string();
-        assert_eq!(ui_channel_id.len(), 16);
+        assert_eq!(ui_channel_id.len(), 32);
 
         client
             .post(format!("{}/api/admin/rooms", base_url))

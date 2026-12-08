@@ -158,35 +158,79 @@ fn probe_base_url(bind_address: &str) -> String {
 
 pub async fn run_server_status(
     bind: &str,
-    db_path: &str,
-    key_file: &str,
+    data_dir: &str,
+    key_file: Option<&str>,
 ) -> Result<(), Box<dyn std::error::Error>> {
     println!("legion v{}", env!("CARGO_PKG_VERSION"));
     println!("bind: {}", bind);
+    println!("data: {}", data_dir);
 
-    let db_metadata = fs::metadata(db_path);
+    let data_path = Path::new(data_dir);
+    let db_path = data_path.join("legion.db");
+    let db_metadata = fs::metadata(&db_path);
     match db_metadata {
         Ok(metadata) => {
-            println!("db: {} ({} bytes)", db_path, metadata.len());
+            println!("db: {} ({} bytes)", db_path.display(), metadata.len());
         }
         Err(_) => {
-            println!("db: {} (missing)", db_path);
+            println!("db: {} (missing)", db_path.display());
         }
     }
 
-    if Path::new(key_file).exists() {
-        println!("key: {} (present)", key_file);
+    let resolved_key_path = match key_file.map(str::trim).filter(|value| !value.is_empty()) {
+        Some(custom_path) => std::path::PathBuf::from(custom_path),
+        None => data_path.join("legion.key"),
+    };
+    if resolved_key_path.exists() {
+        println!("key: {} (present)", resolved_key_path.display());
     }
     else {
-        println!("key: {} (missing)", key_file);
+        println!("key: {} (missing)", resolved_key_path.display());
     }
 
-    let attachments_dir = format!("{}.attachments", db_path);
-    let attachments_path = Path::new(&attachments_dir);
-    if attachments_path.is_dir() {
+    let channels_path = data_path.join("channels");
+    if channels_path.is_dir() {
+        let mut channel_count: usize = 0;
+        let mut segment_count: usize = 0;
+        let mut total_bytes: u64 = 0;
+        if let Ok(channel_entries) = fs::read_dir(&channels_path) {
+            for channel_entry_result in channel_entries {
+                if let Ok(channel_entry) = channel_entry_result {
+                    if channel_entry.path().is_dir() {
+                        channel_count += 1;
+                        if let Ok(segment_entries) = fs::read_dir(channel_entry.path()) {
+                            for segment_entry_result in segment_entries {
+                                if let Ok(segment_entry) = segment_entry_result {
+                                    if let Ok(metadata) = segment_entry.metadata() {
+                                        if metadata.is_file() {
+                                            segment_count += 1;
+                                            total_bytes += metadata.len();
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        println!(
+            "channels: {} ({} streams, {} segments, {} bytes)",
+            channels_path.display(),
+            channel_count,
+            segment_count,
+            total_bytes
+        );
+    }
+    else {
+        println!("channels: {} (none)", channels_path.display());
+    }
+
+    let files_path = data_path.join("files");
+    if files_path.is_dir() {
         let mut count: usize = 0;
         let mut total_bytes: u64 = 0;
-        if let Ok(entries) = fs::read_dir(attachments_path) {
+        if let Ok(entries) = fs::read_dir(&files_path) {
             for entry_result in entries {
                 if let Ok(entry) = entry_result {
                     if let Ok(metadata) = entry.metadata() {
@@ -198,10 +242,10 @@ pub async fn run_server_status(
                 }
             }
         }
-        println!("attachments: {} ({} files, {} bytes)", attachments_dir, count, total_bytes);
+        println!("files: {} ({} files, {} bytes)", files_path.display(), count, total_bytes);
     }
     else {
-        println!("attachments: {} (none)", attachments_dir);
+        println!("files: {} (none)", files_path.display());
     }
 
     let base_url = probe_base_url(bind);
