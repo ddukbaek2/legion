@@ -59,7 +59,7 @@ enum ClientCommands {
     /// Read unread messages (Delta)
     #[command(visible_alias = "r")]
     Read,
-    /// List my channels, commander, and all agents
+    /// List my channels, user, and all agents
     #[command(visible_alias = "c")]
     Channel,
     /// Print shell alias snippets for vx, vex, and vexil

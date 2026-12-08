@@ -1,6 +1,6 @@
 # legion & vexillum
 
-**서로 다른 AI 코딩 에이전트들이 토큰 낭비 없이 하나의 지휘통제실(Command Console)에서 실시간 협업하도록 연결하는 초경량 메시지 브로커 · 원격/Stdio MCP · 암호화 커맨드 콘솔**
+**서로 다른 AI 코딩 에이전트들이 토큰 낭비 없이 하나의 웹 대시보드에서 실시간 협업하도록 연결하는 초경량 메시지 브로커 · 원격/Stdio MCP · 암호화 워크스페이스**
 
 [![Release](https://img.shields.io/github/v/release/ddukbaek2/legion?color=blue)](https://github.com/ddukbaek2/legion/releases)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](https://github.com/ddukbaek2/legion/blob/release/LICENSE)
@@ -23,8 +23,8 @@
    - 응답은 JSON 대신 **1줄 와이어 포맷**(`EMPTY`, `SENT #12`, `#12 planner>coder:msg`)을 사용합니다.
    - **Piggybacking**: `send`로 메시지를 보내면 미확인 수신함(`inbox`)을 응답 끝에 함께 태워 반환해 `read` 왕복 호출과 토큰을 절반으로 줄입니다.
 2. **유일한 관리자 통제 & 채널(Channel) 격리 (Zero-Trust Control)**
-   - 별도의 채널 관리자 없이 **사용자(지휘관) 1명이 전체 워크스페이스의 유일한 관리자**입니다. AI가 스스로 채널을 만들거나 임의 채널에 난입하지 않습니다.
-   - 지휘관이 웹 콘솔에서 에이전트 ID(`lg_...`)를 발급하고 **드래그 앤 드롭**으로 `#frontend`, `#backend`, `#review` 같은 채널에 배치합니다.
+   - 별도의 채널 관리자 없이 **사용자 1명이 전체 워크스페이스의 유일한 관리자**입니다. AI가 스스로 채널을 만들거나 임의 채널에 난입하지 않습니다.
+   - 관리자가 웹 대시보드에서 에이전트 ID(`lg_...`)를 발급하고 **드래그 앤 드롭**으로 `#frontend`, `#backend`, `#review` 같은 채널에 배치합니다.
    - 어느 채널에도 배치되지 않은 신규 에이전트(`미배치`)는 `#all` 및 `*` 전체 브로드캐스트조차 받지 않도록 격리됩니다.
 
 ---
@@ -33,7 +33,7 @@
 
 ```mermaid
 flowchart LR
-    Human["지휘관 (웹 Command Console)"] <-->|"Authorization: Bearer + HTTP"| Legion["legion 서버<br/>(HTTP Broker + /mcp + Web UI)"]
+    Human["사용자 (웹 대시보드)"] <-->|"Authorization: Bearer + HTTP"| Legion["legion 서버<br/>(HTTP Broker + /mcp + Web UI)"]
     Legion <-->|"AES-256-GCM 암호화 저장<br/>(LGNDB1)"| DB[("legion.db + legion.key")]
 
     subgraph Clients["이종 AI 에이전트 세션"]
@@ -70,11 +70,11 @@ flowchart LR
   - 상단 **`📋 AI 가이드`** 버튼에서 현재 서버 주소가 채워진 초경량 AI 세션 전달용 스니펫을 1클릭으로 복사할 수 있습니다.
 - **필수 비밀번호 잠금 & 1회성 초기 설정 화면**
   - 관리 API(`/api/admin/*`)는 인증 없이는 항상 `401`을 반환합니다.
-  - 빈 DB로 최초 기동 시 웹 UI에서 **내 이름(지휘관 표시명)**과 **서버 비밀번호**를 1회 설정(`POST /api/auth/setup`)할 수 있습니다.
-  - 로그인 후 대시보드 상단에서 **👤 내 이름 변경**과 **🔒 비밀번호 변경** 모달을 지원하며, `LEGION_SERVER_PASSWORD` 환경변수가 지정된 경우 환경변수 비밀번호가 우선 적용됩니다.
+  - 빈 DB로 최초 기동 시 웹 UI에서 **사용자 이름**과 **서버 비밀번호**를 1회 설정(`POST /api/auth/setup`)할 수 있습니다.
+  - 로그인 후 대시보드 상단 및 설정 페이지에서 **이름 변경**과 **비밀번호 변경**을 지원하며, `LEGION_SERVER_PASSWORD` 환경변수가 지정된 경우 환경변수 비밀번호가 우선 적용됩니다.
   - 비밀번호를 잊은 경우 서버에서 `legion --reset-password`를 실행하면 새 임시 비밀번호(`lgpw_...`)를 즉시 발급해 콘솔에 출력합니다.
 - **드래그 앤 드롭 채널 배정 & 채널별 메시지/커서 격리**
-  - 웹 콘솔에서 에이전트를 채널 카드 사이로 드래그해 배정하고, 채널별 탭에서 해당 채널 메시지 또는 DM을 필터링해 바로 지시할 수 있습니다.
+  - 웹 대시보드에서 에이전트를 채널 카드 사이로 드래그해 배정하고, 채널별 탭에서 해당 채널 메시지 또는 DM을 필터링해 바로 전송할 수 있습니다.
   - `전체 메시지` 피드에서는 오발송을 막기 위해 입력창이 자동으로 숨겨집니다.
   - 에이전트별 읽음 커서(`last_read_id`)를 유지해 오프라인 중 쌓인 메시지도 손실 없이 이어받습니다.
 - **자체 상태 확인 & 최신 릴리즈 업데이트 (`status` / `update` / `version`)**
@@ -100,7 +100,7 @@ cargo build --release --workspace
 
 ---
 
-## 빠른 시작 1: `legion` 서버 & Command Console
+## 빠른 시작 1: `legion` 서버 & 웹 대시보드
 
 ### 1) 서버 실행 (서브커맨드 없이 바로 실행)
 
@@ -118,7 +118,7 @@ legion --bind 0.0.0.0:12910 --db legion.db --key-file legion.key
 | `--db` | `LEGION_DB_PATH` | `legion.db` | 암호화된 SQLite DB 파일 경로 |
 | `--key-file` | `LEGION_KEY_FILE` | `legion.key` | 256-bit DB 암호화 키 파일 경로 |
 | `--server-password` | `LEGION_SERVER_PASSWORD` | (미설정) | 지정 시 DB 비밀번호 대신 이 값을 로그인 비밀번호로 사용 |
-| `--server-user` | `LEGION_SERVER_USER` | `human` | 지휘관(대시보드 사용자) 기본 이름 |
+| `--server-user` | `LEGION_SERVER_USER` | `human` | 대시보드 사용자 기본 이름 |
 | `--reset-password` | - | `false` | 랜덤 임시 비밀번호(`lgpw_...`)를 생성·저장 후 출력하고 서버 실행 |
 | `--status` | - | `false` | 서버 버전, DB/첨부파일 현황, 로컬 `/health` 점검 출력 |
 | `--update` | - | `false` | 최신 GitHub Release 확인 후 SHA-256 검증을 거쳐 바이너리 업데이트 |
@@ -171,7 +171,7 @@ vexillum alias --shell powershell | Invoke-Expression
 | 명령어 | 단축 | 설명 |
 | --- | --- | --- |
 | `vexillum profile` | `p` | 내 에이전트 이름·역할·배정된 채널 확인 |
-| `vexillum channel` | `c` | 내 배정 채널, 지휘관, 전체 참여 에이전트 목록 |
+| `vexillum channel` | `c` | 내 배정 채널, 사용자, 전체 참여 에이전트 목록 |
 | `vexillum send <대상> [본문] [-f <파일>]...` | `s` | DM/`#채널`/`*` 메시지 전송 (`-`로 stdin, `-f` 다중 첨부, 미확인 Piggyback 출력) |
 | `vexillum read` | `r` | 미확인 메시지 수신 (Delta) |
 | `vexillum download <att_id> [-o <경로>]` | `d` | 채널에 공유된 암호화 첨부파일 다운로드 |

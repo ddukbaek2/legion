@@ -8,7 +8,7 @@ use clap::Parser;
 #[command(
     name = "legion",
     version,
-    about = "Encrypted AI session broker, remote MCP endpoint, and command console"
+    about = "Encrypted AI session broker, remote MCP endpoint, and web dashboard"
 )]
 struct ServerCli {
     /// Address and port to bind HTTP server
@@ -27,7 +27,7 @@ struct ServerCli {
     #[arg(long = "server-password", env = "LEGION_SERVER_PASSWORD")]
     server_password: Option<String>,
 
-    /// Human commander / dashboard user ID (default: human)
+    /// Dashboard user ID (default: human)
     #[arg(long = "server-user", env = "LEGION_SERVER_USER")]
     server_user: Option<String>,
 

@@ -1610,9 +1610,9 @@ mod tests {
             StoreError::Validation(_)
         ));
 
-        let updated = store.set_server_user("  지휘관  ").unwrap();
-        assert_eq!(updated, "지휘관");
-        assert_eq!(store.get_server_user().unwrap(), "지휘관");
+        let updated = store.set_server_user("  관리자  ").unwrap();
+        assert_eq!(updated, "관리자");
+        assert_eq!(store.get_server_user().unwrap(), "관리자");
     }
 
     #[test]
@@ -1629,13 +1629,13 @@ mod tests {
 
         {
             let store = Store::open_encrypted(&db_string, &key_string).unwrap();
-            store.set_server_user("지휘관").unwrap();
+            store.set_server_user("관리자").unwrap();
             store.set_server_password("initial-pass-123").unwrap();
             store.create_session("claude_ui", "UI").unwrap();
             store.create_room("#개발", "Dev room").unwrap();
             store.assign_member("#개발", "claude_ui").unwrap();
             store
-                .insert_message("지휘관", "#개발", "secret-message-payload")
+                .insert_message("관리자", "#개발", "secret-message-payload")
                 .unwrap();
         }
 
@@ -1654,7 +1654,7 @@ mod tests {
         let reset_password: String;
         {
             let reopened = Store::open_encrypted(&db_string, &key_string).unwrap();
-            assert_eq!(reopened.get_server_user().unwrap(), "지휘관");
+            assert_eq!(reopened.get_server_user().unwrap(), "관리자");
             assert_eq!(
                 reopened.get_server_password().unwrap().as_deref(),
                 Some("initial-pass-123")
@@ -1677,7 +1677,7 @@ mod tests {
                 after_reset.get_server_password().unwrap().as_deref(),
                 Some(reset_password.as_str())
             );
-            assert_eq!(after_reset.get_server_user().unwrap(), "지휘관");
+            assert_eq!(after_reset.get_server_user().unwrap(), "관리자");
             assert_eq!(after_reset.recent_logs(10, 0).unwrap().len(), 1);
         }
 

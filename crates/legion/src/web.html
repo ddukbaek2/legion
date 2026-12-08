@@ -3,205 +3,1316 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>legion — Command Console</title>
+<title>legion</title>
 <style>
-  :root { --bg: #0e1017; --card: #161923; --panel: #12151e; --border: #252b3b; --text: #e6e9f2; --muted: #8a93a6; --accent: #6c8cff; --green: #7ee787; --warn: #fbbf24; --danger: #f87171; }
-  * { box-sizing: border-box; }
-  body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--text); height: 100vh; display: flex; flex-direction: column; }
-  .hidden { display: none !important; }
-  input, button { background: #0f1219; color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 7px 10px; font-size: 12px; }
-  button { background: var(--accent); border-color: var(--accent); color: #fff; cursor: pointer; font-weight: 600; }
-  button.ghost { background: transparent; border-color: var(--border); color: var(--muted); }
-  button.secondary { background: transparent; border-color: var(--border); color: var(--text); padding: 2px 6px; font-size: 11px; }
-  button.danger { background: transparent; border-color: var(--danger); color: var(--danger); padding: 2px 6px; font-size: 11px; }
-  .login-screen { flex: 1; display: flex; align-items: center; justify-content: center; padding: 20px; background: radial-gradient(circle at top, #182036 0%, var(--bg) 55%); }
-  .login-card { width: 390px; max-width: 94vw; background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 24px; display: flex; flex-direction: column; gap: 14px; box-shadow: 0 22px 48px rgba(0, 0, 0, 0.55); }
-  .login-card h1 { margin: 0; font-size: 17px; letter-spacing: 0.4px; }
-  .mode-badge { display: inline-block; align-self: flex-start; font-size: 11px; padding: 3px 8px; border-radius: 999px; background: #1e263b; color: #93c5fd; border: 1px solid #2b3859; }
-  .mode-badge.protected { background: rgba(251, 191, 36, 0.14); color: var(--warn); border-color: rgba(251, 191, 36, 0.45); }
-  .field-group { display: flex; flex-direction: column; gap: 5px; }
-  .field-group label { font-size: 11px; color: var(--muted); }
-  .login-error { display: none; font-size: 12px; color: #fecaca; background: rgba(248, 113, 113, 0.14); border: 1px solid var(--danger); border-radius: 6px; padding: 8px 10px; }
-  .login-error.visible { display: block; }
-  .app-screen { flex: 1; display: flex; flex-direction: column; height: 100vh; overflow: hidden; }
-  header { padding: 10px 16px; border-bottom: 1px solid var(--border); display: flex; gap: 12px; align-items: center; justify-content: space-between; background: var(--card); }
-  header h1 { margin: 0; font-size: 15px; letter-spacing: 0.5px; }
-  .row { display: flex; gap: 8px; align-items: center; }
-  .user-pill { background: #1a2133; border: 1px solid #2d3857; color: #fde68a; padding: 5px 10px; border-radius: 999px; font-size: 12px; font-weight: 600; cursor: pointer; }
-  .user-pill:hover { border-color: var(--accent); }
-  .password-pill { background: #151c2b; border: 1px solid var(--border); color: #cbd5e1; padding: 5px 10px; border-radius: 999px; font-size: 12px; font-weight: 600; cursor: pointer; }
-  .password-pill:hover { border-color: var(--accent); }
-  .status-banner { display: none; padding: 7px 16px; background: rgba(248, 113, 113, 0.14); border-bottom: 1px solid var(--danger); color: #fecaca; font-size: 12px; }
-  .status-banner.visible { display: block; }
-  .info-banner { display: none; padding: 7px 16px; background: rgba(56, 189, 248, 0.12); border-bottom: 1px solid #38bdf8; color: #bae6fd; font-size: 12px; }
-  .info-banner.visible { display: block; }
-  main { flex: 1; display: grid; grid-template-columns: 285px 300px 1fr; overflow: hidden; }
-  aside { border-right: 1px solid var(--border); padding: 12px; overflow-y: auto; background: var(--panel); display: flex; flex-direction: column; gap: 10px; }
-  h2 { margin: 0; font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.6px; }
-  .card { padding: 9px; border: 1px solid var(--border); border-radius: 8px; background: var(--card); font-size: 12px; }
-  .session-card { cursor: grab; }
-  .session-card:active { cursor: grabbing; opacity: 0.7; }
-  .session-head { display: flex; justify-content: space-between; align-items: center; gap: 6px; }
-  .session-actions { display: flex; gap: 4px; align-items: center; flex-shrink: 0; }
-  .session-id { font-weight: 700; color: #9db4ff; word-break: break-word; }
-  .agent-rooms { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 5px; }
-  .room-pill { background: #1e293b; color: #93c5fd; padding: 2px 6px; border-radius: 10px; font-size: 10px; }
-  .badge-auto-wake { background: rgba(126, 231, 135, 0.14); border: 1px solid rgba(126, 231, 135, 0.5); color: var(--green); padding: 2px 6px; border-radius: 10px; font-size: 10px; font-weight: 600; }
-  .auto-toggle-btn { background: transparent; border: 1px solid var(--border); color: var(--muted); padding: 2px 6px; font-size: 10px; border-radius: 6px; }
-  .auto-toggle-btn.active { background: rgba(126, 231, 135, 0.14); border-color: rgba(126, 231, 135, 0.55); color: var(--green); }
-  .badge-unassigned { background: rgba(251, 191, 36, 0.14); border: 1px solid rgba(251, 191, 36, 0.55); color: var(--warn); padding: 2px 6px; border-radius: 10px; font-size: 10px; font-weight: 600; }
-  .key-box { margin-top: 6px; font-family: ui-monospace, monospace; font-size: 11px; background: #0b0d13; padding: 4px 6px; border-radius: 4px; display: flex; justify-content: space-between; align-items: center; color: #cbd5e1; }
-  .view-card { cursor: pointer; border: 1px solid var(--border); transition: border-color 0.15s, background 0.15s; }
-  .view-card.selected { border-color: var(--accent); background: #182036; }
-  .view-tag { font-size: 10px; color: var(--muted); border: 1px solid var(--border); padding: 1px 6px; border-radius: 10px; }
-  .section-divider { font-size: 10px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.6px; margin-top: 2px; padding-top: 6px; border-top: 1px solid var(--border); }
-  .room-card { cursor: pointer; border: 1px dashed var(--border); transition: border-color 0.15s, background 0.15s; }
-  .room-card.selected { border-style: solid; border-color: var(--accent); background: #182036; }
-  .room-card.drag-over { border-color: var(--green); background: #172726; }
-  .members { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 8px; }
-  .chip { background: #1e263b; color: #c7d2fe; padding: 3px 7px; border-radius: 12px; font-size: 11px; display: inline-flex; align-items: center; gap: 5px; }
-  .chip button.remove-member { background: transparent; border: none; padding: 0 2px; cursor: pointer; color: var(--danger); font-weight: 700; font-size: 12px; line-height: 1; }
-  .feed { display: flex; flex-direction: column; overflow: hidden; position: relative; }
-  .feed.file-drag-over::after { content: "여기에 파일을 놓아 첨부"; position: absolute; inset: 8px; border: 2px dashed var(--accent); border-radius: 10px; background: rgba(14, 16, 23, 0.85); color: #93c5fd; display: flex; align-items: center; justify-content: center; font-size: 15px; font-weight: 700; pointer-events: none; z-index: 30; }
-  .feed-header { padding: 9px 16px; border-bottom: 1px solid var(--border); background: #11141c; display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; }
-  .feed-title { font-size: 13px; font-weight: 700; color: var(--text); }
-  .feed-subtitle { font-size: 11px; color: var(--muted); }
-  .feed-tabs { display: flex; gap: 6px; align-items: center; }
-  .tab-btn { background: transparent; border: 1px solid var(--border); color: var(--muted); padding: 4px 10px; font-size: 11px; border-radius: 6px; }
-  .tab-btn.active { background: #182036; border-color: var(--accent); color: #fff; }
-  .wake-btn { background: rgba(251, 191, 36, 0.12); border: 1px solid rgba(251, 191, 36, 0.45); color: #fde68a; padding: 4px 10px; font-size: 11px; border-radius: 6px; }
-  .wake-btn:hover { border-color: var(--warn); }
-  #logs { flex: 1; overflow-y: auto; padding: 12px 16px; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 13px; line-height: 1.5; }
-  .msg { padding: 7px 8px; border-bottom: 1px solid #1b1f2b; display: flex; flex-direction: column; gap: 5px; }
-  .msg-line { display: flex; gap: 10px; align-items: baseline; }
-  .msg .num { color: var(--muted); min-width: 38px; }
-  .msg .route { color: var(--green); min-width: 170px; font-weight: 600; }
-  .msg.from-user .route { color: var(--warn); }
-  .msg .body { white-space: pre-wrap; word-break: break-word; flex: 1; }
-  .msg .time { color: var(--muted); font-size: 11px; }
-  a.msg-link { color: #7dd3fc; text-decoration: underline; text-underline-offset: 2px; word-break: break-all; }
-  a.msg-link:hover { color: #bae6fd; }
-  .msg-attachments { margin-left: 48px; display: flex; flex-wrap: wrap; gap: 8px; }
-  .att-inline-card { background: #12151e; border: 1px solid var(--border); border-radius: 8px; padding: 6px 8px; display: flex; flex-direction: column; gap: 6px; max-width: 360px; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; font-size: 12px; }
-  .att-inline-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-  .att-name { font-weight: 600; color: #e2e8f0; word-break: break-all; }
-  .att-meta { font-size: 10px; color: var(--muted); }
-  .att-thumb { max-width: 280px; max-height: 180px; border-radius: 6px; cursor: pointer; object-fit: contain; background: #090b10; }
-  .att-audio { width: 280px; max-width: 100%; height: 34px; }
-  .att-video { max-width: 320px; max-height: 220px; border-radius: 6px; background: #000; }
-  .attachments-view { flex: 1; overflow-y: auto; padding: 14px 16px; display: flex; flex-direction: column; gap: 12px; }
-  .att-filter-bar { display: flex; gap: 6px; flex-wrap: wrap; }
-  .att-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 10px; }
-  .att-archive-card { background: var(--card); border: 1px solid var(--border); border-radius: 8px; padding: 10px; display: flex; flex-direction: column; gap: 8px; }
-  .att-actions { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
-  .pending-bar { padding: 6px 14px; border-top: 1px solid var(--border); background: #11141c; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
-  .pending-pill { background: #1e263b; border: 1px solid #334155; color: #e2e8f0; border-radius: 999px; padding: 3px 8px; font-size: 11px; display: inline-flex; align-items: center; gap: 6px; }
-  .pending-pill button { background: transparent; border: none; color: var(--danger); padding: 0 2px; font-size: 12px; cursor: pointer; }
-  form.composer { display: flex; gap: 8px; padding: 10px 14px; border-top: 1px solid var(--border); background: var(--card); align-items: center; }
-  form.composer input[name="payload"] { flex: 1; }
-  .hint { font-size: 11px; color: var(--muted); line-height: 1.45; }
-  .modal-backdrop { display: none; position: fixed; inset: 0; background: rgba(7, 9, 14, 0.72); align-items: center; justify-content: center; z-index: 50; }
-  .modal-backdrop.open { display: flex; }
-  .modal-card { width: 420px; max-width: 92vw; background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 16px; display: flex; flex-direction: column; gap: 10px; box-shadow: 0 18px 40px rgba(0, 0, 0, 0.5); }
-  .modal-card.wide { width: 880px; max-width: 94vw; max-height: 90vh; }
-  .modal-card h3 { margin: 0; font-size: 14px; }
-  .modal-field { display: flex; flex-direction: column; gap: 4px; }
-  .modal-field label { font-size: 11px; color: var(--muted); }
-  .checkbox-row { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--text); cursor: pointer; }
-  .checkbox-row input { width: auto; }
-  .media-preview-stage { flex: 1; min-height: 260px; max-height: 68vh; overflow: auto; background: #090b10; border: 1px solid var(--border); border-radius: 8px; display: flex; align-items: center; justify-content: center; padding: 8px; }
-  .media-preview-stage img { max-width: 100%; max-height: 64vh; object-fit: contain; }
-  .media-preview-stage iframe { width: 100%; height: 64vh; border: none; background: #fff; border-radius: 4px; }
-  .modal-readonly { font-family: ui-monospace, monospace; font-size: 11px; background: #0b0d13; border: 1px solid var(--border); border-radius: 6px; padding: 6px 8px; color: #cbd5e1; }
-  .modal-actions { display: flex; justify-content: flex-end; gap: 6px; margin-top: 4px; flex-wrap: wrap; }
+  :root {
+    --bg: #121212;
+    --panel: #16161a;
+    --card: #1e1e24;
+    --elevated: #25252d;
+    --statusbar: #141418;
+    --border: #2a2a32;
+    --border-strong: #3d3d48;
+    --text: #f1f5f9;
+    --muted: #94a3b8;
+    --accent: #4f7cff;
+    --green: #4ade80;
+    --warn: #fbbf24;
+    --danger: #f87171;
+  }
+
+  * {
+    box-sizing: border-box;
+    border-radius: 0;
+  }
+
+  ::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+
+  ::-webkit-scrollbar-track {
+    background: var(--bg);
+  }
+
+  ::-webkit-scrollbar-thumb {
+    background: #30303a;
+  }
+
+  ::-webkit-scrollbar-thumb:hover {
+    background: #444452;
+  }
+
+  body {
+    margin: 0;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans KR", sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    height: 100vh;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+
+  .hidden {
+    display: none !important;
+  }
+
+  .ico {
+    width: 16px;
+    height: 16px;
+    display: inline-block;
+    vertical-align: middle;
+    fill: currentColor;
+    color: #ffffff;
+    flex-shrink: 0;
+    pointer-events: none;
+  }
+
+  .ico-sm {
+    width: 14px;
+    height: 14px;
+    display: inline-block;
+    vertical-align: middle;
+    fill: currentColor;
+    color: #ffffff;
+    flex-shrink: 0;
+    pointer-events: none;
+  }
+
+  input, button {
+    background: #0f1014;
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 0;
+    padding: 7px 10px;
+    font-size: 12px;
+    font-family: inherit;
+    outline: none;
+    transition: background-color 0.12s ease, border-color 0.12s ease;
+  }
+
+  input:focus {
+    border-color: var(--accent);
+  }
+
+  button {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: #ffffff;
+    cursor: pointer;
+    font-weight: 600;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+  }
+
+  button:hover:not(:disabled) {
+    filter: brightness(1.08);
+  }
+
+  button:disabled {
+    opacity: 0.55;
+    cursor: default;
+  }
+
+  button.ghost {
+    background: transparent;
+    border-color: var(--border);
+    color: var(--text);
+  }
+
+  button.ghost:hover:not(:disabled) {
+    background: rgba(255, 255, 255, 0.08);
+    border-color: var(--border-strong);
+    filter: none;
+  }
+
+  button.secondary {
+    background: transparent;
+    border-color: var(--border);
+    color: var(--text);
+    padding: 4px 8px;
+    font-size: 11px;
+  }
+
+  button.secondary:hover:not(:disabled) {
+    background: rgba(255, 255, 255, 0.08);
+    border-color: var(--border-strong);
+    filter: none;
+  }
+
+  button.danger {
+    background: transparent;
+    border-color: rgba(248, 113, 113, 0.45);
+    color: var(--danger);
+    padding: 4px 8px;
+    font-size: 11px;
+  }
+
+  button.danger:hover:not(:disabled) {
+    background: rgba(248, 113, 113, 0.14);
+    border-color: var(--danger);
+    filter: none;
+  }
+
+  .icon-btn {
+    width: 32px;
+    height: 32px;
+    padding: 0;
+    background: transparent;
+    border: 1px solid var(--border);
+    color: #ffffff;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+  }
+
+  .icon-btn:hover:not(:disabled) {
+    background: rgba(255, 255, 255, 0.08);
+    border-color: var(--border-strong);
+    filter: none;
+  }
+
+  .icon-btn.primary {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: #ffffff;
+  }
+
+  .icon-btn.primary:hover:not(:disabled) {
+    filter: brightness(1.1);
+  }
+
+  .icon-btn.active {
+    background: rgba(79, 124, 255, 0.16);
+    border-color: var(--accent);
+    color: #ffffff;
+  }
+
+  .icon-btn-sm {
+    width: 24px;
+    height: 24px;
+    padding: 0;
+    background: transparent;
+    border: 1px solid var(--border);
+    color: #ffffff;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+  }
+
+  .icon-btn-sm:hover:not(:disabled) {
+    background: rgba(255, 255, 255, 0.08);
+    border-color: var(--border-strong);
+    filter: none;
+  }
+
+  .icon-btn-sm.danger-hover:hover:not(:disabled),
+  .icon-btn.danger-hover:hover:not(:disabled) {
+    background: rgba(248, 113, 113, 0.18);
+    border-color: var(--danger);
+    filter: none;
+  }
+
+  .icon-btn-sm.auto-toggle-btn {
+    color: #ffffff;
+  }
+
+  .icon-btn-sm.auto-toggle-btn.active {
+    background: rgba(79, 124, 255, 0.22);
+    border-color: var(--accent);
+    color: #ffffff;
+  }
+
+  .login-screen {
+    flex: 1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 20px;
+    background: var(--bg);
+  }
+
+  .login-card {
+    width: 380px;
+    max-width: 94vw;
+    background: var(--card);
+    border: 1px solid var(--border);
+    padding: 24px;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.6);
+  }
+
+  .login-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+  }
+
+  .login-card h1 {
+    margin: 0;
+    font-size: 16px;
+    font-weight: 700;
+    letter-spacing: 1px;
+  }
+
+  .mode-badge {
+    display: inline-block;
+    font-size: 11px;
+    padding: 2px 8px;
+    background: #1a1f2b;
+    color: #cbd5e1;
+    border: 1px solid var(--border-strong);
+  }
+
+  .mode-badge.protected {
+    background: rgba(251, 191, 36, 0.12);
+    color: var(--warn);
+    border-color: rgba(251, 191, 36, 0.45);
+  }
+
+  .field-group {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .field-group label {
+    font-size: 11px;
+    color: var(--muted);
+  }
+
+  .login-error {
+    display: none;
+    font-size: 12px;
+    color: #fecaca;
+    background: rgba(248, 113, 113, 0.14);
+    border: 1px solid var(--danger);
+    padding: 8px 10px;
+  }
+
+  .login-error.visible {
+    display: block;
+  }
+
+  .app-screen {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    height: 100vh;
+    overflow: hidden;
+  }
+
+  header {
+    height: 48px;
+    padding: 0 14px;
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    gap: 12px;
+    align-items: center;
+    justify-content: space-between;
+    background: var(--card);
+    flex-shrink: 0;
+  }
+
+  .brand-btn {
+    background: transparent;
+    border: none;
+    padding: 4px 2px;
+    color: var(--text);
+    font-size: 14px;
+    font-weight: 700;
+    letter-spacing: 1px;
+    cursor: pointer;
+  }
+
+  .brand-btn:hover {
+    color: #ffffff;
+    filter: none;
+  }
+
+  .row {
+    display: flex;
+    gap: 6px;
+    align-items: center;
+  }
+
+  .user-btn {
+    height: 32px;
+    background: transparent;
+    border: 1px solid var(--border);
+    color: var(--text);
+    padding: 0 10px;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .user-btn:hover {
+    background: rgba(255, 255, 255, 0.08);
+    border-color: var(--border-strong);
+    filter: none;
+  }
+
+  .status-banner {
+    display: none;
+    padding: 7px 14px;
+    background: rgba(248, 113, 113, 0.14);
+    border-bottom: 1px solid var(--danger);
+    color: #fecaca;
+    font-size: 12px;
+    flex-shrink: 0;
+  }
+
+  .status-banner.visible {
+    display: block;
+  }
+
+  .info-banner {
+    display: none;
+    padding: 7px 14px;
+    background: rgba(79, 124, 255, 0.14);
+    border-bottom: 1px solid var(--accent);
+    color: #dbeafe;
+    font-size: 12px;
+    flex-shrink: 0;
+  }
+
+  .info-banner.visible {
+    display: block;
+  }
+
+  main#workspaceMain {
+    flex: 1;
+    display: flex;
+    overflow: hidden;
+    min-width: 0;
+  }
+
+  aside.workspace-pane {
+    padding: 12px;
+    overflow-y: auto;
+    background: var(--panel);
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    flex-shrink: 0;
+    min-width: 180px;
+    max-width: 540px;
+  }
+
+  #agentsPane {
+    width: 280px;
+  }
+
+  #channelsPane {
+    width: 290px;
+  }
+
+  .pane-resizer {
+    width: 5px;
+    flex-shrink: 0;
+    cursor: col-resize;
+    background: var(--panel);
+    position: relative;
+    user-select: none;
+    touch-action: none;
+  }
+
+  .pane-resizer::before {
+    content: "";
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 2px;
+    width: 1px;
+    background: var(--border);
+    transition: background-color 0.12s ease, width 0.12s ease, left 0.12s ease;
+  }
+
+  .pane-resizer:hover::before,
+  .pane-resizer.active::before {
+    background: var(--accent);
+    width: 2px;
+    left: 1px;
+  }
+
+  body.resizing-panes {
+    cursor: col-resize;
+    user-select: none;
+  }
+
+  h2 {
+    margin: 0;
+    font-size: 11px;
+    color: var(--muted);
+    letter-spacing: 0.6px;
+    font-weight: 600;
+  }
+
+  .card {
+    padding: 9px;
+    border: 1px solid var(--border);
+    background: var(--card);
+    font-size: 12px;
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
+  }
+
+  .session-card {
+    cursor: grab;
+  }
+
+  .session-card:active {
+    cursor: grabbing;
+    opacity: 0.75;
+  }
+
+  .session-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .session-actions {
+    display: flex;
+    gap: 4px;
+    align-items: center;
+    flex-shrink: 0;
+  }
+
+  .session-id {
+    font-weight: 700;
+    color: #e2e8f0;
+    word-break: break-word;
+  }
+
+  .agent-rooms {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    margin-top: 6px;
+  }
+
+  .room-pill {
+    background: #1a2130;
+    border: 1px solid #2b3854;
+    color: #bfdbfe;
+    padding: 2px 6px;
+    font-size: 10px;
+  }
+
+  .badge-auto-wake {
+    background: rgba(79, 124, 255, 0.16);
+    border: 1px solid rgba(79, 124, 255, 0.55);
+    color: #ffffff;
+    padding: 2px 6px;
+    font-size: 10px;
+    font-weight: 600;
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+  }
+
+  .badge-unassigned {
+    background: rgba(251, 191, 36, 0.12);
+    border: 1px solid rgba(251, 191, 36, 0.45);
+    color: var(--warn);
+    padding: 2px 6px;
+    font-size: 10px;
+    font-weight: 600;
+  }
+
+  .key-box {
+    margin-top: 6px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 11px;
+    background: #0f1014;
+    border: 1px solid var(--border);
+    padding: 3px 4px 3px 6px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 6px;
+    color: #cbd5e1;
+  }
+
+  .key-box span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .view-card {
+    cursor: pointer;
+    border: 1px solid var(--border);
+    transition: border-color 0.12s ease, background-color 0.12s ease;
+  }
+
+  .view-card:hover {
+    background: var(--elevated);
+  }
+
+  .view-card.selected {
+    border-color: var(--accent);
+    background: #1a2234;
+  }
+
+  .pane-divider {
+    border: none;
+    border-top: 1px solid var(--border);
+    margin: 2px 0;
+  }
+
+  .room-card {
+    cursor: pointer;
+    border: 1px solid var(--border);
+    transition: border-color 0.12s ease, background-color 0.12s ease;
+  }
+
+  .room-card:hover {
+    background: var(--elevated);
+  }
+
+  .room-card.selected {
+    border-color: var(--accent);
+    background: #1a2234;
+  }
+
+  .room-card.drag-over {
+    border-color: var(--green);
+    background: #162621;
+  }
+
+  .members {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+    margin-top: 8px;
+  }
+
+  .chip {
+    background: #191d28;
+    border: 1px solid var(--border-strong);
+    color: #e2e8f0;
+    padding: 2px 6px;
+    font-size: 11px;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+  }
+
+  .chip button.remove-member {
+    background: transparent;
+    border: none;
+    padding: 0;
+    cursor: pointer;
+    color: #ffffff;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .chip button.remove-member:hover {
+    color: var(--danger);
+    filter: none;
+  }
+
+  .feed {
+    flex: 1;
+    min-width: 260px;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    position: relative;
+    background: var(--bg);
+  }
+
+  .feed.file-drag-over::after {
+    content: "파일 드롭";
+    position: absolute;
+    inset: 8px;
+    border: 2px dashed var(--accent);
+    background: rgba(18, 18, 18, 0.88);
+    color: #ffffff;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 14px;
+    font-weight: 700;
+    pointer-events: none;
+    z-index: 30;
+  }
+
+  .feed-header {
+    padding: 9px 14px;
+    border-bottom: 1px solid var(--border);
+    background: var(--panel);
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+
+  .feed-title {
+    font-size: 13px;
+    font-weight: 700;
+    color: var(--text);
+  }
+
+  .feed-subtitle {
+    font-size: 11px;
+    color: var(--muted);
+    margin-top: 2px;
+  }
+
+  .feed-tabs {
+    display: flex;
+    gap: 4px;
+    align-items: center;
+  }
+
+  .tab-btn {
+    height: 32px;
+    background: transparent;
+    border: 1px solid var(--border);
+    color: var(--muted);
+    padding: 0 10px;
+    font-size: 11px;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .tab-btn:hover {
+    background: rgba(255, 255, 255, 0.06);
+    color: #ffffff;
+    filter: none;
+  }
+
+  .tab-btn.active {
+    background: #1a2234;
+    border-color: var(--accent);
+    color: #ffffff;
+  }
+
+  #logs {
+    flex: 1;
+    overflow-y: auto;
+    padding: 12px 16px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 13px;
+    line-height: 1.5;
+  }
+
+  .msg {
+    padding: 7px 8px;
+    border-bottom: 1px solid #1d1f27;
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+  }
+
+  .msg-line {
+    display: flex;
+    gap: 10px;
+    align-items: baseline;
+  }
+
+  .msg .num {
+    color: var(--muted);
+    min-width: 38px;
+  }
+
+  .msg .route {
+    color: var(--green);
+    min-width: 170px;
+    font-weight: 600;
+  }
+
+  .msg.from-user .route {
+    color: var(--warn);
+  }
+
+  .msg .body {
+    white-space: pre-wrap;
+    word-break: break-word;
+    flex: 1;
+  }
+
+  .msg .time {
+    color: var(--muted);
+    font-size: 11px;
+  }
+
+  a.msg-link {
+    color: #93c5fd;
+    text-decoration: underline;
+    text-underline-offset: 2px;
+    word-break: break-all;
+  }
+
+  a.msg-link:hover {
+    color: #dbeafe;
+  }
+
+  .msg-attachments {
+    margin-left: 48px;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .att-inline-card {
+    background: var(--card);
+    border: 1px solid var(--border);
+    padding: 6px 8px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    max-width: 360px;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    font-size: 12px;
+  }
+
+  .att-inline-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .att-name {
+    font-weight: 600;
+    color: var(--text);
+    word-break: break-all;
+  }
+
+  .att-meta {
+    font-size: 10px;
+    color: var(--muted);
+  }
+
+  .att-thumb {
+    max-width: 280px;
+    max-height: 180px;
+    cursor: pointer;
+    object-fit: contain;
+    background: #0a0b0e;
+  }
+
+  .att-audio {
+    width: 280px;
+    max-width: 100%;
+    height: 34px;
+  }
+
+  .att-video {
+    max-width: 320px;
+    max-height: 220px;
+    background: #000000;
+  }
+
+  .attachments-view {
+    flex: 1;
+    overflow-y: auto;
+    padding: 14px 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+
+  .att-filter-bar {
+    display: flex;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+
+  .att-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+    gap: 10px;
+  }
+
+  .att-archive-card {
+    background: var(--card);
+    border: 1px solid var(--border);
+    padding: 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .att-actions {
+    display: flex;
+    gap: 4px;
+    flex-wrap: wrap;
+    align-items: center;
+  }
+
+  .pending-bar {
+    padding: 6px 14px;
+    border-top: 1px solid var(--border);
+    background: var(--panel);
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    align-items: center;
+  }
+
+  .pending-pill {
+    background: var(--card);
+    border: 1px solid var(--border-strong);
+    color: var(--text);
+    padding: 3px 6px 3px 8px;
+    font-size: 11px;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .pending-pill button {
+    background: transparent;
+    border: none;
+    color: #ffffff;
+    padding: 0;
+    display: inline-flex;
+    align-items: center;
+    cursor: pointer;
+  }
+
+  .pending-pill button:hover {
+    color: var(--danger);
+    filter: none;
+  }
+
+  form.composer {
+    display: flex;
+    gap: 6px;
+    padding: 8px 12px;
+    border-top: 1px solid var(--border);
+    background: var(--card);
+    align-items: center;
+  }
+
+  form.composer input[name="payload"] {
+    flex: 1;
+    height: 32px;
+  }
+
+  .hint {
+    font-size: 11px;
+    color: var(--muted);
+    line-height: 1.45;
+  }
+
+  /* Full-page Settings View */
+  .settings-page {
+    flex: 1;
+    display: flex;
+    overflow: hidden;
+    background: var(--bg);
+    min-height: 0;
+  }
+
+  .settings-nav {
+    width: 220px;
+    flex-shrink: 0;
+    background: var(--panel);
+    border-right: 1px solid var(--border);
+    padding: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+
+  .settings-back-btn {
+    justify-content: flex-start;
+    background: transparent;
+    border: 1px solid var(--border);
+    color: var(--text);
+    padding: 8px 10px;
+    margin-bottom: 10px;
+    font-size: 12px;
+  }
+
+  .settings-back-btn:hover {
+    background: rgba(255, 255, 255, 0.08);
+    border-color: var(--border-strong);
+    filter: none;
+  }
+
+  .settings-nav-btn {
+    justify-content: flex-start;
+    background: transparent;
+    border: 1px solid transparent;
+    color: var(--muted);
+    padding: 9px 10px;
+    font-size: 12px;
+    font-weight: 600;
+    text-align: left;
+  }
+
+  .settings-nav-btn:hover {
+    background: rgba(255, 255, 255, 0.06);
+    color: #ffffff;
+    filter: none;
+  }
+
+  .settings-nav-btn.active {
+    background: #1a2234;
+    border-color: var(--accent);
+    color: #ffffff;
+  }
+
+  .settings-content {
+    flex: 1;
+    overflow-y: auto;
+    padding: 28px 32px;
+  }
+
+  .settings-section {
+    max-width: 680px;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+  }
+
+  .settings-section h2 {
+    font-size: 16px;
+    color: var(--text);
+    margin: 0;
+    padding-bottom: 10px;
+    border-bottom: 1px solid var(--border);
+    letter-spacing: 0.2px;
+  }
+
+  .settings-card {
+    background: var(--card);
+    border: 1px solid var(--border);
+    padding: 18px;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
+  }
+
+  .settings-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 8px;
+    margin-top: 4px;
+  }
+
+  /* Contextual Modals */
+  .modal-backdrop {
+    display: none;
+    position: fixed;
+    inset: 0;
+    background: rgba(0, 0, 0, 0.72);
+    align-items: center;
+    justify-content: center;
+    z-index: 50;
+  }
+
+  .modal-backdrop.open {
+    display: flex;
+  }
+
+  .modal-card {
+    width: 420px;
+    max-width: 92vw;
+    background: var(--card);
+    border: 1px solid var(--border);
+    padding: 18px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.6);
+  }
+
+  .modal-card.wide {
+    width: 880px;
+    max-width: 94vw;
+    max-height: 90vh;
+  }
+
+  .modal-card h3 {
+    margin: 0;
+    font-size: 14px;
+  }
+
+  .modal-field {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+  }
+
+  .modal-field label {
+    font-size: 11px;
+    color: var(--muted);
+  }
+
+  .checkbox-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 12px;
+    color: var(--text);
+    cursor: pointer;
+  }
+
+  .checkbox-row input {
+    width: auto;
+  }
+
+  .media-preview-stage {
+    flex: 1;
+    min-height: 260px;
+    max-height: 68vh;
+    overflow: auto;
+    background: #0a0b0e;
+    border: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 8px;
+  }
+
+  .media-preview-stage img {
+    max-width: 100%;
+    max-height: 64vh;
+    object-fit: contain;
+  }
+
+  .media-preview-stage iframe {
+    width: 100%;
+    height: 64vh;
+    border: none;
+    background: #ffffff;
+  }
+
+  .modal-readonly {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 12px;
+    background: #0f1014;
+    border: 1px solid var(--border);
+    padding: 10px 12px;
+    color: #e2e8f0;
+  }
+
+  .modal-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 6px;
+    margin-top: 4px;
+    flex-wrap: wrap;
+  }
+
+  /* Bottom Status Bar */
+  footer.status-bar {
+    height: 26px;
+    background: var(--statusbar);
+    border-top: 1px solid var(--border);
+    padding: 0 12px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    font-size: 11px;
+    color: var(--muted);
+    flex-shrink: 0;
+    user-select: none;
+  }
+
+  .status-group {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+  }
+
+  .status-dot {
+    width: 7px;
+    height: 7px;
+    display: inline-block;
+    flex-shrink: 0;
+    background: var(--warn);
+  }
+
+  .status-dot.online {
+    background: var(--green);
+  }
+
+  .status-dot.offline {
+    background: var(--danger);
+  }
+
+  .status-dot.connecting {
+    background: var(--warn);
+  }
+
+  .status-sep {
+    color: #3d3d48;
+  }
 </style>
 </head>
 <body>
+<svg style="display:none" aria-hidden="true">
+  <symbol id="ico-person" viewBox="0 0 24 24">
+    <path d="M12 12c2.21 0 4-1.79 4-4s-1.79-4-4-4-4 1.79-4 4 1.79 4 4 4zm0 2c-2.67 0-8 1.34-8 4v2h16v-2c0-2.66-5.33-4-8-4z"/>
+  </symbol>
+  <symbol id="ico-lock" viewBox="0 0 24 24">
+    <path d="M18 8h-1V6c0-2.76-2.24-5-5-5S7 3.24 7 6v2H6c-1.1 0-2 .9-2 2v10c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V10c0-1.1-.9-2-2-2zm-6 9c-1.1 0-2-.9-2-2s.9-2 2-2 2 .9 2 2-.9 2-2 2zm3.1-9H8.9V6c0-1.71 1.39-3.1 3.1-3.1s3.1 1.39 3.1 3.1v2z"/>
+  </symbol>
+  <symbol id="ico-settings" viewBox="0 0 24 24">
+    <path d="M19.14 12.94c.04-.3.06-.61.06-.94s-.02-.64-.07-.94l2.03-1.58a.49.49 0 0 0 .12-.61l-1.92-3.32a.49.49 0 0 0-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54a.48.48 0 0 0-.48-.41h-3.84a.48.48 0 0 0-.48.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96a.49.49 0 0 0-.59.22L2.74 8.87a.48.48 0 0 0 .12.61l2.03 1.58c-.05.3-.07.62-.07.94s.02.64.07.94l-2.03 1.58a.49.49 0 0 0-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.26.41.48.41h3.84c.24 0 .44-.17.48-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32a.49.49 0 0 0-.12-.61l-2.01-1.58zM12 15.6c-1.98 0-3.6-1.62-3.6-3.6s1.62-3.6 3.6-3.6 3.6 1.62 3.6 3.6-1.62 3.6-3.6 3.6z"/>
+  </symbol>
+  <symbol id="ico-doc" viewBox="0 0 24 24">
+    <path d="M14 2H6c-1.1 0-2 .9-2 2v16c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V8l-6-6zm2 16H8v-2h8v2zm0-4H8v-2h8v2zm-3-5V3.5L18.5 9H13z"/>
+  </symbol>
+  <symbol id="ico-logout" viewBox="0 0 24 24">
+    <path d="M17 7l-1.41 1.41L18.17 11H8v2h10.17l-2.58 2.58L17 17l5-5-5-5zM4 5h8V3H4c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h8v-2H4V5z"/>
+  </symbol>
+  <symbol id="ico-chat" viewBox="0 0 24 24">
+    <path d="M20 2H4c-1.1 0-2 .9-2 2v18l4-4h14c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2z"/>
+  </symbol>
+  <symbol id="ico-attach" viewBox="0 0 24 24">
+    <path d="M16.5 6v11.5c0 2.21-1.79 4-4 4s-4-1.79-4-4V5c0-1.38 1.12-2.5 2.5-2.5s2.5 1.12 2.5 2.5v10.5c0 .55-.45 1-1 1s-1-.45-1-1V6H10v9.5c0 1.38 1.12 2.5 2.5 2.5s2.5-1.12 2.5-2.5V5c0-2.21-1.79-4-4-4S7 2.79 7 5v12.5c0 3.04 2.46 5.5 5.5 5.5s5.5-2.46 5.5-5.5V6h-1.5z"/>
+  </symbol>
+  <symbol id="ico-bell" viewBox="0 0 24 24">
+    <path d="M12 22c1.1 0 2-.9 2-2h-4a2 2 0 0 0 2 2zm6-6v-5c0-3.07-1.64-5.64-4.5-6.32V4c0-.83-.67-1.5-1.5-1.5S10.5 3.17 10.5 4v.68C7.63 5.36 6 7.92 6 11v5l-2 2v1h16v-1l-2-2z"/>
+  </symbol>
+  <symbol id="ico-bolt" viewBox="0 0 24 24">
+    <path d="M7 2v11h3v9l7-12h-4l4-8z"/>
+  </symbol>
+  <symbol id="ico-open" viewBox="0 0 24 24">
+    <path d="M19 19H5V5h7V3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14c1.1 0 2-.9 2-2v-7h-2v7zM14 3v2h3.59l-9.83 9.83 1.41 1.41L19 6.41V10h2V3h-7z"/>
+  </symbol>
+  <symbol id="ico-download" viewBox="0 0 24 24">
+    <path d="M19 9h-4V3H9v6H5l7 7 7-7zM5 18v2h14v-2H5z"/>
+  </symbol>
+  <symbol id="ico-zoom" viewBox="0 0 24 24">
+    <path d="M15.5 14h-.79l-.28-.27A6.47 6.47 0 0 0 16 9.5 6.5 6.5 0 1 0 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z"/>
+  </symbol>
+  <symbol id="ico-edit" viewBox="0 0 24 24">
+    <path d="M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zM20.71 7.04a1 1 0 0 0 0-1.41l-2.34-2.34a1 1 0 0 0-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.83z"/>
+  </symbol>
+  <symbol id="ico-delete" viewBox="0 0 24 24">
+    <path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/>
+  </symbol>
+  <symbol id="ico-copy" viewBox="0 0 24 24">
+    <path d="M16 1H4c-1.1 0-2 .9-2 2v14h2V3h12V1zm3 4H8c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h11c1.1 0 2-.9 2-2V7c0-1.1-.9-2-2-2zm0 16H8V7h11v14z"/>
+  </symbol>
+  <symbol id="ico-check" viewBox="0 0 24 24">
+    <path d="M9 16.17L4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z"/>
+  </symbol>
+  <symbol id="ico-close" viewBox="0 0 24 24">
+    <path d="M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/>
+  </symbol>
+  <symbol id="ico-send" viewBox="0 0 24 24">
+    <path d="M2.01 21L23 12 2.01 3 2 10l15 2-15 2z"/>
+  </symbol>
+  <symbol id="ico-back" viewBox="0 0 24 24">
+    <path d="M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.41-1.41L7.83 13H20v-2z"/>
+  </symbol>
+</svg>
+
 <section id="loginScreen" class="login-screen hidden">
   <form id="loginForm" class="login-card">
-    <h1>LEGION // Command Console</h1>
-    <div id="loginModeBadge" class="mode-badge">서버 상태 확인 중...</div>
+    <div class="login-head">
+      <h1>LEGION</h1>
+      <div id="loginModeBadge" class="mode-badge">확인 중</div>
+    </div>
 
     <div id="setupUserGroup" class="field-group hidden">
-      <label for="setupUserName">내 이름 (지휘관 ID · LEGION_SERVER_USER)</label>
-      <input id="setupUserName" placeholder="예: human, commander" />
+      <label for="setupUserName">이름</label>
+      <input id="setupUserName" placeholder="이름" />
     </div>
 
     <div class="field-group">
-      <label id="loginPasswordLabel" for="loginPassword">서버 비밀번호</label>
-      <input id="loginPassword" type="password" placeholder="비밀번호 입력" required />
+      <label id="loginPasswordLabel" for="loginPassword">비밀번호</label>
+      <input id="loginPassword" type="password" placeholder="비밀번호" required />
     </div>
 
     <div id="setupConfirmGroup" class="field-group hidden">
       <label for="setupPasswordConfirm">비밀번호 확인</label>
-      <input id="setupPasswordConfirm" type="password" placeholder="비밀번호 다시 입력" />
+      <input id="setupPasswordConfirm" type="password" placeholder="비밀번호 확인" />
     </div>
 
-    <div id="loginHint" class="hint hidden">비밀번호를 잊은 경우 서버를 <code>legion --reset-password</code> 옵션으로 실행해 임시 랜덤 비밀번호를 발급받을 수 있습니다.</div>
+    <div id="loginHint" class="hint hidden">비밀번호 초기화: <code>legion --reset-password</code></div>
     <div id="loginError" class="login-error" role="alert"></div>
-    <button id="loginSubmitBtn" type="submit">콘솔 입장</button>
+    <button id="loginSubmitBtn" type="submit">로그인</button>
   </form>
 </section>
 
 <div id="appScreen" class="app-screen hidden">
   <header>
-    <h1>LEGION // Command Console</h1>
+    <button id="brandHomeBtn" type="button" class="brand-btn">LEGION</button>
     <div class="row">
-      <button id="userBadgeBtn" type="button" class="user-pill" title="클릭하여 내 이름 변경">👤 <span id="userBadgeName">human</span></button>
-      <button id="passwordBadgeBtn" type="button" class="password-pill" title="클릭하여 서버 비밀번호 변경">🔒 비밀번호 변경</button>
-      <button id="optionsBadgeBtn" type="button" class="password-pill" title="바로 알리기(깨우기) 및 연동 옵션">⚙️ 옵션</button>
-      <button id="aiGuideBadgeBtn" type="button" class="password-pill" title="AI 세션 전달용 초경량 사용 가이드">📋 AI 가이드</button>
-      <input id="filter" type="text" placeholder="로그 필터 (ID / #채널)" style="width:170px;" />
-      <button id="logoutBtn" type="button" class="ghost">잠금 / 나가기</button>
+      <input id="filter" type="text" placeholder="검색" style="width:200px;" />
+      <button id="userBadgeBtn" type="button" class="user-btn" title="프로필"><svg class="ico"><use href="#ico-person"/></svg><span id="userBadgeName">human</span></button>
+      <button id="optionsBadgeBtn" type="button" class="icon-btn" title="설정" aria-label="설정"><svg class="ico"><use href="#ico-settings"/></svg></button>
+      <button id="logoutBtn" type="button" class="icon-btn" title="로그아웃" aria-label="로그아웃"><svg class="ico"><use href="#ico-logout"/></svg></button>
     </div>
   </header>
   <div id="statusBanner" class="status-banner" role="alert"></div>
   <div id="infoBanner" class="info-banner" role="status"></div>
-  <main>
-    <!-- 1. Agents Panel (Create + Issue LEGION_AGENT_ID + Edit + Draggable Cards) -->
-    <aside>
-      <h2>1. Agents (생성 · 수정 · 드래그)</h2>
+
+  <main id="workspaceMain">
+    <aside id="agentsPane" class="workspace-pane">
+      <h2>에이전트</h2>
       <form id="addSessionForm" class="card" style="display:flex;flex-direction:column;gap:6px;">
-        <input name="id" placeholder="에이전트 이름 (예: claude_ui)" required />
-        <input name="role" placeholder="역할 (예: UI, 서버, 기획)" />
-        <button type="submit">+ 에이전트 생성 및 ID 발급</button>
+        <input name="id" placeholder="이름" required />
+        <input name="role" placeholder="역할 (선택)" />
+        <button type="submit">+ 추가</button>
       </form>
-      <div class="hint">생성 직후에는 미배치 상태이며 전체 메시지도 수신하지 않습니다. 오른쪽 채널로 드래그해 배치하세요.</div>
       <div id="sessions" style="display:flex;flex-direction:column;gap:8px;"></div>
     </aside>
 
-    <!-- 2. Channels Panel (All Messages view + Channel List + Drop Zones) -->
-    <aside>
-      <h2>2. Channels (전체 보기 · 채널 선택 &amp; 드롭존)</h2>
+    <div id="resizerLeft" class="pane-resizer" role="separator" aria-orientation="vertical" title="드래그하여 크기 조절"></div>
+
+    <aside id="channelsPane" class="workspace-pane">
+      <h2>채널</h2>
       <div id="allMessagesItem" class="card view-card selected">
         <div class="session-head">
           <strong>전체 메시지</strong>
-          <span class="view-tag">통합 보기</span>
         </div>
-        <div class="hint" style="margin-top:4px;">채널 아님 · 모든 채널과 DM 대화를 함께 표시</div>
       </div>
       <form id="addRoomForm" class="card" style="display:flex;flex-direction:column;gap:6px;">
-        <input name="name" placeholder="채널 이름 (예: #ui, #combat)" required />
+        <input name="name" placeholder="채널 이름" required />
         <input name="description" placeholder="설명 (선택)" />
-        <button type="submit">+ 채널 만들기</button>
+        <button type="submit">+ 추가</button>
       </form>
-      <div class="section-divider">채널 목록 (클릭하여 대화 필터)</div>
+      <hr class="pane-divider" />
       <div id="rooms" style="display:flex;flex-direction:column;gap:8px;"></div>
     </aside>
 
-    <!-- 3. Live Feed, Attachment Archive & Channel Composer -->
+    <div id="resizerRight" class="pane-resizer" role="separator" aria-orientation="vertical" title="드래그하여 크기 조절"></div>
+
     <section class="feed" id="feedSection">
       <div class="feed-header">
         <div>
           <div id="feedTitle" class="feed-title">전체 메시지</div>
-          <div id="feedSubtitle" class="feed-subtitle">모든 채널과 DM 대화를 표시 중입니다 (읽기 전용).</div>
+          <div id="feedSubtitle" class="feed-subtitle hidden"></div>
         </div>
         <div class="row">
           <div class="feed-tabs">
-            <button id="tabChatBtn" type="button" class="tab-btn active">💬 대화</button>
-            <button id="tabAttachmentsBtn" type="button" class="tab-btn">📎 첨부파일 (0)</button>
+            <button id="tabChatBtn" type="button" class="tab-btn active"><svg class="ico-sm"><use href="#ico-chat"/></svg><span>대화</span></button>
+            <button id="tabAttachmentsBtn" type="button" class="tab-btn"><svg class="ico-sm"><use href="#ico-attach"/></svg><span id="tabAttachmentsCount">첨부 (0)</span></button>
           </div>
-          <button id="wakeRoomBtn" type="button" class="wake-btn hidden" title="이 채널 에이전트에게 쌓인 메시지를 바로 알리기">🔔 깨우기</button>
+          <button id="wakeRoomBtn" type="button" class="icon-btn hidden" title="깨우기" aria-label="깨우기"><svg class="ico"><use href="#ico-bell"/></svg></button>
         </div>
       </div>
       <div id="logs"></div>
@@ -218,35 +1329,130 @@
       <div id="pendingAttachmentsBar" class="pending-bar hidden"></div>
       <form class="composer hidden" id="sendForm">
         <input id="composerFileInput" type="file" multiple class="hidden" />
-        <button id="attachFileBtn" type="button" class="ghost" title="파일 첨부 (드래그 앤 드롭 또는 이미지 붙여넣기 가능)">📎</button>
-        <input id="composerPayload" name="payload" placeholder="채널에 메시지 입력... (URL 링크, 파일 드롭/붙여넣기 가능)" />
-        <button id="composerSendBtn" type="submit">전송</button>
+        <button id="attachFileBtn" type="button" class="icon-btn" title="파일 첨부" aria-label="파일 첨부"><svg class="ico"><use href="#ico-attach"/></svg></button>
+        <input id="composerPayload" name="payload" placeholder="메시지 입력" />
+        <button id="composerSendBtn" type="submit" class="icon-btn primary" title="전송" aria-label="전송"><svg class="ico"><use href="#ico-send"/></svg></button>
       </form>
     </section>
   </main>
+
+  <section id="settingsPage" class="settings-page hidden" aria-label="설정">
+    <nav class="settings-nav">
+      <button id="backToWorkspaceBtn" type="button" class="settings-back-btn"><svg class="ico-sm"><use href="#ico-back"/></svg><span>돌아가기</span></button>
+      <button type="button" class="settings-nav-btn active" data-settings-tab="profile"><svg class="ico-sm"><use href="#ico-person"/></svg><span>프로필</span></button>
+      <button type="button" class="settings-nav-btn" data-settings-tab="security"><svg class="ico-sm"><use href="#ico-lock"/></svg><span>보안</span></button>
+      <button type="button" class="settings-nav-btn" data-settings-tab="notifications"><svg class="ico-sm"><use href="#ico-bell"/></svg><span>알림</span></button>
+      <button type="button" class="settings-nav-btn" data-settings-tab="guide"><svg class="ico-sm"><use href="#ico-doc"/></svg><span>AI 가이드</span></button>
+    </nav>
+    <div class="settings-content">
+      <div id="settingsPanelProfile" class="settings-section">
+        <h2>프로필</h2>
+        <form id="editUserForm" class="settings-card">
+          <div class="modal-field">
+            <label for="editUserNameInput">이름</label>
+            <input id="editUserNameInput" name="user" required />
+          </div>
+          <div class="settings-actions">
+            <button type="submit">저장</button>
+          </div>
+        </form>
+      </div>
+
+      <div id="settingsPanelSecurity" class="settings-section hidden">
+        <h2>보안</h2>
+        <form id="editPasswordForm" class="settings-card">
+          <div id="passwordEnvNotice" class="hint hidden"><code>LEGION_SERVER_PASSWORD</code> 환경변수로 고정되어 변경할 수 없습니다.</div>
+          <div id="passwordEditableFields" style="display:flex;flex-direction:column;gap:12px;">
+            <div class="modal-field">
+              <label for="currentPasswordInput">현재 비밀번호</label>
+              <input id="currentPasswordInput" type="password" placeholder="현재 비밀번호" />
+            </div>
+            <div class="modal-field">
+              <label for="newPasswordInput">새 비밀번호</label>
+              <input id="newPasswordInput" type="password" placeholder="새 비밀번호" />
+            </div>
+            <div class="modal-field">
+              <label for="confirmNewPasswordInput">비밀번호 확인</label>
+              <input id="confirmNewPasswordInput" type="password" placeholder="비밀번호 확인" />
+            </div>
+          </div>
+          <div id="passwordModalError" class="login-error" role="alert"></div>
+          <div class="settings-actions">
+            <button id="savePasswordBtn" type="submit">저장</button>
+          </div>
+        </form>
+      </div>
+
+      <div id="settingsPanelNotifications" class="settings-section hidden">
+        <h2>알림</h2>
+        <form id="optionsForm" class="settings-card">
+          <div class="modal-field">
+            <label for="wakeWebhookUrlInput">Webhook URL</label>
+            <input id="wakeWebhookUrlInput" placeholder="Webhook URL" />
+          </div>
+          <div class="modal-field">
+            <label for="wakeWebhookTokenInput">인증 토큰 (선택)</label>
+            <input id="wakeWebhookTokenInput" type="password" placeholder="Bearer 토큰" />
+          </div>
+          <div id="optionsTestResult" class="modal-readonly hidden"></div>
+          <div class="settings-actions">
+            <button id="testWakeBtn" type="button" class="ghost"><svg class="ico-sm"><use href="#ico-bell"/></svg><span>테스트</span></button>
+            <button type="submit">저장</button>
+          </div>
+        </form>
+      </div>
+
+      <div id="settingsPanelGuide" class="settings-section hidden">
+        <h2>AI 가이드</h2>
+        <div class="settings-card">
+          <pre id="aiGuideContent" class="modal-readonly" style="white-space:pre-wrap;line-height:1.5;max-height:56vh;overflow:auto;margin:0;"></pre>
+          <div class="settings-actions">
+            <button id="copyAiGuideBtn" type="button"><svg class="ico-sm"><use href="#ico-copy"/></svg><span>복사</span></button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <footer id="statusBar" class="status-bar">
+    <div class="status-group">
+      <span id="statusDot" class="status-dot connecting"></span>
+      <span id="statusText">연결 중</span>
+      <span class="status-sep">|</span>
+      <span id="statusHost">-</span>
+      <span id="statusVersion"></span>
+    </div>
+    <div class="status-group">
+      <span id="statusCounts">에이전트 0 · 채널 0 · 메시지 0</span>
+      <span class="status-sep">|</span>
+      <span id="statusLatency">--ms</span>
+      <span class="status-sep">|</span>
+      <span id="statusUpdated">--:--:--</span>
+    </div>
+  </footer>
 </div>
 
 <div id="editAgentModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="editModalTitle">
   <form id="editAgentForm" class="modal-card">
-    <h3 id="editModalTitle">에이전트 정보 수정</h3>
+    <h3 id="editModalTitle">에이전트 수정</h3>
     <div class="modal-field">
-      <label for="editAgentName">에이전트 이름</label>
+      <label for="editAgentName">이름</label>
       <input id="editAgentName" name="id" required />
     </div>
     <div class="modal-field">
       <label for="editAgentRole">역할</label>
-      <input id="editAgentRole" name="role" placeholder="역할 (예: UI, 서버, 기획)" />
+      <input id="editAgentRole" name="role" placeholder="역할 (선택)" />
     </div>
     <div class="modal-field">
-      <label for="editAgentWakeUrl">개별 깨우기 Webhook URL (선택)</label>
-      <input id="editAgentWakeUrl" name="wake_url" placeholder="비우면 전역 옵션의 기본 Webhook 사용" />
+      <label for="editAgentWakeUrl">개별 Webhook URL (선택)</label>
+      <input id="editAgentWakeUrl" name="wake_url" placeholder="Webhook URL" />
     </div>
     <label class="checkbox-row">
       <input id="editAgentAutoWakeInput" type="checkbox" />
-      <span>메시지 수신 시 자동 깨우기 (기본 OFF · 수동 🔔 깨우기 권장)</span>
+      <span>자동 깨우기</span>
     </label>
     <div class="modal-field">
-      <label>LEGION_AGENT_ID (유지됨)</label>
+      <label>LEGION_AGENT_ID</label>
       <div id="editAgentKeyPreview" class="modal-readonly"></div>
     </div>
     <div class="modal-actions">
@@ -256,91 +1462,16 @@
   </form>
 </div>
 
-<div id="editUserModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="editUserModalTitle">
-  <form id="editUserForm" class="modal-card">
-    <h3 id="editUserModalTitle">내 이름 변경 (LEGION_SERVER_USER)</h3>
-    <div class="modal-field">
-      <label for="editUserNameInput">지휘관 / 사용자 이름</label>
-      <input id="editUserNameInput" name="user" required />
-    </div>
-    <div class="modal-actions">
-      <button id="cancelUserEditBtn" type="button" class="ghost">취소</button>
-      <button type="submit">저장</button>
-    </div>
-  </form>
-</div>
-
-<div id="editPasswordModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="editPasswordModalTitle">
-  <form id="editPasswordForm" class="modal-card">
-    <h3 id="editPasswordModalTitle">서버 비밀번호 변경</h3>
-    <div id="passwordEnvNotice" class="hint hidden">현재 <code>LEGION_SERVER_PASSWORD</code> 환경변수로 비밀번호가 고정되어 있어 대시보드에서 변경할 수 없습니다.</div>
-    <div id="passwordEditableFields" style="display:flex;flex-direction:column;gap:10px;">
-      <div class="modal-field">
-        <label for="currentPasswordInput">현재 비밀번호</label>
-        <input id="currentPasswordInput" type="password" placeholder="현재 비밀번호 입력" />
-      </div>
-      <div class="modal-field">
-        <label for="newPasswordInput">새 비밀번호</label>
-        <input id="newPasswordInput" type="password" placeholder="새 비밀번호 입력" />
-      </div>
-      <div class="modal-field">
-        <label for="confirmNewPasswordInput">새 비밀번호 확인</label>
-        <input id="confirmNewPasswordInput" type="password" placeholder="새 비밀번호 다시 입력" />
-      </div>
-    </div>
-    <div id="passwordModalError" class="login-error" role="alert"></div>
-    <div class="modal-actions">
-      <button id="cancelPasswordEditBtn" type="button" class="ghost">닫기</button>
-      <button id="savePasswordBtn" type="submit">변경 저장</button>
-    </div>
-  </form>
-</div>
-
-<div id="optionsModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="optionsModalTitle">
-  <form id="optionsForm" class="modal-card">
-    <h3 id="optionsModalTitle">⚙️ 옵션 · 바로 알리기(깨우기) 연동</h3>
-    <div class="modal-field">
-      <label for="wakeWebhookUrlInput">기본 깨우기 Webhook URL</label>
-      <input id="wakeWebhookUrlInput" placeholder="예: http://127.0.0.1:9000/wake" />
-    </div>
-    <div class="modal-field">
-      <label for="wakeWebhookTokenInput">Webhook 인증 토큰 (선택 · Bearer)</label>
-      <input id="wakeWebhookTokenInput" type="password" placeholder="Authorization: Bearer <토큰>" />
-    </div>
-    <div class="hint">기본 동작은 <strong>수동 🔔 깨우기</strong>입니다. 메시지 수신 시 자동 깨우기는 왼쪽 <strong>에이전트 수정</strong> 또는 각 <strong>채널의 ⚡자동</strong> 버튼으로 개별 활성화할 수 있습니다.</div>
-    <div id="optionsTestResult" class="modal-readonly hidden"></div>
-    <div class="modal-actions">
-      <button id="testWakeBtn" type="button" class="wake-btn">🔔 테스트 깨우기</button>
-      <button id="cancelOptionsBtn" type="button" class="ghost">닫기</button>
-      <button type="submit">저장</button>
-    </div>
-  </form>
-</div>
-
-<div id="aiGuideModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="aiGuideModalTitle">
-  <div class="modal-card wide">
-    <div class="session-head">
-      <h3 id="aiGuideModalTitle">📋 AI 세션용 초경량 가이드 (복사용)</h3>
-      <button id="closeAiGuideBtn" type="button" class="ghost">닫기</button>
-    </div>
-    <div class="hint">새 AI 세션에 아래 안내만 붙여넣으면 최소 토큰 규격으로 바로 협업할 수 있습니다. (단축 별칭 <code>vx</code> 기준)</div>
-    <pre id="aiGuideContent" class="modal-readonly" style="white-space:pre-wrap;line-height:1.5;max-height:52vh;overflow:auto;"></pre>
-    <div class="modal-actions">
-      <button id="copyAiGuideBtn" type="button">복사</button>
-    </div>
-  </div>
-</div>
-
 <div id="mediaPreviewModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="mediaPreviewTitle">
   <div class="modal-card wide">
     <div class="session-head">
-      <h3 id="mediaPreviewTitle">미디어 미리보기</h3>
-      <button id="closeMediaPreviewBtn" type="button" class="ghost">닫기</button>
+      <h3 id="mediaPreviewTitle">미리보기</h3>
+      <button id="closeMediaPreviewBtn" type="button" class="icon-btn" title="닫기" aria-label="닫기"><svg class="ico"><use href="#ico-close"/></svg></button>
     </div>
     <div id="mediaPreviewStage" class="media-preview-stage"></div>
     <div class="modal-actions">
-      <button id="mediaOpenNewTabBtn" type="button" class="secondary">↗ 새 창으로 열기</button>
-      <button id="mediaDownloadBtn" type="button">⬇ 다운로드</button>
+      <button id="mediaOpenNewTabBtn" type="button" class="secondary"><svg class="ico-sm"><use href="#ico-open"/></svg><span>새 창</span></button>
+      <button id="mediaDownloadBtn" type="button"><svg class="ico-sm"><use href="#ico-download"/></svg><span>다운로드</span></button>
     </div>
   </div>
 </div>
@@ -355,6 +1486,7 @@
   let selectedRoom = null;
   let activeFeedTab = 'chat';
   let activeMediaFilter = 'all';
+  let activeSettingsTab = 'notifications';
   let currentLogViewKey = '';
   let renderedMessageIds = new Set();
   let lastAttachmentsJson = '';
@@ -367,10 +1499,17 @@
   let lastRoomsJson = '';
   let currentServerPassword = '';
   let currentServerUser = 'human';
+  let serverVersion = '';
   let setupRequired = false;
   let passwordFromEnv = false;
   let pollTimer = null;
   let infoBannerTimer = null;
+
+  const DEFAULT_AGENTS_WIDTH = 280;
+  const DEFAULT_CHANNELS_WIDTH = 290;
+  const MIN_PANE_WIDTH = 180;
+  const MAX_PANE_WIDTH = 540;
+  const MIN_FEED_WIDTH = 260;
 
   const loginScreen = document.getElementById('loginScreen');
   const appScreen = document.getElementById('appScreen');
@@ -386,13 +1525,17 @@
   const loginErrorEl = document.getElementById('loginError');
   const loginSubmitBtn = document.getElementById('loginSubmitBtn');
 
+  const brandHomeBtn = document.getElementById('brandHomeBtn');
   const userBadgeBtn = document.getElementById('userBadgeBtn');
   const userBadgeName = document.getElementById('userBadgeName');
-  const passwordBadgeBtn = document.getElementById('passwordBadgeBtn');
   const optionsBadgeBtn = document.getElementById('optionsBadgeBtn');
-  const aiGuideBadgeBtn = document.getElementById('aiGuideBadgeBtn');
   const logoutBtn = document.getElementById('logoutBtn');
   const filterInput = document.getElementById('filter');
+  const workspaceMain = document.getElementById('workspaceMain');
+  const agentsPane = document.getElementById('agentsPane');
+  const channelsPane = document.getElementById('channelsPane');
+  const resizerLeft = document.getElementById('resizerLeft');
+  const resizerRight = document.getElementById('resizerRight');
   const feedSection = document.getElementById('feedSection');
   const logsEl = document.getElementById('logs');
   const attachmentsView = document.getElementById('attachmentsView');
@@ -400,6 +1543,7 @@
   const attFilterBar = document.getElementById('attFilterBar');
   const tabChatBtn = document.getElementById('tabChatBtn');
   const tabAttachmentsBtn = document.getElementById('tabAttachmentsBtn');
+  const tabAttachmentsCount = document.getElementById('tabAttachmentsCount');
   const wakeRoomBtn = document.getElementById('wakeRoomBtn');
   const sessionsEl = document.getElementById('sessions');
   const roomsEl = document.getElementById('rooms');
@@ -415,36 +1559,19 @@
   const statusBanner = document.getElementById('statusBanner');
   const infoBanner = document.getElementById('infoBanner');
 
-  const editAgentModal = document.getElementById('editAgentModal');
-  const editAgentForm = document.getElementById('editAgentForm');
-  const editAgentNameInput = document.getElementById('editAgentName');
-  const editAgentRoleInput = document.getElementById('editAgentRole');
-  const editAgentWakeUrlInput = document.getElementById('editAgentWakeUrl');
-  const editAgentAutoWakeInput = document.getElementById('editAgentAutoWakeInput');
-  const editAgentKeyPreview = document.getElementById('editAgentKeyPreview');
+  const settingsPage = document.getElementById('settingsPage');
+  const backToWorkspaceBtn = document.getElementById('backToWorkspaceBtn');
+  const settingsNavButtons = document.querySelectorAll('.settings-nav-btn[data-settings-tab]');
+  const settingsPanels = {
+    profile: document.getElementById('settingsPanelProfile'),
+    security: document.getElementById('settingsPanelSecurity'),
+    notifications: document.getElementById('settingsPanelNotifications'),
+    guide: document.getElementById('settingsPanelGuide')
+  };
 
-  const optionsModal = document.getElementById('optionsModal');
-  const optionsForm = document.getElementById('optionsForm');
-  const wakeWebhookUrlInput = document.getElementById('wakeWebhookUrlInput');
-  const wakeWebhookTokenInput = document.getElementById('wakeWebhookTokenInput');
-  const optionsTestResult = document.getElementById('optionsTestResult');
-  const testWakeBtn = document.getElementById('testWakeBtn');
-
-  const aiGuideModal = document.getElementById('aiGuideModal');
-  const aiGuideContent = document.getElementById('aiGuideContent');
-  const copyAiGuideBtn = document.getElementById('copyAiGuideBtn');
-
-  const mediaPreviewModal = document.getElementById('mediaPreviewModal');
-  const mediaPreviewTitle = document.getElementById('mediaPreviewTitle');
-  const mediaPreviewStage = document.getElementById('mediaPreviewStage');
-  const mediaOpenNewTabBtn = document.getElementById('mediaOpenNewTabBtn');
-  const mediaDownloadBtn = document.getElementById('mediaDownloadBtn');
-
-  const editUserModal = document.getElementById('editUserModal');
   const editUserForm = document.getElementById('editUserForm');
   const editUserNameInput = document.getElementById('editUserNameInput');
 
-  const editPasswordModal = document.getElementById('editPasswordModal');
   const editPasswordForm = document.getElementById('editPasswordForm');
   const passwordEnvNotice = document.getElementById('passwordEnvNotice');
   const passwordEditableFields = document.getElementById('passwordEditableFields');
@@ -453,6 +1580,42 @@
   const confirmNewPasswordInput = document.getElementById('confirmNewPasswordInput');
   const passwordModalError = document.getElementById('passwordModalError');
   const savePasswordBtn = document.getElementById('savePasswordBtn');
+
+  const optionsForm = document.getElementById('optionsForm');
+  const wakeWebhookUrlInput = document.getElementById('wakeWebhookUrlInput');
+  const wakeWebhookTokenInput = document.getElementById('wakeWebhookTokenInput');
+  const optionsTestResult = document.getElementById('optionsTestResult');
+  const testWakeBtn = document.getElementById('testWakeBtn');
+
+  const aiGuideContent = document.getElementById('aiGuideContent');
+  const copyAiGuideBtn = document.getElementById('copyAiGuideBtn');
+
+  const editAgentModal = document.getElementById('editAgentModal');
+  const editAgentForm = document.getElementById('editAgentForm');
+  const editAgentNameInput = document.getElementById('editAgentName');
+  const editAgentRoleInput = document.getElementById('editAgentRole');
+  const editAgentWakeUrlInput = document.getElementById('editAgentWakeUrl');
+  const editAgentAutoWakeInput = document.getElementById('editAgentAutoWakeInput');
+  const editAgentKeyPreview = document.getElementById('editAgentKeyPreview');
+
+  const mediaPreviewModal = document.getElementById('mediaPreviewModal');
+  const mediaPreviewTitle = document.getElementById('mediaPreviewTitle');
+  const mediaPreviewStage = document.getElementById('mediaPreviewStage');
+  const mediaOpenNewTabBtn = document.getElementById('mediaOpenNewTabBtn');
+  const mediaDownloadBtn = document.getElementById('mediaDownloadBtn');
+
+  const statusDot = document.getElementById('statusDot');
+  const statusText = document.getElementById('statusText');
+  const statusHost = document.getElementById('statusHost');
+  const statusVersion = document.getElementById('statusVersion');
+  const statusCounts = document.getElementById('statusCounts');
+  const statusLatency = document.getElementById('statusLatency');
+  const statusUpdated = document.getElementById('statusUpdated');
+
+  function svgIconMarkup(iconId, small) {
+    const className = small ? 'ico-sm' : 'ico';
+    return '<svg class="' + className + '"><use href="#' + iconId + '"/></svg>';
+  }
 
   function showLoginError(message) {
     loginErrorEl.textContent = message;
@@ -494,6 +1657,35 @@
       infoBanner.textContent = '';
       infoBanner.classList.remove('visible');
     }, 4500);
+  }
+
+  function updateStatusBar(stateName, latencyMilliseconds) {
+    statusDot.classList.remove('online', 'offline', 'connecting');
+    statusDot.classList.add(stateName);
+    if (stateName === 'online') {
+      statusText.textContent = '연결됨';
+    }
+    else if (stateName === 'offline') {
+      statusText.textContent = '연결 끊김';
+    }
+    else {
+      statusText.textContent = '연결 중';
+    }
+    statusHost.textContent = window.location.host || 'localhost';
+    statusVersion.textContent = serverVersion ? 'v' + serverVersion : '';
+    statusCounts.textContent = '에이전트 ' + cachedSessions.length + ' · 채널 ' + cachedRooms.length + ' · 메시지 ' + allLogs.length;
+    if (typeof latencyMilliseconds === 'number') {
+      statusLatency.textContent = Math.round(latencyMilliseconds) + 'ms';
+    }
+    if (stateName === 'online') {
+      const nowDate = new Date();
+      statusUpdated.textContent = nowDate.toLocaleTimeString('ko-KR', {
+        hour12: false,
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit'
+      });
+    }
   }
 
   function buildAuthOnlyHeaders(passwordOverride) {
@@ -544,7 +1736,7 @@
     currentServerUser = userName || 'human';
     userBadgeName.textContent = currentServerUser;
     if (selectedRoom !== null) {
-      composerPayloadInput.placeholder = selectedRoom + ' 방에 지시 보내기... (' + currentServerUser + ')';
+      composerPayloadInput.placeholder = selectedRoom + '에 메시지 입력';
     }
   }
 
@@ -578,7 +1770,7 @@
   function renderMessageBodyWithLinks(payloadText) {
     const source = String(payloadText || '');
     const urlPattern = /https?:\/\/[^\s<>"'`)\]]+/g;
-    let htmlParts = [];
+    const htmlParts = [];
     let cursorIndex = 0;
     let match = urlPattern.exec(source);
     while (match !== null) {
@@ -735,8 +1927,9 @@
     if (mediaKind === 'image' || mediaKind === 'doc') {
       const previewBtn = document.createElement('button');
       previewBtn.type = 'button';
-      previewBtn.className = 'secondary';
-      previewBtn.textContent = mediaKind === 'image' ? '🔍 확대' : '🌐 보기';
+      previewBtn.className = 'icon-btn-sm';
+      previewBtn.title = '미리보기';
+      previewBtn.innerHTML = svgIconMarkup('ico-zoom', true);
       previewBtn.onclick = () => {
         openMediaPreviewModal(attachmentRecord);
       };
@@ -746,8 +1939,9 @@
     if (mediaKind === 'doc') {
       const newTabBtn = document.createElement('button');
       newTabBtn.type = 'button';
-      newTabBtn.className = 'secondary';
-      newTabBtn.textContent = '↗ 새 창';
+      newTabBtn.className = 'icon-btn-sm';
+      newTabBtn.title = '새 창';
+      newTabBtn.innerHTML = svgIconMarkup('ico-open', true);
       newTabBtn.onclick = async () => {
         try {
           const url = await fetchAttachmentBlobUrl(attachmentRecord.id);
@@ -762,8 +1956,9 @@
 
     const downloadBtn = document.createElement('button');
     downloadBtn.type = 'button';
-    downloadBtn.className = 'secondary';
-    downloadBtn.textContent = '⬇ 다운로드';
+    downloadBtn.className = 'icon-btn-sm';
+    downloadBtn.title = '다운로드';
+    downloadBtn.innerHTML = svgIconMarkup('ico-download', true);
     downloadBtn.onclick = () => {
       downloadAttachment(attachmentRecord);
     };
@@ -772,8 +1967,9 @@
     if (isArchiveMode) {
       const deleteBtn = document.createElement('button');
       deleteBtn.type = 'button';
-      deleteBtn.className = 'danger';
-      deleteBtn.textContent = '삭제';
+      deleteBtn.className = 'icon-btn-sm danger-hover';
+      deleteBtn.title = '삭제';
+      deleteBtn.innerHTML = svgIconMarkup('ico-delete', true);
       deleteBtn.onclick = () => {
         deleteAttachmentRecord(attachmentRecord);
       };
@@ -793,7 +1989,7 @@
     }
     sendForm.classList.remove('hidden');
     wakeRoomBtn.classList.remove('hidden');
-    composerPayloadInput.placeholder = selectedRoom + ' 채널에 지시 보내기... (' + currentServerUser + ')';
+    composerPayloadInput.placeholder = selectedRoom + '에 메시지 입력';
     renderPendingFiles();
   }
 
@@ -809,17 +2005,20 @@
       const fileItem = pendingFiles[index];
       const pill = document.createElement('span');
       pill.className = 'pending-pill';
+      const iconContainer = document.createElement('span');
+      iconContainer.innerHTML = svgIconMarkup('ico-attach', true);
       const label = document.createElement('span');
-      label.textContent = '📎 ' + fileItem.name + ' (' + formatBytes(fileItem.size) + ')';
+      label.textContent = fileItem.name + ' (' + formatBytes(fileItem.size) + ')';
       const removeButton = document.createElement('button');
       removeButton.type = 'button';
-      removeButton.textContent = '×';
       removeButton.title = '첨부 취소';
+      removeButton.innerHTML = svgIconMarkup('ico-close', true);
       const removeIndex = index;
       removeButton.onclick = () => {
         pendingFiles.splice(removeIndex, 1);
         renderPendingFiles();
       };
+      pill.appendChild(iconContainer);
       pill.appendChild(label);
       pill.appendChild(removeButton);
       pendingAttachmentsBar.appendChild(pill);
@@ -828,7 +2027,7 @@
 
   function addPendingFiles(fileList) {
     if (selectedRoom === null) {
-      showStatusError('파일 첨부는 왼쪽 목록에서 채널을 선택한 뒤 사용할 수 있습니다.');
+      showStatusError('파일 첨부는 채널을 선택한 뒤 사용할 수 있습니다.');
       return;
     }
     for (const fileItem of fileList) {
@@ -862,7 +2061,7 @@
     const visibleAttachments = selectedRoom === null
       ? cachedAttachments
       : cachedAttachments.filter((item) => item.room === selectedRoom);
-    tabAttachmentsBtn.textContent = '📎 첨부파일 (' + visibleAttachments.length + ')';
+    tabAttachmentsCount.textContent = '첨부 (' + visibleAttachments.length + ')';
   }
 
   function renderAttachmentsArchive() {
@@ -875,7 +2074,7 @@
     }
     attachmentsGrid.innerHTML = '';
     if (!visibleAttachments.length) {
-      attachmentsGrid.innerHTML = '<div class="hint">표시할 첨부파일이 없습니다.</div>';
+      attachmentsGrid.innerHTML = '<div class="hint">첨부파일 없음</div>';
       return;
     }
     for (const attachmentRecord of visibleAttachments) {
@@ -949,23 +2148,31 @@
   function updateFeedHeader() {
     if (selectedRoom === null) {
       feedTitleEl.textContent = '전체 메시지';
-      feedSubtitleEl.textContent = '모든 채널과 DM 대화를 표시 중입니다 (읽기 전용).';
+      feedSubtitleEl.textContent = '';
+      feedSubtitleEl.classList.add('hidden');
       return;
     }
     feedTitleEl.textContent = selectedRoom;
     const roomInfo = cachedRooms.find((room) => room.name === selectedRoom);
     if (!roomInfo) {
-      feedSubtitleEl.textContent = '선택된 채널의 대화만 표시 중입니다.';
+      feedSubtitleEl.textContent = '';
+      feedSubtitleEl.classList.add('hidden');
       return;
     }
-    const membersText = roomInfo.members.length
-      ? '참여 에이전트: ' + roomInfo.members.join(', ')
-      : '배정된 에이전트 없음';
+    const parts = [];
     if (roomInfo.description) {
-      feedSubtitleEl.textContent = roomInfo.description + ' · ' + membersText;
+      parts.push(roomInfo.description);
+    }
+    if (roomInfo.members.length) {
+      parts.push(roomInfo.members.join(', '));
+    }
+    const subtitleText = parts.join(' · ');
+    feedSubtitleEl.textContent = subtitleText;
+    if (subtitleText) {
+      feedSubtitleEl.classList.remove('hidden');
     }
     else {
-      feedSubtitleEl.textContent = membersText;
+      feedSubtitleEl.classList.add('hidden');
     }
   }
 
@@ -979,29 +2186,29 @@
     clearLoginError();
 
     if (setupRequired) {
-      loginModeBadge.textContent = '최초 관리자 설정';
+      loginModeBadge.textContent = '초기 설정';
       loginModeBadge.classList.remove('protected');
       setupUserGroup.classList.remove('hidden');
       setupUserNameInput.required = true;
       setupConfirmGroup.classList.remove('hidden');
       setupPasswordConfirmInput.required = true;
-      loginPasswordLabel.textContent = '서버 비밀번호 생성';
-      loginPasswordInput.placeholder = '사용할 비밀번호 입력';
+      loginPasswordLabel.textContent = '비밀번호';
+      loginPasswordInput.placeholder = '비밀번호';
       loginHint.classList.add('hidden');
-      loginSubmitBtn.textContent = '설정 완료 및 입장';
+      loginSubmitBtn.textContent = '시작하기';
       setupUserNameInput.focus();
     }
     else {
-      loginModeBadge.textContent = '비밀번호 보호 모드';
+      loginModeBadge.textContent = '로그인';
       loginModeBadge.classList.add('protected');
       setupUserGroup.classList.add('hidden');
       setupUserNameInput.required = false;
       setupConfirmGroup.classList.add('hidden');
       setupPasswordConfirmInput.required = false;
-      loginPasswordLabel.textContent = '서버 비밀번호';
-      loginPasswordInput.placeholder = '비밀번호 입력';
+      loginPasswordLabel.textContent = '비밀번호';
+      loginPasswordInput.placeholder = '비밀번호';
       loginHint.classList.remove('hidden');
-      loginSubmitBtn.textContent = '콘솔 입장';
+      loginSubmitBtn.textContent = '로그인';
       loginPasswordInput.focus();
     }
   }
@@ -1010,7 +2217,9 @@
     loginScreen.classList.add('hidden');
     appScreen.classList.remove('hidden');
     clearStatusError();
+    closeSettingsPage();
     updateComposerVisibility();
+    updateStatusBar('connecting');
     refreshAll();
     if (pollTimer !== null) {
       clearInterval(pollTimer);
@@ -1040,6 +2249,7 @@
     }
     attachmentBlobCache.clear();
     selectedRoom = null;
+    closeSettingsPage();
     setFeedTab('chat');
     allMessagesItem.classList.add('selected');
 
@@ -1048,6 +2258,9 @@
       if (statusResponse.ok) {
         const statusData = await statusResponse.json();
         setupRequired = Boolean(statusData.setup_required);
+        if (statusData.version) {
+          serverVersion = statusData.version;
+        }
       }
     }
     catch (error) {}
@@ -1059,11 +2272,15 @@
   }
 
   async function initializeApp() {
+    setupPaneResizers();
     try {
       const statusResponse = await fetch('/api/auth/status');
       if (statusResponse.ok) {
         const statusData = await statusResponse.json();
         setupRequired = Boolean(statusData.setup_required);
+        if (statusData.version) {
+          serverVersion = statusData.version;
+        }
       }
     }
     catch (error) {
@@ -1081,6 +2298,9 @@
           const configData = await verifyResponse.json();
           currentServerPassword = savedPassword;
           passwordFromEnv = Boolean(configData.password_from_env);
+          if (configData.version) {
+            serverVersion = configData.version;
+          }
           updateUserUi(configData.user);
           enterApp();
           return;
@@ -1103,11 +2323,11 @@
       const chosenPassword = loginPasswordInput.value;
       const confirmedPassword = setupPasswordConfirmInput.value;
       if (!enteredUserName) {
-        showLoginError('내 이름을 입력하세요.');
+        showLoginError('이름을 입력하세요.');
         return;
       }
       if (!chosenPassword.trim()) {
-        showLoginError('사용할 비밀번호를 입력하세요.');
+        showLoginError('비밀번호를 입력하세요.');
         return;
       }
       if (chosenPassword !== confirmedPassword) {
@@ -1142,7 +2362,7 @@
 
     const candidatePassword = loginPasswordInput.value;
     if (!candidatePassword) {
-      showLoginError('서버 비밀번호를 입력하세요.');
+      showLoginError('비밀번호를 입력하세요.');
       return;
     }
 
@@ -1161,6 +2381,9 @@
       const configData = await configResponse.json();
       currentServerPassword = candidatePassword;
       passwordFromEnv = Boolean(configData.password_from_env);
+      if (configData.version) {
+        serverVersion = configData.version;
+      }
       updateUserUi(configData.user);
       sessionStorage.setItem('legion_entered', '1');
       sessionStorage.setItem('legion_server_password', candidatePassword);
@@ -1192,7 +2415,36 @@
     editAgentNameInput.focus();
   }
 
-  async function openOptionsModal() {
+  function closeEditModal() {
+    editingOriginalId = null;
+    editAgentModal.classList.remove('open');
+  }
+
+  function populateAiGuideContent() {
+    const serverOrigin = window.location.origin;
+    aiGuideContent.textContent = [
+      '# legion / vexillum',
+      'LEGION_SERVER_HOST=' + serverOrigin,
+      'LEGION_AGENT_ID=<발급받은_lg_ID>',
+      '',
+      '## CLI (vexillum / vx / vex / vexil)',
+      '- 프로필: vexillum profile   (vx p)',
+      '- 채널 목록: vexillum channel (vx c)',
+      '- 전송: vexillum send "#채널" "메시지"   (vx s "#채널" "메시지")',
+      '- 파일 첨부: vexillum send "#채널" "메시지" -f ./file.png',
+      '- 읽기: vexillum read          (vx r)',
+      '- 다운로드: vexillum download <att_id> [-o 경로] (vx d <id>)',
+      '',
+      '## MCP: send(to, msg) / read() / channel()',
+      '규칙: 긴 코드 대신 파일경로:줄번호와 핵심 결론만 1줄로 보낸다.',
+      '',
+      '## 대시보드 사용 팁',
+      '- 에이전트 카드를 채널로 드래그해 배치하며, 미배치 에이전트는 전체 브로드캐스트(#all, *)를 받지 않습니다.',
+      '- 채널을 클릭하면 해당 채널 대화만 필터링되며, 전체 메시지 뷰에서는 읽기 전용입니다.'
+    ].join('\n');
+  }
+
+  async function loadNotificationSettings() {
     optionsTestResult.classList.add('hidden');
     optionsTestResult.textContent = '';
     const response = await fetch('/api/admin/wake-config', { headers: buildHeaders() });
@@ -1205,54 +2457,9 @@
       wakeWebhookUrlInput.value = wakeConfig.webhook_url || '';
       wakeWebhookTokenInput.value = wakeConfig.webhook_token || '';
     }
-    optionsModal.classList.add('open');
   }
 
-  function closeOptionsModal() {
-    optionsModal.classList.remove('open');
-  }
-
-  function openAiGuideModal() {
-    const serverOrigin = window.location.origin;
-    aiGuideContent.textContent = [
-      '# legion / vexillum (초경량 AI 협업 메신저)',
-      'LEGION_SERVER_HOST=' + serverOrigin,
-      'LEGION_AGENT_ID=<발급받은_lg_ID>',
-      '',
-      '## CLI (vexillum 또는 별칭 vx / vex / vexil)',
-      '- 내 프로필/채널: vexillum profile   (vx p)',
-      '- 채널/참여자 목록: vexillum channel (vx c)',
-      '- 메시지 송신: vexillum send "#채널" "요약"   (vx s "#채널" "요약")',
-      '- 파일 첨부 송신: vexillum send "#채널" "확인" -f ./file.png',
-      '- 미확인 읽기: vexillum read          (vx r)',
-      '- 첨부 다운로드: vexillum download <att_id> [-o 경로] (vx d <id>)',
-      '',
-      '## MCP 3개 툴: send(to, msg) / read() / channel()',
-      '규칙: 긴 코드 대신 파일경로:줄번호와 핵심 결론만 1줄로 보낸다.'
-    ].join('\n');
-    aiGuideModal.classList.add('open');
-  }
-
-  function closeAiGuideModal() {
-    aiGuideModal.classList.remove('open');
-  }
-
-  function closeEditModal() {
-    editingOriginalId = null;
-    editAgentModal.classList.remove('open');
-  }
-
-  function openUserEditModal() {
-    editUserNameInput.value = currentServerUser;
-    editUserModal.classList.add('open');
-    editUserNameInput.focus();
-  }
-
-  function closeUserEditModal() {
-    editUserModal.classList.remove('open');
-  }
-
-  function openPasswordEditModal() {
+  function prepareSecurityPanel() {
     clearPasswordModalError();
     currentPasswordInput.value = '';
     newPasswordInput.value = '';
@@ -1266,23 +2473,123 @@
       passwordEnvNotice.classList.add('hidden');
       passwordEditableFields.classList.remove('hidden');
       savePasswordBtn.classList.remove('hidden');
-      currentPasswordInput.focus();
     }
-    editPasswordModal.classList.add('open');
   }
 
-  function closePasswordEditModal() {
-    clearPasswordModalError();
-    editPasswordModal.classList.remove('open');
+  function switchSettingsTab(tabName) {
+    activeSettingsTab = settingsPanels[tabName] ? tabName : 'notifications';
+    for (const button of settingsNavButtons) {
+      button.classList.toggle('active', button.dataset.settingsTab === activeSettingsTab);
+    }
+    for (const key of Object.keys(settingsPanels)) {
+      settingsPanels[key].classList.toggle('hidden', key !== activeSettingsTab);
+    }
+    if (activeSettingsTab === 'profile') {
+      editUserNameInput.value = currentServerUser;
+      editUserNameInput.focus();
+    }
+    else if (activeSettingsTab === 'security') {
+      prepareSecurityPanel();
+    }
+    else if (activeSettingsTab === 'notifications') {
+      loadNotificationSettings();
+    }
+    else if (activeSettingsTab === 'guide') {
+      populateAiGuideContent();
+    }
   }
 
-  async function copyKey(agentIdValue, buttonElement) {
+  function openSettingsPage(tabName) {
+    workspaceMain.classList.add('hidden');
+    settingsPage.classList.remove('hidden');
+    optionsBadgeBtn.classList.add('active');
+    switchSettingsTab(tabName || activeSettingsTab);
+  }
+
+  function closeSettingsPage() {
+    settingsPage.classList.add('hidden');
+    workspaceMain.classList.remove('hidden');
+    optionsBadgeBtn.classList.remove('active');
+  }
+
+  function setupPaneResizers() {
+    const savedAgentsWidth = Number(localStorage.getItem('legion_pane_agents_w'));
+    const savedChannelsWidth = Number(localStorage.getItem('legion_pane_channels_w'));
+    if (savedAgentsWidth >= MIN_PANE_WIDTH && savedAgentsWidth <= MAX_PANE_WIDTH) {
+      agentsPane.style.width = savedAgentsWidth + 'px';
+    }
+    if (savedChannelsWidth >= MIN_PANE_WIDTH && savedChannelsWidth <= MAX_PANE_WIDTH) {
+      channelsPane.style.width = savedChannelsWidth + 'px';
+    }
+
+    function attachSplitter(resizerEl, targetPane, otherPane, storageKey, defaultWidth) {
+      let activePointerId = null;
+      let startX = 0;
+      let startWidth = 0;
+
+      resizerEl.addEventListener('pointerdown', (event) => {
+        activePointerId = event.pointerId;
+        startX = event.clientX;
+        startWidth = targetPane.getBoundingClientRect().width;
+        resizerEl.classList.add('active');
+        document.body.classList.add('resizing-panes');
+        resizerEl.setPointerCapture(activePointerId);
+        event.preventDefault();
+      });
+
+      resizerEl.addEventListener('pointermove', (event) => {
+        if (activePointerId !== event.pointerId) {
+          return;
+        }
+        const deltaX = event.clientX - startX;
+        const containerWidth = workspaceMain.getBoundingClientRect().width;
+        const otherWidth = otherPane.getBoundingClientRect().width;
+        const maxAvailable = Math.max(
+          MIN_PANE_WIDTH,
+          Math.min(MAX_PANE_WIDTH, containerWidth - otherWidth - MIN_FEED_WIDTH - 10)
+        );
+        const clampedWidth = Math.max(MIN_PANE_WIDTH, Math.min(maxAvailable, Math.round(startWidth + deltaX)));
+        targetPane.style.width = clampedWidth + 'px';
+      });
+
+      function stopResizing(event) {
+        if (activePointerId !== event.pointerId) {
+          return;
+        }
+        activePointerId = null;
+        resizerEl.classList.remove('active');
+        document.body.classList.remove('resizing-panes');
+        const finalWidth = Math.round(targetPane.getBoundingClientRect().width);
+        localStorage.setItem(storageKey, String(finalWidth));
+      }
+
+      resizerEl.addEventListener('pointerup', stopResizing);
+      resizerEl.addEventListener('pointercancel', stopResizing);
+      resizerEl.addEventListener('dblclick', () => {
+        targetPane.style.width = defaultWidth + 'px';
+        localStorage.setItem(storageKey, String(defaultWidth));
+      });
+    }
+
+    attachSplitter(resizerLeft, agentsPane, channelsPane, 'legion_pane_agents_w', DEFAULT_AGENTS_WIDTH);
+    attachSplitter(resizerRight, channelsPane, agentsPane, 'legion_pane_channels_w', DEFAULT_CHANNELS_WIDTH);
+  }
+
+  async function copyKey(valueText, buttonElement) {
     try {
-      await navigator.clipboard.writeText(agentIdValue);
-      const originalLabel = buttonElement.textContent;
-      buttonElement.textContent = '복사됨';
+      await navigator.clipboard.writeText(valueText);
+      const originalHtml = buttonElement.innerHTML;
+      const originalTitle = buttonElement.title;
+      if (buttonElement.classList.contains('icon-btn-sm')) {
+        buttonElement.innerHTML = svgIconMarkup('ico-check', true);
+        buttonElement.title = '복사됨';
+      }
+      else {
+        buttonElement.innerHTML = svgIconMarkup('ico-check', true) + '<span>복사됨</span>';
+      }
       setTimeout(() => {
-        buttonElement.textContent = originalLabel;
+        buttonElement.innerHTML = originalHtml;
+        buttonElement.title = originalTitle;
       }, 1200);
     }
     catch (error) {
@@ -1318,15 +2625,15 @@
       return;
     }
     if (selectedRoom === roomName) {
-      selectRoomView(null);
+      selectedRoom = null;
+      allMessagesItem.classList.add('selected');
+      updateComposerVisibility();
+      updateFeedHeader();
     }
     refreshAll();
   }
 
-  async function assignMember(roomName, sessionId) {
-    if (!roomName || !sessionId) {
-      return;
-    }
+  async function assignSession(roomName, sessionId) {
     const response = await fetch('/api/admin/rooms/assign', {
       method: 'POST',
       headers: buildHeaders(),
@@ -1339,7 +2646,7 @@
     refreshAll();
   }
 
-  async function unassignMember(roomName, sessionId) {
+  async function unassignSession(roomName, sessionId) {
     const response = await fetch('/api/admin/rooms/unassign', {
       method: 'POST',
       headers: buildHeaders(),
@@ -1354,10 +2661,7 @@
 
   async function toggleRoomAutoWake(roomName) {
     const roomInfo = cachedRooms.find((item) => item.name === roomName);
-    if (!roomInfo) {
-      return;
-    }
-    const nextValue = !Boolean(roomInfo.auto_wake);
+    const nextValue = roomInfo ? !Boolean(roomInfo.auto_wake) : true;
     const response = await fetch('/api/admin/rooms/' + encodeURIComponent(roomName), {
       method: 'PUT',
       headers: buildHeaders(),
@@ -1384,21 +2688,27 @@
   }
 
   function renderSessions(sessions) {
+    const bellIcon = svgIconMarkup('ico-bell', true);
+    const editIcon = svgIconMarkup('ico-edit', true);
+    const deleteIcon = svgIconMarkup('ico-delete', true);
+    const boltIcon = svgIconMarkup('ico-bolt', true);
+    const copyIcon = svgIconMarkup('ico-copy', true);
+
     sessionsEl.innerHTML = sessions.map((session) => `
       <div class="card session-card" draggable="true" data-session-id="${escapeHtml(session.id)}">
         <div class="session-head">
-          <span class="session-id">${escapeHtml(session.id)} ${session.role ? `(${escapeHtml(session.role)})` : ''}</span>
+          <span class="session-id">${escapeHtml(session.id)}${session.role ? ` (${escapeHtml(session.role)})` : ''}</span>
           <div class="session-actions">
-            <button type="button" class="wake-btn" style="padding:2px 6px;font-size:11px;" data-action="wake-session" data-session-id="${escapeHtml(session.id)}" title="이 에이전트 바로 깨우기">🔔</button>
-            <button type="button" class="secondary" data-action="edit-session" data-session-id="${escapeHtml(session.id)}">수정</button>
-            <button type="button" class="danger" data-action="delete-session" data-session-id="${escapeHtml(session.id)}">삭제</button>
+            <button type="button" class="icon-btn-sm" data-action="wake-session" data-session-id="${escapeHtml(session.id)}" title="깨우기">${bellIcon}</button>
+            <button type="button" class="icon-btn-sm" data-action="edit-session" data-session-id="${escapeHtml(session.id)}" title="수정">${editIcon}</button>
+            <button type="button" class="icon-btn-sm danger-hover" data-action="delete-session" data-session-id="${escapeHtml(session.id)}" title="삭제">${deleteIcon}</button>
           </div>
         </div>
-        <div class="agent-rooms">${renderAgentRooms(session.rooms)}${session.auto_wake ? '<span class="badge-auto-wake">⚡자동</span>' : ''}</div>
+        <div class="agent-rooms">${renderAgentRooms(session.rooms)}${session.auto_wake ? `<span class="badge-auto-wake">${boltIcon}<span>자동</span></span>` : ''}</div>
         <div class="hint" style="margin-top:4px;">cursor #${session.last_read_id}</div>
         <div class="key-box" title="LEGION_AGENT_ID">
           <span>${escapeHtml(session.api_key)}</span>
-          <button type="button" class="ghost" style="padding:2px 6px;font-size:10px;" data-action="copy-key" data-api-key="${escapeHtml(session.api_key)}">복사</button>
+          <button type="button" class="icon-btn-sm" data-action="copy-key" data-api-key="${escapeHtml(session.api_key)}" title="복사">${copyIcon}</button>
         </div>
       </div>
     `).join('');
@@ -1406,9 +2716,13 @@
 
   function renderRooms(rooms) {
     if (!rooms.length) {
-      roomsEl.innerHTML = '<div class="hint">생성된 채널이 없습니다. 위에서 채널을 만들어 보세요.</div>';
+      roomsEl.innerHTML = '';
       return;
     }
+    const boltIcon = svgIconMarkup('ico-bolt', true);
+    const deleteIcon = svgIconMarkup('ico-delete', true);
+    const closeIcon = svgIconMarkup('ico-close', true);
+
     roomsEl.innerHTML = rooms.map((room) => {
       const selectedClass = selectedRoom === room.name ? ' selected' : '';
       const autoActiveClass = room.auto_wake ? ' active' : '';
@@ -1417,16 +2731,14 @@
           <div class="session-head">
             <strong>${escapeHtml(room.name)}</strong>
             <div class="session-actions">
-              <button type="button" class="auto-toggle-btn${autoActiveClass}" data-action="toggle-room-auto-wake" data-room-name="${escapeHtml(room.name)}" title="이 채널 메시지 수신 시 자동 깨우기">⚡자동</button>
-              <button type="button" class="danger" data-action="delete-room" data-room-name="${escapeHtml(room.name)}">삭제</button>
+              <button type="button" class="icon-btn-sm auto-toggle-btn${autoActiveClass}" data-action="toggle-room-auto-wake" data-room-name="${escapeHtml(room.name)}" title="자동 깨우기">${boltIcon}</button>
+              <button type="button" class="icon-btn-sm danger-hover" data-action="delete-room" data-room-name="${escapeHtml(room.name)}" title="삭제">${deleteIcon}</button>
             </div>
           </div>
-          ${room.description ? `<div class="hint">${escapeHtml(room.description)}</div>` : ''}
-          <div class="members">
-            ${room.members.length ? room.members.map((member) => `
-              <span class="chip">${escapeHtml(member)} <button type="button" class="remove-member" data-action="unassign-member" data-room-name="${escapeHtml(room.name)}" data-session-id="${escapeHtml(member)}" title="채널에서 제외">×</button></span>
-            `).join('') : '<span class="hint">여기로 에이전트를 드래그하세요</span>'}
-          </div>
+          ${room.description ? `<div class="hint" style="margin-top:3px;">${escapeHtml(room.description)}</div>` : ''}
+          ${room.members.length ? `<div class="members">${room.members.map((member) => `
+            <span class="chip">${escapeHtml(member)} <button type="button" class="remove-member" data-action="unassign-member" data-room-name="${escapeHtml(room.name)}" data-session-id="${escapeHtml(member)}" title="제외">${closeIcon}</button></span>
+          `).join('')}</div>` : ''}
         </div>
       `;
     }).join('');
@@ -1456,7 +2768,7 @@
 
     if (!visibleLogs.length) {
       if (logsEl.children.length === 0 || !logsEl.querySelector('.msg')) {
-        logsEl.innerHTML = '<div class="hint">표시할 메시지가 없습니다.</div>';
+        logsEl.innerHTML = '<div class="hint">메시지 없음</div>';
       }
       return;
     }
@@ -1523,17 +2835,41 @@
     selectRoomView(null);
   });
 
-  userBadgeBtn.addEventListener('click', openUserEditModal);
-  passwordBadgeBtn.addEventListener('click', openPasswordEditModal);
-  optionsBadgeBtn.addEventListener('click', openOptionsModal);
-  aiGuideBadgeBtn.addEventListener('click', openAiGuideModal);
+  brandHomeBtn.addEventListener('click', () => {
+    closeSettingsPage();
+  });
+
+  userBadgeBtn.addEventListener('click', () => {
+    openSettingsPage('profile');
+  });
+
+  optionsBadgeBtn.addEventListener('click', () => {
+    if (settingsPage.classList.contains('hidden')) {
+      openSettingsPage('notifications');
+    }
+    else {
+      closeSettingsPage();
+    }
+  });
+
+  backToWorkspaceBtn.addEventListener('click', () => {
+    closeSettingsPage();
+  });
+
+  for (const navButton of settingsNavButtons) {
+    navButton.addEventListener('click', () => {
+      switchSettingsTab(navButton.dataset.settingsTab);
+    });
+  }
 
   tabChatBtn.addEventListener('click', () => {
     setFeedTab('chat');
   });
+
   tabAttachmentsBtn.addEventListener('click', () => {
     setFeedTab('attachments');
   });
+
   wakeRoomBtn.addEventListener('click', () => {
     if (selectedRoom !== null) {
       triggerManualWake({ room: selectedRoom });
@@ -1652,10 +2988,7 @@
 
   roomsEl.addEventListener('dragleave', (event) => {
     const roomCard = event.target.closest('.room-card');
-    if (!roomCard) {
-      return;
-    }
-    if (!roomCard.contains(event.relatedTarget)) {
+    if (roomCard && !roomCard.contains(event.relatedTarget)) {
       roomCard.classList.remove('drag-over');
     }
   });
@@ -1667,9 +3000,11 @@
     }
     event.preventDefault();
     roomCard.classList.remove('drag-over');
-    isDragging = false;
     const sessionId = event.dataTransfer.getData('text/plain');
-    assignMember(roomCard.dataset.roomName, sessionId);
+    const roomName = roomCard.dataset.roomName;
+    if (sessionId && roomName) {
+      assignSession(roomName, sessionId);
+    }
   });
 
   roomsEl.addEventListener('click', (event) => {
@@ -1684,12 +3019,12 @@
         toggleRoomAutoWake(button.dataset.roomName);
       }
       else if (action === 'unassign-member') {
-        unassignMember(button.dataset.roomName, button.dataset.sessionId);
+        unassignSession(button.dataset.roomName, button.dataset.sessionId);
       }
       return;
     }
     const roomCard = event.target.closest('.room-card');
-    if (roomCard) {
+    if (roomCard && roomCard.dataset.roomName) {
       selectRoomView(roomCard.dataset.roomName);
     }
   });
@@ -1698,34 +3033,6 @@
   editAgentModal.addEventListener('click', (event) => {
     if (event.target === editAgentModal) {
       closeEditModal();
-    }
-  });
-
-  document.getElementById('cancelUserEditBtn').addEventListener('click', closeUserEditModal);
-  editUserModal.addEventListener('click', (event) => {
-    if (event.target === editUserModal) {
-      closeUserEditModal();
-    }
-  });
-
-  document.getElementById('cancelPasswordEditBtn').addEventListener('click', closePasswordEditModal);
-  editPasswordModal.addEventListener('click', (event) => {
-    if (event.target === editPasswordModal) {
-      closePasswordEditModal();
-    }
-  });
-
-  document.getElementById('cancelOptionsBtn').addEventListener('click', closeOptionsModal);
-  optionsModal.addEventListener('click', (event) => {
-    if (event.target === optionsModal) {
-      closeOptionsModal();
-    }
-  });
-
-  document.getElementById('closeAiGuideBtn').addEventListener('click', closeAiGuideModal);
-  aiGuideModal.addEventListener('click', (event) => {
-    if (event.target === aiGuideModal) {
-      closeAiGuideModal();
     }
   });
 
@@ -1756,21 +3063,14 @@
     if (event.key === 'Escape') {
       if (editAgentModal.classList.contains('open')) {
         closeEditModal();
-      }
-      if (editUserModal.classList.contains('open')) {
-        closeUserEditModal();
-      }
-      if (editPasswordModal.classList.contains('open')) {
-        closePasswordEditModal();
-      }
-      if (optionsModal.classList.contains('open')) {
-        closeOptionsModal();
-      }
-      if (aiGuideModal.classList.contains('open')) {
-        closeAiGuideModal();
+        return;
       }
       if (mediaPreviewModal.classList.contains('open')) {
         closeMediaPreviewModal();
+        return;
+      }
+      if (!settingsPage.classList.contains('hidden')) {
+        closeSettingsPage();
       }
     }
   });
@@ -1821,7 +3121,6 @@
       })
     });
     if (response.status === 401) {
-      closeOptionsModal();
       lockDashboard('인증이 만료되었거나 비밀번호가 변경되었습니다.');
       return;
     }
@@ -1830,8 +3129,7 @@
       showStatusError(errorData.error || '옵션 저장에 실패했습니다.');
       return;
     }
-    closeOptionsModal();
-    showInfoToast('깨우기 및 연동 옵션이 저장되었습니다.');
+    showInfoToast('알림 설정이 저장되었습니다.');
   };
 
   testWakeBtn.addEventListener('click', async () => {
@@ -1846,7 +3144,6 @@
       })
     });
     if (saveResponse.status === 401) {
-      closeOptionsModal();
       lockDashboard('인증이 만료되었거나 비밀번호가 변경되었습니다.');
       return;
     }
@@ -1869,7 +3166,6 @@
       })
     });
     if (response.status === 401) {
-      closeUserEditModal();
       lockDashboard('인증이 만료되었거나 비밀번호가 변경되었습니다.');
       return;
     }
@@ -1880,17 +3176,16 @@
     }
     const updatedData = await response.json();
     updateUserUi(updatedData.user);
-    closeUserEditModal();
     currentLogViewKey = '';
     renderedMessageIds.clear();
     renderLogs();
+    showInfoToast('이름이 저장되었습니다.');
   };
 
   editPasswordForm.onsubmit = async (event) => {
     event.preventDefault();
     clearPasswordModalError();
     if (passwordFromEnv) {
-      closePasswordEditModal();
       return;
     }
     const currentPassword = currentPasswordInput.value;
@@ -1905,7 +3200,7 @@
       return;
     }
     if (newPassword !== confirmPassword) {
-      showPasswordModalError('새 비밀번호 확인이 일치하지 않습니다.');
+      showPasswordModalError('비밀번호 확인이 일치하지 않습니다.');
       return;
     }
     const response = await fetch('/api/admin/password', {
@@ -1927,10 +3222,14 @@
     }
     currentServerPassword = newPassword;
     sessionStorage.setItem('legion_server_password', newPassword);
-    closePasswordEditModal();
+    currentPasswordInput.value = '';
+    newPasswordInput.value = '';
+    confirmNewPasswordInput.value = '';
+    showInfoToast('비밀번호가 변경되었습니다.');
   };
 
   async function refreshAll() {
+    const startTime = performance.now();
     try {
       const requestHeaders = buildHeaders();
       const [sessionsResponse, roomsResponse, logsResponse, configResponse, attachmentsResponse] = await Promise.all([
@@ -1940,6 +3239,7 @@
         fetch('/api/admin/config', { headers: requestHeaders }),
         fetch('/api/admin/attachments', { headers: requestHeaders })
       ]);
+      const elapsedMilliseconds = performance.now() - startTime;
 
       if (
         sessionsResponse.status === 401 ||
@@ -1957,6 +3257,9 @@
       if (configResponse.ok) {
         const configData = await configResponse.json();
         passwordFromEnv = Boolean(configData.password_from_env);
+        if (configData.version) {
+          serverVersion = configData.version;
+        }
         if (configData.user && configData.user !== currentServerUser) {
           updateUserUi(configData.user);
           currentLogViewKey = '';
@@ -2006,8 +3309,12 @@
           renderLogs();
         }
       }
+
+      updateStatusBar('online', elapsedMilliseconds);
     }
-    catch (error) {}
+    catch (error) {
+      updateStatusBar('offline');
+    }
   }
 
   document.getElementById('addSessionForm').onsubmit = async (event) => {
@@ -2069,7 +3376,6 @@
     }
 
     composerSendBtn.disabled = true;
-    composerSendBtn.textContent = pendingFiles.length > 0 ? '업로드 중...' : '전송 중...';
 
     try {
       const attachmentIds = [];
@@ -2124,7 +3430,6 @@
     }
     finally {
       composerSendBtn.disabled = false;
-      composerSendBtn.textContent = '전송';
     }
   };
 

@@ -347,7 +347,7 @@ async fn api_auth_status(State(state): State<Arc<AppState>>) -> impl IntoRespons
     let setup_required = effective_server_password(&state).is_none();
     (
         StatusCode::OK,
-        Json(json!({ "setup_required": setup_required })),
+        Json(json!({ "setup_required": setup_required, "version": env!("CARGO_PKG_VERSION") })),
     )
 }
 
@@ -731,7 +731,7 @@ async fn admin_get_config(
     match state.store.get_server_user() {
         Ok(user) => (
             StatusCode::OK,
-            Json(json!({ "user": user, "password_from_env": password_from_env })),
+            Json(json!({ "user": user, "password_from_env": password_from_env, "version": env!("CARGO_PKG_VERSION") })),
         ),
         Err(error) => store_error_json(error),
     }
@@ -2043,14 +2043,14 @@ mod tests {
         let updated_config: Value = client
             .put(format!("{}/api/admin/config", base_url))
             .bearer_auth("secret-admin")
-            .json(&json!({"user": "지휘관"}))
+            .json(&json!({"user": "관리자"}))
             .send()
             .await
             .unwrap()
             .json()
             .await
             .unwrap();
-        assert_eq!(updated_config["user"], "지휘관");
+        assert_eq!(updated_config["user"], "관리자");
 
         let created: Value = client
             .post(format!("{}/api/admin/sessions", base_url))
@@ -2082,7 +2082,7 @@ mod tests {
         client
             .post(format!("{}/api/admin/pub", base_url))
             .bearer_auth("secret-admin")
-            .json(&json!({"target": "#개발", "payload": "지시 테스트"}))
+            .json(&json!({"target": "#개발", "payload": "테스트 메시지"}))
             .send()
             .await
             .unwrap();
@@ -2096,7 +2096,7 @@ mod tests {
             .text()
             .await
             .unwrap();
-        assert_eq!(unread, "#1 지휘관>#개발:지시 테스트");
+        assert_eq!(unread, "#1 관리자>#개발:테스트 메시지");
 
         let who_text = client
             .get(format!("{}/api/who", base_url))
@@ -2107,7 +2107,7 @@ mod tests {
             .text()
             .await
             .unwrap();
-        assert_eq!(who_text, "ME:claude_ui[#개발] USER:지휘관\nclaude_ui(UI)[#개발]");
+        assert_eq!(who_text, "ME:claude_ui[#개발] USER:관리자\nclaude_ui(UI)[#개발]");
     }
 
     #[tokio::test]
@@ -2134,13 +2134,13 @@ mod tests {
 
         let setup_resp = client
             .post(format!("{}/api/auth/setup", base_url))
-            .json(&json!({"user": "지휘관", "password": "first-password"}))
+            .json(&json!({"user": "관리자", "password": "first-password"}))
             .send()
             .await
             .unwrap();
         assert_eq!(setup_resp.status(), StatusCode::OK);
         let setup_json: Value = setup_resp.json().await.unwrap();
-        assert_eq!(setup_json["user"], "지휘관");
+        assert_eq!(setup_json["user"], "관리자");
 
         let duplicate_setup = client
             .post(format!("{}/api/auth/setup", base_url))
