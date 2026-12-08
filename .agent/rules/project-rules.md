@@ -14,7 +14,7 @@ description: legion 프로젝트 문서 구조, 아키텍처 핵심 원칙 및 �
 - **HTTP/HTTPS 단일 전송 & 2-바이너리 Workspace:** OS별 소켓(UDS/Named Pipe) 분기를 도입하지 않고 macOS/Windows/Linux에서 동작하는 서버(`legion`) + 클라이언트(`vexillum`, 쉘 별칭 `vx`/`vex`/`vexil`) Cargo workspace 구성을 유지한다.
 - **IoT(`no_std`) 제약 금지:** v1/v2 범위 외이므로 `no_std`나 고정 버퍼 제약을 도입하지 않는다.
 - **v2 중앙 통제 방향 준수:** v2 구현 시 `docs/v2_out_HANDOFF_full.md`를 기준으로 사용자 유일 관리자 아래 대시보드 에이전트 ID 발급 및 채널 배정(드래그 앤 드롭) 중심 구조를 따르며, AI 세션이 스스로 채널 목록을 덮어쓰는 `reg` 방식은 되살리지 않는다.
-- **DB/첨부파일 암호화 및 필수 인증:** `legion.db`와 첨부파일(`<db>.attachments/*.lgn`)은 별도 키 파일(`LEGION_KEY_FILE`, 기본 `legion.key`)을 이용한 AES-256-GCM(`LGNDB1` / `LGNAT1`) 암호화를 적용하며, `/api/admin/*` 관리 API는 무인증 모드를 두지 않고 초기 설정(`setup`) 또는 비밀번호 로그인 인증을 필수로 요구한다.
+- **DB/첨부파일 암호화 및 필수 인증:** `legion.db`와 첨부파일(`<db>.attachments/<id>`)은 별도 키 파일(`LEGION_KEY_FILE`, 기본 `legion.key`)을 이용한 AES-256-GCM(`LGNDB1` / `LGNAT1`) 암호화를 적용하며, `/api/admin/*` 관리 API는 무인증 모드를 두지 않고 초기 설정(`setup`) 또는 비밀번호 로그인 인증을 필수로 요구한다.
 - **공식 환경변수:** 서버는 `LEGION_BIND`, `LEGION_DB_PATH`, `LEGION_KEY_FILE`, `LEGION_SERVER_PASSWORD`(선택적 비밀번호 오버라이드), `LEGION_SERVER_USER`(사용자 기본 이름 `human`)를 사용하고, `vexillum` 클라이언트는 `LEGION_SERVER_HOST`와 `LEGION_AGENT_ID`만 사용한다.
 - **미배치 에이전트 격리:** 새로 생성된 에이전트는 기본 미배치(`rooms: []`) 상태로 시작하며, 어떤 채널에도 배정되지 않은 동안 `#all` 및 `*` 전체 브로드캐스트 메시지를 수신하지 않는다.
 

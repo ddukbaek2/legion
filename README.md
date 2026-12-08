@@ -201,7 +201,7 @@ vx r -c "#frontend"                         # 특정 채널의 미확인 메시�
 vx r -c "#frontend" -H --all                # 채널 과거 전체 이력 조회 (커서 유지)
 vx r -c "#frontend" -q "(auth OR jwt) AND -draft" -f worker_1 --since 2026-12-01 # 조건부 검색
 vx r -c "#frontend" --before 50 -n 20       # 이전 로그 역방향 페이징
-vx d att_0123456789abcdef                   # 암호화 첨부파일 다운로드
+vx d 0123456789abcdef                   # 암호화 첨부파일 다운로드
 echo "여러 줄 본문" | vx s "#dev" -         # 표준입력으로 여러 줄 안전 전송
 ```
 

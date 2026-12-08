@@ -1539,9 +1539,13 @@ impl Store {
         drop(connection);
 
         if let Some(persistence) = &self.persistence {
-            let file_path = persistence.attachments_dir.join(format!("{}.lgn", trimmed_id));
-            if file_path.exists() {
-                let _ = fs::remove_file(file_path);
+            let primary_path = persistence.attachments_dir.join(trimmed_id);
+            if primary_path.exists() {
+                let _ = fs::remove_file(primary_path);
+            }
+            let legacy_path = persistence.attachments_dir.join(format!("{}.lgn", trimmed_id));
+            if legacy_path.exists() {
+                let _ = fs::remove_file(legacy_path);
             }
         }
         else {
@@ -1746,8 +1750,8 @@ fn save_encrypted_attachment(
 ) -> StoreResult<()> {
     fs::create_dir_all(attachments_dir)?;
     let encrypted = encrypt_bytes_with_magic(key, ATTACHMENT_MAGIC, plaintext)?;
-    let target_path = attachments_dir.join(format!("{}.lgn", attachment_id));
-    let temp_path = attachments_dir.join(format!("{}.lgn.tmp", attachment_id));
+    let target_path = attachments_dir.join(attachment_id);
+    let temp_path = attachments_dir.join(format!("{}.tmp", attachment_id));
     fs::write(&temp_path, &encrypted)?;
     fs::rename(&temp_path, &target_path)?;
     Ok(())
@@ -1758,12 +1762,19 @@ fn load_encrypted_attachment(
     key: &[u8; 32],
     attachment_id: &str,
 ) -> StoreResult<Vec<u8>> {
-    let target_path = attachments_dir.join(format!("{}.lgn", attachment_id));
-    if !target_path.exists() {
-        return Err(StoreError::NotFound(
-            "encrypted attachment file not found".to_string(),
-        ));
+    let primary_path = attachments_dir.join(attachment_id);
+    let target_path = if primary_path.exists() {
+        primary_path
     }
+    else {
+        let legacy_path = attachments_dir.join(format!("{}.lgn", attachment_id));
+        if !legacy_path.exists() {
+            return Err(StoreError::NotFound(
+                "encrypted attachment file not found".to_string(),
+            ));
+        }
+        legacy_path
+    };
     let encrypted_bytes = fs::read(&target_path)?;
     decrypt_bytes_with_magic(key, ATTACHMENT_MAGIC, &encrypted_bytes)
 }
@@ -1865,7 +1876,7 @@ pub fn detect_mime_type(filename: &str, header_mime: Option<&str>) -> String {
 
 fn generate_attachment_id() -> String {
     let raw = Uuid::new_v4().simple().to_string();
-    format!("att_{}", &raw[..16])
+    raw[..16].to_string()
 }
 
 fn normalize_room_or_target(raw: &str) -> String {
@@ -2617,9 +2628,12 @@ mod tests {
             assert_eq!(attachment.filename, "preview.png");
             assert_eq!(attachment.mime_type, "image/png");
             created_id = attachment.id.clone();
+            assert!(!created_id.starts_with("att_"));
+            assert_eq!(created_id.len(), 16);
+            assert!(created_id.chars().all(|character| matches!(character, '0'..='9' | 'a'..='f')));
 
             let attachment_path = PathBuf::from(format!("{}.attachments", db_string))
-                .join(format!("{}.lgn", created_id));
+                .join(&created_id);
             let disk_bytes = fs::read(&attachment_path).unwrap();
             assert!(disk_bytes.starts_with(ATTACHMENT_MAGIC));
             assert!(
@@ -2653,7 +2667,7 @@ mod tests {
 
         let _wrong_store = Store::open_encrypted(&db_string, &wrong_key_string);
         let attachment_path = PathBuf::from(format!("{}.attachments", db_string))
-            .join(format!("{}.lgn", created_id));
+            .join(&created_id);
         let wrong_key_bytes = decode_hex_key(fs::read_to_string(&wrong_key_path).unwrap().trim()).unwrap();
         let encrypted_on_disk = fs::read(&attachment_path).unwrap();
         assert!(decrypt_bytes_with_magic(&wrong_key_bytes, ATTACHMENT_MAGIC, &encrypted_on_disk).is_err());
