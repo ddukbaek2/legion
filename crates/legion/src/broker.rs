@@ -1,6 +1,7 @@
 use crate::db::{
-    format_session_line, format_who_line, format_wire_lines, AttachmentInfo, HistoryQuery,
-    MessageRecord, RoomInfo, SessionInfo, Store, StoreError, WakeConfig, MAX_ATTACHMENT_BYTES,
+    format_session_line, format_who_line, format_wire_lines, format_wire_lines_with_prompts,
+    AttachmentInfo, HistoryQuery, MessageRecord, RoomInfo, SessionInfo, Store, StoreError,
+    WakeConfig, MAX_ATTACHMENT_BYTES,
 };
 use axum::{
     body::Bytes,
@@ -63,14 +64,20 @@ pub struct CreateRoomReq {
     pub name: String,
     #[serde(default)]
     pub description: String,
+    #[serde(default)]
+    pub system_prompt: String,
 }
 
 #[derive(Deserialize)]
 pub struct UpdateRoomReq {
     #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
     pub description: Option<String>,
     #[serde(default)]
     pub auto_wake: Option<bool>,
+    #[serde(default)]
+    pub system_prompt: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -157,6 +164,10 @@ pub struct SubQuery {
     pub wait: u64,
     #[serde(default = "default_true")]
     pub ack: bool,
+    #[serde(default)]
+    pub channel: Option<String>,
+    #[serde(default)]
+    pub limit: Option<usize>,
 }
 
 #[derive(Deserialize)]
@@ -409,6 +420,14 @@ async fn api_me(State(state): State<Arc<AppState>>, headers: HeaderMap) -> impl 
     (StatusCode::OK, format_session_line(&session))
 }
 
+fn format_unread_with_prompts(store: &Store, messages: &[MessageRecord]) -> String {
+    if messages.is_empty() {
+        return "EMPTY".to_string();
+    }
+    let prompts = store.room_system_prompts().unwrap_or_default();
+    format_wire_lines_with_prompts(messages, &prompts)
+}
+
 async fn api_pub(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
@@ -430,7 +449,7 @@ async fn api_pub(
             let _ = state.tx.send(message.id);
             spawn_auto_wake_for_message(
                 state.clone(),
-                request.target.clone(),
+                message.target.clone(),
                 session.id.clone(),
                 message.id,
             );
@@ -438,7 +457,7 @@ async fn api_pub(
                 state
                     .store
                     .fetch_unread(&session.id, true)
-                    .map(|messages| format_wire_lines(&messages))
+                    .map(|messages| format_unread_with_prompts(&state.store, &messages))
                     .unwrap_or_else(|_| "EMPTY".to_string())
             }
             else {
@@ -477,9 +496,17 @@ async fn api_sub(
     let deadline = tokio::time::Instant::now() + Duration::from_secs(query.wait.min(120));
 
     loop {
-        match state.store.fetch_unread(&session.id, query.ack) {
+        match state.store.fetch_unread_scoped(
+            &session.id,
+            query.channel.as_deref(),
+            query.limit,
+            query.ack,
+        ) {
             Ok(messages) if !messages.is_empty() => {
-                return (StatusCode::OK, format_wire_lines(&messages));
+                return (
+                    StatusCode::OK,
+                    format_unread_with_prompts(&state.store, &messages),
+                );
             }
             Ok(_) => {
                 if query.wait == 0 || tokio::time::Instant::now() >= deadline {
@@ -487,6 +514,12 @@ async fn api_sub(
                 }
                 let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
                 let _ = tokio::time::timeout(remaining, receiver.recv()).await;
+            }
+            Err(StoreError::Forbidden(message)) => {
+                return (StatusCode::FORBIDDEN, format!("ERR {}", message));
+            }
+            Err(StoreError::Validation(message)) => {
+                return (StatusCode::BAD_REQUEST, format!("ERR {}", message));
             }
             Err(error) => {
                 return (StatusCode::INTERNAL_SERVER_ERROR, format!("ERR {}", error));
@@ -680,10 +713,23 @@ async fn admin_create_room(
             Json(json!({"error": "UNAUTHORIZED"})),
         );
     }
-    match state.store.create_room(&request.name, &request.description) {
-        Ok(info) => (StatusCode::OK, Json(serde_json::to_value(info).unwrap())),
-        Err(error) => store_error_json(error),
+    let created = match state.store.create_room(&request.name, &request.description) {
+        Ok(info) => info,
+        Err(error) => return store_error_json(error),
+    };
+    if !request.system_prompt.trim().is_empty() {
+        match state.store.update_room(
+            &created.name,
+            None,
+            None,
+            None,
+            Some(&request.system_prompt),
+        ) {
+            Ok(updated) => return (StatusCode::OK, Json(serde_json::to_value(updated).unwrap())),
+            Err(error) => return store_error_json(error),
+        }
     }
+    (StatusCode::OK, Json(serde_json::to_value(created).unwrap()))
 }
 
 async fn admin_update_room(
@@ -698,10 +744,13 @@ async fn admin_update_room(
             Json(json!({"error": "UNAUTHORIZED"})),
         );
     }
-    match state
-        .store
-        .update_room(&name, request.description.as_deref(), request.auto_wake)
-    {
+    match state.store.update_room(
+        &name,
+        request.name.as_deref(),
+        request.description.as_deref(),
+        request.auto_wake,
+        request.system_prompt.as_deref(),
+    ) {
         Ok(info) => (StatusCode::OK, Json(serde_json::to_value(info).unwrap())),
         Err(error) => store_error_json(error),
     }
@@ -733,7 +782,12 @@ async fn admin_assign_member(
         .store
         .assign_member(&request.room, &request.session_id)
     {
-        Ok(_) => StatusCode::OK.into_response(),
+        Ok(maybe_event_id) => {
+            if let Some(event_id) = maybe_event_id {
+                let _ = state.tx.send(event_id);
+            }
+            StatusCode::OK.into_response()
+        }
         Err(error) => store_error_status(error),
     }
 }
@@ -750,7 +804,12 @@ async fn admin_unassign_member(
         .store
         .unassign_member(&request.room, &request.session_id)
     {
-        Ok(_) => StatusCode::OK.into_response(),
+        Ok(maybe_event_id) => {
+            if let Some(event_id) = maybe_event_id {
+                let _ = state.tx.send(event_id);
+            }
+            StatusCode::OK.into_response()
+        }
         Err(error) => store_error_status(error),
     }
 }
@@ -1238,9 +1297,9 @@ async fn dispatch_wake(
     let sessions = state.store.list_sessions().unwrap_or_default();
     let rooms = state.store.list_rooms().unwrap_or_default();
     let auto_wake_rooms: HashSet<String> = rooms
-        .into_iter()
+        .iter()
         .filter(|room| room.auto_wake)
-        .map(|room| room.name)
+        .map(|room| room.name.clone())
         .collect();
     let wake_config = state.store.get_wake_config().unwrap_or(WakeConfig {
         webhook_url: String::new(),
@@ -1250,9 +1309,12 @@ async fn dispatch_wake(
     let normalized_room = room_filter.and_then(|value| {
         let trimmed = value.trim();
         if trimmed.is_empty() {
-            None
+            return None;
         }
-        else if trimmed.starts_with('#') {
+        if let Some(matched_by_id) = rooms.iter().find(|room| room.id == trimmed) {
+            return Some(matched_by_id.name.clone());
+        }
+        if trimmed.starts_with('#') {
             crate::db::normalize_room(trimmed)
         }
         else {
@@ -1306,7 +1368,13 @@ async fn dispatch_wake(
     let mut webhook_groups: BTreeMap<String, Vec<WakeAgentSummary>> = BTreeMap::new();
 
     for session in &targets {
-        let unread_count = state.store.count_unread_for_session(&session.id).unwrap_or(0);
+        let unread_count = match normalized_room {
+            Some(ref expected_room) if trimmed_session_filter.is_none() => state
+                .store
+                .count_unread_for_channel(&session.id, expected_room)
+                .unwrap_or(0),
+            _ => state.store.count_unread_for_session(&session.id).unwrap_or(0),
+        };
         let summary = WakeAgentSummary {
             id: session.id.clone(),
             unread: unread_count,
@@ -1483,16 +1551,17 @@ pub fn mcp_tools_schema() -> Value {
             },
             {
                 "name": "read",
-                "description": "Read unread msgs, or search/read channel history when filters are set.",
+                "description": "Read unread msgs (all or #channel) or search channel history.",
                 "inputSchema": {
                     "type": "object",
                     "properties": {
-                        "channel": { "type": "string", "description": "Filter #channel" },
+                        "channel": { "type": "string", "description": "Filter #channel or ID" },
+                        "history": { "type": "boolean", "description": "Read past logs (no ack)" },
                         "from": { "type": "string", "description": "Filter sender" },
                         "since": { "type": "string", "description": "Start UTC date/time" },
                         "until": { "type": "string", "description": "End UTC date/time" },
                         "query": { "type": "string", "description": "AND/OR/NOT search" },
-                        "limit": { "type": "integer", "description": "Max rows (default 20)" },
+                        "limit": { "type": "integer", "description": "Max rows" },
                         "before": { "type": "integer", "description": "Page before msg id" }
                     }
                 }
@@ -1523,7 +1592,7 @@ fn handle_mcp_tool(state: &AppState, session: &SessionInfo, tool: &str, argument
                     let unread = state
                         .store
                         .fetch_unread(&session.id, true)
-                        .map(|messages| format_wire_lines(&messages))
+                        .map(|messages| format_unread_with_prompts(&state.store, &messages))
                         .unwrap_or_else(|_| "EMPTY".to_string());
                     if unread == "EMPTY" {
                         format!("SENT #{}", record.id)
@@ -1540,6 +1609,10 @@ fn handle_mcp_tool(state: &AppState, session: &SessionInfo, tool: &str, argument
                 .get("channel")
                 .and_then(|value| value.as_str())
                 .map(str::to_string);
+            let history_mode = arguments
+                .get("history")
+                .and_then(|value| value.as_bool())
+                .unwrap_or(false);
             let from = arguments
                 .get("from")
                 .and_then(|value| value.as_str())
@@ -1559,15 +1632,14 @@ fn handle_mcp_tool(state: &AppState, session: &SessionInfo, tool: &str, argument
             let limit = arguments.get("limit").and_then(|value| value.as_i64());
             let before = arguments.get("before").and_then(|value| value.as_i64());
 
-            let has_history_args = channel.is_some()
+            let use_history = history_mode
                 || from.is_some()
                 || since.is_some()
                 || until.is_some()
                 || query.is_some()
-                || limit.is_some()
                 || before.is_some();
 
-            if has_history_args {
+            if use_history {
                 let history_query = HistoryQuery {
                     channel,
                     from,
@@ -1584,10 +1656,11 @@ fn handle_mcp_tool(state: &AppState, session: &SessionInfo, tool: &str, argument
                     .unwrap_or_else(|error| format!("ERR {}", error))
             }
             else {
+                let unread_limit = limit.map(|value| value.max(1) as usize);
                 state
                     .store
-                    .fetch_unread(&session.id, true)
-                    .map(|messages| format_wire_lines(&messages))
+                    .fetch_unread_scoped(&session.id, channel.as_deref(), unread_limit, true)
+                    .map(|messages| format_unread_with_prompts(&state.store, &messages))
                     .unwrap_or_else(|error| format!("ERR {}", error))
             }
         }
@@ -1678,7 +1751,7 @@ mod tests {
 
         let bad_key_resp = client
             .get(format!("{}/api/me", base_url))
-            .bearer_auth("lg_wrong")
+            .bearer_auth("wrong_key")
             .send()
             .await
             .unwrap();
@@ -1929,7 +2002,7 @@ mod tests {
             .unwrap();
         assert_eq!(
             ui_pub_resp["unread"].as_str().unwrap(),
-            "#2 anti_srv>#all:srv to all\n#3 human>*:global ping"
+            "#6 anti_srv>#all:srv to all\n#7 human>*:global ping"
         );
 
         let srv_sub = client
@@ -1943,7 +2016,7 @@ mod tests {
             .unwrap();
         assert_eq!(
             srv_sub,
-            "#3 human>*:global ping\n#4 claude_ui>#all:ui reply"
+            "#7 human>*:global ping\n#8 claude_ui>#all:ui reply"
         );
     }
 
@@ -2042,7 +2115,7 @@ mod tests {
             .unwrap();
 
         let bad_mcp = client
-            .post(format!("{}/mcp?id=lg_wrong", base_url))
+            .post(format!("{}/mcp?id=wrong_key", base_url))
             .json(&json!({"jsonrpc": "2.0", "id": 0, "method": "initialize"}))
             .send()
             .await
@@ -2107,7 +2180,7 @@ mod tests {
             .unwrap();
         assert_eq!(
             pub_resp["result"]["content"][0]["text"],
-            "SENT #2\n#1 human>#all:start sprint"
+            "SENT #3\n#2 human>#all:start sprint"
         );
 
         let who_resp: Value = client
@@ -2210,7 +2283,7 @@ mod tests {
             .text()
             .await
             .unwrap();
-        assert_eq!(unread, "#1 관리자>#개발:테스트 메시지");
+        assert_eq!(unread, "#2 관리자>#개발:테스트 메시지");
 
         let who_text = client
             .get(format!("{}/api/who", base_url))
@@ -2309,7 +2382,8 @@ mod tests {
         assert_eq!(new_accepted.status(), StatusCode::OK);
 
         let temp_password = state.store.reset_server_password_random().unwrap();
-        assert!(temp_password.starts_with("lgpw_"));
+        assert_eq!(temp_password.len(), 16);
+        assert!(!temp_password.starts_with("lgpw_"));
 
         let second_rejected = client
             .get(format!("{}/api/admin/config", base_url))
@@ -2480,7 +2554,7 @@ mod tests {
         assert_eq!(
             wire_unread,
             format!(
-                "#1 human>#ui:리포트 첨부 https://example.com/docs [att:{}:report.html]",
+                "#3 human>#ui:리포트 첨부 https://example.com/docs [att:{}:report.html]",
                 attachment_id
             )
         );
@@ -2757,7 +2831,7 @@ mod tests {
             .await
             .unwrap();
 
-        // 1. Read full prior history in #dev.
+        // 1. Read full prior history in #dev (includes system join events).
         let full_history = client
             .get(format!("{}/api/history?channel=%23dev&limit=50", base_url))
             .bearer_auth(&late_key)
@@ -2768,7 +2842,7 @@ mod tests {
         let full_text = full_history.text().await.unwrap();
         assert_eq!(
             full_text,
-            "#1 human>#dev:design oauth login flow\n#2 worker_1>#dev:implemented jwt token api-key\n#4 human>#dev:legacy oauth draft note"
+            "#1 system>#dev:worker_1 joined\n#3 human>#dev:design oauth login flow\n#4 worker_1>#dev:implemented jwt token api-key\n#6 human>#dev:legacy oauth draft note\n#7 system>#dev:late_agent joined"
         );
 
         // 2. Unassigned #secret returns 403 FORBIDDEN.
@@ -2799,7 +2873,7 @@ mod tests {
         assert_eq!(search_resp.status(), StatusCode::OK);
         assert_eq!(
             search_resp.text().await.unwrap(),
-            "#1 human>#dev:design oauth login flow\n#2 worker_1>#dev:implemented jwt token api-key"
+            "#3 human>#dev:design oauth login flow\n#4 worker_1>#dev:implemented jwt token api-key"
         );
 
         let from_worker = client
@@ -2812,12 +2886,12 @@ mod tests {
             .text()
             .await
             .unwrap();
-        assert_eq!(from_worker, "#2 worker_1>#dev:implemented jwt token api-key");
+        assert_eq!(from_worker, "#4 worker_1>#dev:implemented jwt token api-key");
 
-        // 4. Pagination with before=4&limit=1.
+        // 4. Pagination with before=6&limit=1.
         let paged_resp = client
             .get(format!(
-                "{}/api/history?channel=%23dev&before=4&limit=1",
+                "{}/api/history?channel=%23dev&before=6&limit=1",
                 base_url
             ))
             .bearer_auth(&late_key)
@@ -2827,7 +2901,7 @@ mod tests {
             .text()
             .await
             .unwrap();
-        assert_eq!(paged_resp, "#2 worker_1>#dev:implemented jwt token api-key");
+        assert_eq!(paged_resp, "#4 worker_1>#dev:implemented jwt token api-key");
 
         // 5. Invalid timestamp / query returns 400.
         let bad_time = client
@@ -2867,14 +2941,15 @@ mod tests {
             .unwrap();
         assert_eq!(
             mcp_history_resp["result"]["content"][0]["text"],
-            "#2 worker_1>#dev:implemented jwt token api-key\n#4 human>#dev:legacy oauth draft note"
+            "#4 worker_1>#dev:implemented jwt token api-key\n#6 human>#dev:legacy oauth draft note"
         );
 
         let late_state = state.store.resolve_by_key(&late_key).unwrap().unwrap();
         assert_eq!(late_state.last_read_id, 0);
+        assert_eq!(late_state.room_unread.get("#dev"), Some(&0));
 
-        // Calling read with no args still delivers all unread #dev messages from cursor 0.
-        let mcp_unread_resp: Value = client
+        // 7. Late-joining agent does NOT get flooded by pre-join messages on unread read().
+        let mcp_empty_resp: Value = client
             .post(format!("{}/mcp", base_url))
             .bearer_auth(&late_key)
             .json(&json!({
@@ -2889,9 +2964,214 @@ mod tests {
             .json()
             .await
             .unwrap();
+        assert_eq!(mcp_empty_resp["result"]["content"][0]["text"], "EMPTY");
+
+        // 8. A new message sent after joining IS delivered via unread read().
+        client
+            .post(format!("{}/api/admin/pub", base_url))
+            .bearer_auth("secret-admin")
+            .json(&json!({"target": "#dev", "payload": "new task after join"}))
+            .send()
+            .await
+            .unwrap();
+        let mcp_new_resp: Value = client
+            .post(format!("{}/mcp", base_url))
+            .bearer_auth(&late_key)
+            .json(&json!({
+                "jsonrpc": "2.0",
+                "id": 12,
+                "method": "tools/call",
+                "params": { "name": "read", "arguments": {} }
+            }))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
         assert_eq!(
-            mcp_unread_resp["result"]["content"][0]["text"],
-            "#1 human>#dev:design oauth login flow\n#2 worker_1>#dev:implemented jwt token api-key\n#4 human>#dev:legacy oauth draft note"
+            mcp_new_resp["result"]["content"][0]["text"],
+            "#8 human>#dev:new task after join"
+        );
+    }
+
+    #[tokio::test]
+    async fn test_http_per_channel_cursor_channel_id_rename_system_events_and_prompt() {
+        let (base_url, _state) = spawn_test_server(Some("secret-admin".to_string()), None).await;
+        let client = Client::new();
+
+        let ui_room: Value = client
+            .post(format!("{}/api/admin/rooms", base_url))
+            .bearer_auth("secret-admin")
+            .json(&json!({
+                "name": "#ui",
+                "description": "UI",
+                "system_prompt": "Always cite file:line."
+            }))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let ui_channel_id = ui_room["id"].as_str().unwrap().to_string();
+        assert_eq!(ui_channel_id.len(), 16);
+
+        client
+            .post(format!("{}/api/admin/rooms", base_url))
+            .bearer_auth("secret-admin")
+            .json(&json!({"name": "#backend", "description": "Backend"}))
+            .send()
+            .await
+            .unwrap();
+
+        let w1: Value = client
+            .post(format!("{}/api/admin/sessions", base_url))
+            .bearer_auth("secret-admin")
+            .json(&json!({"id": "worker_1", "role": "Full"}))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let w1_key = w1["api_key"].as_str().unwrap().to_string();
+
+        client
+            .post(format!("{}/api/admin/sessions", base_url))
+            .bearer_auth("secret-admin")
+            .json(&json!({"id": "worker_2", "role": "UI"}))
+            .send()
+            .await
+            .unwrap();
+
+        client
+            .post(format!("{}/api/admin/rooms/assign", base_url))
+            .bearer_auth("secret-admin")
+            .json(&json!({"room": ui_channel_id, "session_id": "worker_1"}))
+            .send()
+            .await
+            .unwrap();
+        client
+            .post(format!("{}/api/admin/rooms/assign", base_url))
+            .bearer_auth("secret-admin")
+            .json(&json!({"room": "#backend", "session_id": "worker_1"}))
+            .send()
+            .await
+            .unwrap();
+        client
+            .post(format!("{}/api/admin/rooms/assign", base_url))
+            .bearer_auth("secret-admin")
+            .json(&json!({"room": "#ui", "session_id": "worker_2"}))
+            .send()
+            .await
+            .unwrap();
+
+        client
+            .post(format!("{}/api/admin/pub", base_url))
+            .bearer_auth("secret-admin")
+            .json(&json!({"target": "#ui", "payload": "button padding"}))
+            .send()
+            .await
+            .unwrap();
+        client
+            .post(format!("{}/api/admin/pub", base_url))
+            .bearer_auth("secret-admin")
+            .json(&json!({"target": "#backend", "payload": "db index"}))
+            .send()
+            .await
+            .unwrap();
+
+        // Channel-scoped wake for #ui counts only #ui unread (worker_1 has 2: worker_2 joined + button padding).
+        let wake_ui: Value = client
+            .post(format!("{}/api/admin/wake", base_url))
+            .bearer_auth("secret-admin")
+            .json(&json!({"room": ui_channel_id}))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let woken_w1 = wake_ui["woken_sessions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|item| item["id"] == "worker_1")
+            .unwrap();
+        assert_eq!(woken_w1["unread"], 2);
+
+        // Read ONLY #ui via /api/sub?channel=<id>; injects [SYS #ui] and keeps #backend unread!
+        let sub_ui = client
+            .get(format!("{}/api/sub?wait=0&channel={}", base_url, ui_channel_id))
+            .bearer_auth(&w1_key)
+            .send()
+            .await
+            .unwrap()
+            .text()
+            .await
+            .unwrap();
+        assert_eq!(
+            sub_ui,
+            "[SYS #ui] Always cite file:line.\n#3 system>#ui:worker_2 joined\n#4 human>#ui:button padding"
+        );
+
+        // Second read on #ui returns EMPTY (no [SYS] header).
+        let sub_ui_empty = client
+            .get(format!("{}/api/sub?wait=0&channel=%23ui", base_url))
+            .bearer_auth(&w1_key)
+            .send()
+            .await
+            .unwrap()
+            .text()
+            .await
+            .unwrap();
+        assert_eq!(sub_ui_empty, "EMPTY");
+
+        // Reading #backend via MCP still returns #backend unread without [SYS].
+        let mcp_be: Value = client
+            .post(format!("{}/mcp", base_url))
+            .bearer_auth(&w1_key)
+            .json(&json!({
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "tools/call",
+                "params": { "name": "read", "arguments": { "channel": "#backend" } }
+            }))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(mcp_be["result"]["content"][0]["text"], "#5 human>#backend:db index");
+
+        // Rename #ui -> #design via unique channel ID; preserves ID, prompt, and emits system rename event.
+        let renamed_room: Value = client
+            .put(format!("{}/api/admin/rooms/{}", base_url, ui_channel_id))
+            .bearer_auth("secret-admin")
+            .json(&json!({"name": "design", "description": "Design UI"}))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(renamed_room["id"], ui_channel_id);
+        assert_eq!(renamed_room["name"], "#design");
+
+        let sub_renamed = client
+            .get(format!("{}/api/sub?wait=0&channel={}", base_url, ui_channel_id))
+            .bearer_auth(&w1_key)
+            .send()
+            .await
+            .unwrap()
+            .text()
+            .await
+            .unwrap();
+        assert_eq!(
+            sub_renamed,
+            "[SYS #design] Always cite file:line.\n#6 system>#design:renamed #ui -> #design"
         );
     }
 }

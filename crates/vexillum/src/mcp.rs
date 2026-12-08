@@ -19,16 +19,17 @@ pub fn mcp_tools_schema() -> Value {
             },
             {
                 "name": "read",
-                "description": "Read unread msgs, or search/read channel history when filters are set.",
+                "description": "Read unread msgs (all or #channel) or search channel history.",
                 "inputSchema": {
                     "type": "object",
                     "properties": {
-                        "channel": { "type": "string", "description": "Filter #channel" },
+                        "channel": { "type": "string", "description": "Filter #channel or ID" },
+                        "history": { "type": "boolean", "description": "Read past logs (no ack)" },
                         "from": { "type": "string", "description": "Filter sender" },
                         "since": { "type": "string", "description": "Start UTC date/time" },
                         "until": { "type": "string", "description": "End UTC date/time" },
                         "query": { "type": "string", "description": "AND/OR/NOT search" },
-                        "limit": { "type": "integer", "description": "Max rows (default 20)" },
+                        "limit": { "type": "integer", "description": "Max rows" },
                         "before": { "type": "integer", "description": "Page before msg id" }
                     }
                 }
@@ -101,6 +102,10 @@ pub async fn run_stdio_mcp(client_config: ClientConfig) -> Result<(), Box<dyn st
                             .get("channel")
                             .and_then(|value| value.as_str())
                             .map(str::to_string);
+                        let history_mode = arguments
+                            .get("history")
+                            .and_then(|value| value.as_bool())
+                            .unwrap_or(false);
                         let from = arguments
                             .get("from")
                             .and_then(|value| value.as_str())
@@ -120,15 +125,14 @@ pub async fn run_stdio_mcp(client_config: ClientConfig) -> Result<(), Box<dyn st
                         let limit = arguments.get("limit").and_then(|value| value.as_i64());
                         let before = arguments.get("before").and_then(|value| value.as_i64());
 
-                        let has_history_args = channel.is_some()
+                        let use_history = history_mode
                             || from.is_some()
                             || since.is_some()
                             || until.is_some()
                             || query.is_some()
-                            || limit.is_some()
                             || before.is_some();
 
-                        if has_history_args {
+                        if use_history {
                             let history_request = HistoryRequest {
                                 channel,
                                 from,
@@ -144,8 +148,9 @@ pub async fn run_stdio_mcp(client_config: ClientConfig) -> Result<(), Box<dyn st
                                 .unwrap_or_else(|error| format!("ERR {}", error))
                         }
                         else {
+                            let unread_limit = limit.map(|value| value.max(1) as usize);
                             client_config
-                                .subscribe(0, false)
+                                .subscribe_scoped(channel.as_deref(), unread_limit, 0, false)
                                 .await
                                 .unwrap_or_else(|error| format!("ERR {}", error))
                         }
@@ -196,6 +201,6 @@ mod tests {
             .map(|tool| tool["name"].as_str().unwrap())
             .collect();
         assert_eq!(names, vec!["send", "read", "channel"]);
-        assert!(schema.to_string().len() < 1000);
+        assert!(schema.to_string().len() < 1100);
     }
 }

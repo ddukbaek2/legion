@@ -17,6 +17,8 @@ const DB_MAGIC: &[u8; 6] = b"LGNDB1";
 const ATTACHMENT_MAGIC: &[u8; 6] = b"LGNAT1";
 const NONCE_LEN: usize = 12;
 pub const MAX_ATTACHMENT_BYTES: usize = 25 * 1024 * 1024;
+pub const SYSTEM_SENDER: &str = "system";
+pub const DEFAULT_UNREAD_LIMIT: usize = 50;
 
 #[derive(Debug)]
 pub enum StoreError {
@@ -81,6 +83,8 @@ pub struct SessionInfo {
     pub wake_url: String,
     #[serde(default)]
     pub auto_wake: bool,
+    #[serde(default)]
+    pub room_unread: HashMap<String, i64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -108,11 +112,15 @@ pub struct HistoryQuery {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RoomInfo {
+    #[serde(default)]
+    pub id: String,
     pub name: String,
     pub description: String,
     pub members: Vec<String>,
     #[serde(default)]
     pub auto_wake: bool,
+    #[serde(default)]
+    pub system_prompt: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -217,13 +225,16 @@ impl Store {
              );
              CREATE TABLE IF NOT EXISTS rooms (
                  name TEXT PRIMARY KEY,
+                 id TEXT NOT NULL DEFAULT '',
                  description TEXT NOT NULL DEFAULT '',
                  created_at TEXT NOT NULL,
-                 auto_wake INTEGER NOT NULL DEFAULT 0
+                 auto_wake INTEGER NOT NULL DEFAULT 0,
+                 system_prompt TEXT NOT NULL DEFAULT ''
              );
              CREATE TABLE IF NOT EXISTS room_members (
                  room_name TEXT NOT NULL,
                  session_id TEXT NOT NULL,
+                 last_read_id INTEGER NOT NULL DEFAULT 0,
                  PRIMARY KEY (room_name, session_id),
                  FOREIGN KEY (room_name) REFERENCES rooms(name) ON DELETE CASCADE,
                  FOREIGN KEY (session_id) REFERENCES sessions(id) ON DELETE CASCADE
@@ -276,9 +287,57 @@ impl Store {
         let room_columns: Vec<String> = room_pragma_statement
             .query_map([], |row| row.get::<_, String>(1))?
             .collect::<rusqlite::Result<Vec<String>>>()?;
+        if !room_columns.iter().any(|column| column == "id") {
+            connection.execute(
+                "ALTER TABLE rooms ADD COLUMN id TEXT NOT NULL DEFAULT ''",
+                [],
+            )?;
+        }
         if !room_columns.iter().any(|column| column == "auto_wake") {
             connection.execute(
                 "ALTER TABLE rooms ADD COLUMN auto_wake INTEGER NOT NULL DEFAULT 0",
+                [],
+            )?;
+        }
+        if !room_columns.iter().any(|column| column == "system_prompt") {
+            connection.execute(
+                "ALTER TABLE rooms ADD COLUMN system_prompt TEXT NOT NULL DEFAULT ''",
+                [],
+            )?;
+        }
+
+        let missing_id_rooms: Vec<String> = {
+            let mut missing_stmt = connection.prepare("SELECT name FROM rooms WHERE id = ''")?;
+            let mapped = missing_stmt.query_map([], |row| row.get(0))?;
+            mapped.collect::<rusqlite::Result<Vec<String>>>()?
+        };
+        for room_name in missing_id_rooms {
+            let channel_id = generate_channel_id();
+            connection.execute(
+                "UPDATE rooms SET id = ?1 WHERE name = ?2",
+                params![channel_id, room_name],
+            )?;
+        }
+        connection.execute(
+            "CREATE UNIQUE INDEX IF NOT EXISTS idx_rooms_id ON rooms(id)",
+            [],
+        )?;
+
+        let mut member_pragma_statement = connection.prepare("PRAGMA table_info(room_members)")?;
+        let member_columns: Vec<String> = member_pragma_statement
+            .query_map([], |row| row.get::<_, String>(1))?
+            .collect::<rusqlite::Result<Vec<String>>>()?;
+        if !member_columns.iter().any(|column| column == "last_read_id") {
+            connection.execute(
+                "ALTER TABLE room_members ADD COLUMN last_read_id INTEGER NOT NULL DEFAULT 0",
+                [],
+            )?;
+            connection.execute(
+                "UPDATE room_members
+                 SET last_read_id = COALESCE(
+                     (SELECT last_read_id FROM sessions WHERE sessions.id = room_members.session_id),
+                     0
+                 )",
                 [],
             )?;
         }
@@ -297,6 +356,11 @@ impl Store {
         if trimmed_id.is_empty() {
             return Err(StoreError::Validation(
                 "session id cannot be empty".to_string(),
+            ));
+        }
+        if trimmed_id.eq_ignore_ascii_case(SYSTEM_SENDER) {
+            return Err(StoreError::Validation(
+                "session id 'system' is reserved".to_string(),
             ));
         }
 
@@ -339,6 +403,11 @@ impl Store {
         if trimmed_new_id.is_empty() {
             return Err(StoreError::Validation(
                 "session id cannot be empty".to_string(),
+            ));
+        }
+        if trimmed_new_id.eq_ignore_ascii_case(SYSTEM_SENDER) {
+            return Err(StoreError::Validation(
+                "session id 'system' is reserved".to_string(),
             ));
         }
 
@@ -388,6 +457,7 @@ impl Store {
             ));
         }
 
+        let saved_room_cursors = self.session_room_cursors_locked(&connection, trimmed_current_id)?;
         let transaction = connection.transaction()?;
         transaction.execute(
             "DELETE FROM sessions WHERE id = ?1",
@@ -406,10 +476,10 @@ impl Store {
                 auto_wake_int
             ],
         )?;
-        for room_name in &existing.rooms {
+        for (room_name, cursor_id) in &saved_room_cursors {
             transaction.execute(
-                "INSERT OR IGNORE INTO room_members (room_name, session_id) VALUES (?1, ?2)",
-                params![room_name, trimmed_new_id],
+                "INSERT OR IGNORE INTO room_members (room_name, session_id, last_read_id) VALUES (?1, ?2, ?3)",
+                params![room_name, trimmed_new_id, cursor_id],
             )?;
         }
         transaction.execute(
@@ -487,6 +557,7 @@ impl Store {
             },
         )?;
         let rooms = self.session_rooms_locked(connection, &resolved_id)?;
+        let room_unread = self.room_unread_map_locked(connection, &resolved_id)?;
         Ok(SessionInfo {
             id: resolved_id,
             api_key,
@@ -496,6 +567,7 @@ impl Store {
             last_seen,
             wake_url,
             auto_wake: auto_wake_int != 0,
+            room_unread,
         })
     }
 
@@ -509,6 +581,36 @@ impl Store {
         )?;
         let rows = statement.query_map(params![session_id], |row| row.get(0))?;
         rows.collect()
+    }
+
+    fn session_room_cursors_locked(
+        &self,
+        connection: &Connection,
+        session_id: &str,
+    ) -> rusqlite::Result<Vec<(String, i64)>> {
+        let mut statement = connection.prepare(
+            "SELECT room_name, last_read_id FROM room_members WHERE session_id = ?1 ORDER BY room_name ASC",
+        )?;
+        let rows = statement.query_map(params![session_id], |row| Ok((row.get(0)?, row.get(1)?)))?;
+        rows.collect()
+    }
+
+    fn room_unread_map_locked(
+        &self,
+        connection: &Connection,
+        session_id: &str,
+    ) -> rusqlite::Result<HashMap<String, i64>> {
+        let cursors = self.session_room_cursors_locked(connection, session_id)?;
+        let mut counts = HashMap::new();
+        for (room_name, cursor_id) in cursors {
+            let unread_count: i64 = connection.query_row(
+                "SELECT COUNT(*) FROM messages WHERE target = ?1 AND id > ?2 AND sender != ?3",
+                params![room_name, cursor_id, session_id],
+                |row| row.get(0),
+            )?;
+            counts.insert(room_name, unread_count);
+        }
+        Ok(counts)
     }
 
     pub fn list_sessions(&self) -> StoreResult<Vec<SessionInfo>> {
@@ -531,6 +633,7 @@ impl Store {
         for row_result in rows {
             let (id, api_key, role, last_read_id, last_seen, wake_url, auto_wake_int) = row_result?;
             let rooms = self.session_rooms_locked(&connection, &id)?;
+            let room_unread = self.room_unread_map_locked(&connection, &id)?;
             sessions.push(SessionInfo {
                 id,
                 api_key,
@@ -540,9 +643,42 @@ impl Store {
                 last_seen,
                 wake_url,
                 auto_wake: auto_wake_int != 0,
+                room_unread,
             });
         }
         Ok(sessions)
+    }
+
+    fn resolve_room_name_locked(
+        &self,
+        connection: &Connection,
+        id_or_name: &str,
+    ) -> rusqlite::Result<Option<String>> {
+        let trimmed = id_or_name.trim();
+        if trimmed.is_empty() {
+            return Ok(None);
+        }
+        let by_id: Option<String> = connection
+            .query_row(
+                "SELECT name FROM rooms WHERE id = ?1",
+                params![trimmed],
+                |row| row.get(0),
+            )
+            .ok();
+        if by_id.is_some() {
+            return Ok(by_id);
+        }
+        let Some(normalized) = normalize_room(trimmed) else {
+            return Ok(None);
+        };
+        let by_name: Option<String> = connection
+            .query_row(
+                "SELECT name FROM rooms WHERE name = ?1",
+                params![normalized],
+                |row| row.get(0),
+            )
+            .ok();
+        Ok(by_name)
     }
 
     pub fn create_room(&self, raw_name: &str, description: &str) -> StoreResult<RoomInfo> {
@@ -552,11 +688,12 @@ impl Store {
             ));
         };
         let connection = self.connection.lock().unwrap();
+        let channel_id = generate_channel_id();
         let now = Utc::now().to_rfc3339();
         connection.execute(
-            "INSERT INTO rooms (name, description, created_at) VALUES (?1, ?2, ?3)
+            "INSERT INTO rooms (name, id, description, created_at) VALUES (?1, ?2, ?3, ?4)
              ON CONFLICT(name) DO UPDATE SET description = excluded.description",
-            params![name, description.trim(), now],
+            params![name, channel_id, description.trim(), now],
         )?;
         self.persist_locked(&connection)?;
         Ok(self.get_room_locked(&connection, &name)?)
@@ -564,17 +701,17 @@ impl Store {
 
     pub fn update_room(
         &self,
-        raw_name: &str,
+        id_or_name: &str,
+        new_name: Option<&str>,
         description: Option<&str>,
         auto_wake: Option<bool>,
+        system_prompt: Option<&str>,
     ) -> StoreResult<RoomInfo> {
-        let Some(name) = normalize_room(raw_name) else {
-            return Err(StoreError::Validation(
-                "channel name cannot be empty".to_string(),
-            ));
-        };
         let connection = self.connection.lock().unwrap();
-        let existing = match self.get_room_locked(&connection, &name) {
+        let Some(current_name) = self.resolve_room_name_locked(&connection, id_or_name)? else {
+            return Err(StoreError::NotFound("channel not found".to_string()));
+        };
+        let existing = match self.get_room_locked(&connection, &current_name) {
             Ok(room) => room,
             Err(rusqlite::Error::QueryReturnedNoRows) => {
                 return Err(StoreError::NotFound("channel not found".to_string()));
@@ -583,9 +720,22 @@ impl Store {
                 return Err(StoreError::Sqlite(error));
             }
         };
+
+        let target_name = match new_name {
+            Some(raw_new) => {
+                let Some(normalized) = normalize_room(raw_new) else {
+                    return Err(StoreError::Validation(
+                        "channel name cannot be empty".to_string(),
+                    ));
+                };
+                normalized
+            }
+            None => existing.name.clone(),
+        };
+
         let resolved_description = match description {
             Some(value) => value.trim().to_string(),
-            None => existing.description,
+            None => existing.description.clone(),
         };
         let resolved_auto_wake = auto_wake.unwrap_or(existing.auto_wake);
         let auto_wake_int: i64 = if resolved_auto_wake {
@@ -594,31 +744,99 @@ impl Store {
         else {
             0
         };
-        connection.execute(
-            "UPDATE rooms SET description = ?1, auto_wake = ?2 WHERE name = ?3",
-            params![resolved_description, auto_wake_int, name],
-        )?;
+        let resolved_prompt = match system_prompt {
+            Some(value) => value.trim().to_string(),
+            None => existing.system_prompt.clone(),
+        };
+
+        if target_name != current_name {
+            let duplicate = connection
+                .query_row(
+                    "SELECT 1 FROM rooms WHERE name = ?1",
+                    params![target_name],
+                    |row| row.get::<_, i64>(0),
+                )
+                .is_ok();
+            if duplicate {
+                return Err(StoreError::Validation(
+                    "channel already exists".to_string(),
+                ));
+            }
+
+            connection.execute_batch("PRAGMA foreign_keys = OFF;")?;
+            let rename_result: rusqlite::Result<()> = (|| {
+                let transaction = connection.unchecked_transaction()?;
+                transaction.execute(
+                    "UPDATE rooms SET name = ?1, description = ?2, auto_wake = ?3, system_prompt = ?4 WHERE name = ?5",
+                    params![
+                        target_name,
+                        resolved_description,
+                        auto_wake_int,
+                        resolved_prompt,
+                        current_name
+                    ],
+                )?;
+                transaction.execute(
+                    "UPDATE room_members SET room_name = ?1 WHERE room_name = ?2",
+                    params![target_name, current_name],
+                )?;
+                transaction.execute(
+                    "UPDATE messages SET target = ?1 WHERE target = ?2",
+                    params![target_name, current_name],
+                )?;
+                transaction.execute(
+                    "UPDATE attachments SET room = ?1 WHERE room = ?2",
+                    params![target_name, current_name],
+                )?;
+                let rename_note = format!("renamed {} -> {}", current_name, target_name);
+                let now = Utc::now().to_rfc3339();
+                transaction.execute(
+                    "INSERT INTO messages (sender, target, payload, created_at) VALUES (?1, ?2, ?3, ?4)",
+                    params![SYSTEM_SENDER, target_name, rename_note, now],
+                )?;
+                transaction.commit()?;
+                Ok(())
+            })();
+            let _ = connection.execute_batch("PRAGMA foreign_keys = ON;");
+            rename_result?;
+        }
+        else {
+            connection.execute(
+                "UPDATE rooms SET description = ?1, auto_wake = ?2, system_prompt = ?3 WHERE name = ?4",
+                params![resolved_description, auto_wake_int, resolved_prompt, current_name],
+            )?;
+        }
+
         self.persist_locked(&connection)?;
-        Ok(self.get_room_locked(&connection, &name)?)
+        Ok(self.get_room_locked(&connection, &target_name)?)
     }
 
-    pub fn delete_room(&self, raw_name: &str) -> StoreResult<()> {
-        let Some(name) = normalize_room(raw_name) else {
+    pub fn delete_room(&self, id_or_name: &str) -> StoreResult<()> {
+        let connection = self.connection.lock().unwrap();
+        let resolved_name = self
+            .resolve_room_name_locked(&connection, id_or_name)?
+            .or_else(|| normalize_room(id_or_name));
+        let Some(name) = resolved_name else {
             return Err(StoreError::Validation(
                 "channel name cannot be empty".to_string(),
             ));
         };
-        let connection = self.connection.lock().unwrap();
         connection.execute("DELETE FROM rooms WHERE name = ?1", params![name])?;
         self.persist_locked(&connection)?;
         Ok(())
     }
 
     fn get_room_locked(&self, connection: &Connection, name: &str) -> rusqlite::Result<RoomInfo> {
-        let (room_name, description, auto_wake_int): (String, String, i64) = connection.query_row(
-            "SELECT name, description, auto_wake FROM rooms WHERE name = ?1",
+        let (room_id, room_name, description, auto_wake_int, system_prompt): (
+            String,
+            String,
+            String,
+            i64,
+            String,
+        ) = connection.query_row(
+            "SELECT id, name, description, auto_wake, system_prompt FROM rooms WHERE name = ?1",
             params![name],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?)),
         )?;
         let mut statement = connection.prepare(
             "SELECT session_id FROM room_members WHERE room_name = ?1 ORDER BY session_id ASC",
@@ -626,10 +844,12 @@ impl Store {
         let members: rusqlite::Result<Vec<String>> =
             statement.query_map(params![room_name], |row| row.get(0))?.collect();
         Ok(RoomInfo {
+            id: room_id,
             name: room_name,
             description,
             members: members?,
             auto_wake: auto_wake_int != 0,
+            system_prompt,
         })
     }
 
@@ -644,12 +864,23 @@ impl Store {
         Ok(rooms)
     }
 
-    pub fn assign_member(&self, raw_room: &str, session_id: &str) -> StoreResult<()> {
-        let Some(room) = normalize_room(raw_room) else {
-            return Err(StoreError::Validation(
-                "room name cannot be empty".to_string(),
-            ));
-        };
+    pub fn room_system_prompts(&self) -> StoreResult<HashMap<String, String>> {
+        let connection = self.connection.lock().unwrap();
+        let mut statement =
+            connection.prepare("SELECT name, system_prompt FROM rooms WHERE system_prompt != ''")?;
+        let rows = statement.query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)))?;
+        let mut prompts = HashMap::new();
+        for row_result in rows {
+            let (room_name, prompt) = row_result?;
+            let trimmed = prompt.trim();
+            if !trimmed.is_empty() {
+                prompts.insert(room_name, trimmed.to_string());
+            }
+        }
+        Ok(prompts)
+    }
+
+    pub fn assign_member(&self, raw_room: &str, session_id: &str) -> StoreResult<Option<i64>> {
         let trimmed_session = session_id.trim();
         if trimmed_session.is_empty() {
             return Err(StoreError::Validation(
@@ -657,27 +888,60 @@ impl Store {
             ));
         }
         let connection = self.connection.lock().unwrap();
-        connection.execute(
-            "INSERT OR IGNORE INTO room_members (room_name, session_id) VALUES (?1, ?2)",
+        let Some(room) = self.resolve_room_name_locked(&connection, raw_room)? else {
+            return Err(StoreError::NotFound("channel not found".to_string()));
+        };
+        let inserted = connection.execute(
+            "INSERT OR IGNORE INTO room_members (room_name, session_id, last_read_id)
+             VALUES (?1, ?2, COALESCE((SELECT MAX(id) FROM messages WHERE target = ?1), 0))",
             params![room, trimmed_session],
         )?;
+        let mut join_event_id = None;
+        if inserted > 0 {
+            let now = Utc::now().to_rfc3339();
+            let join_payload = format!("{} joined", trimmed_session);
+            connection.execute(
+                "INSERT INTO messages (sender, target, payload, created_at) VALUES (?1, ?2, ?3, ?4)",
+                params![SYSTEM_SENDER, room, join_payload, now],
+            )?;
+            let message_id = connection.last_insert_rowid();
+            connection.execute(
+                "UPDATE room_members SET last_read_id = ?1 WHERE room_name = ?2 AND session_id = ?3",
+                params![message_id, room, trimmed_session],
+            )?;
+            join_event_id = Some(message_id);
+        }
         self.persist_locked(&connection)?;
-        Ok(())
+        Ok(join_event_id)
     }
 
-    pub fn unassign_member(&self, raw_room: &str, session_id: &str) -> StoreResult<()> {
-        let Some(room) = normalize_room(raw_room) else {
+    pub fn unassign_member(&self, raw_room: &str, session_id: &str) -> StoreResult<Option<i64>> {
+        let connection = self.connection.lock().unwrap();
+        let resolved_name = self
+            .resolve_room_name_locked(&connection, raw_room)?
+            .or_else(|| normalize_room(raw_room));
+        let Some(room) = resolved_name else {
             return Err(StoreError::Validation(
-                "room name cannot be empty".to_string(),
+                "channel name cannot be empty".to_string(),
             ));
         };
-        let connection = self.connection.lock().unwrap();
-        connection.execute(
+        let trimmed_session = session_id.trim();
+        let removed = connection.execute(
             "DELETE FROM room_members WHERE room_name = ?1 AND session_id = ?2",
-            params![room, session_id.trim()],
+            params![room, trimmed_session],
         )?;
+        let mut leave_event_id = None;
+        if removed > 0 {
+            let now = Utc::now().to_rfc3339();
+            let leave_payload = format!("{} left", trimmed_session);
+            connection.execute(
+                "INSERT INTO messages (sender, target, payload, created_at) VALUES (?1, ?2, ?3, ?4)",
+                params![SYSTEM_SENDER, room, leave_payload, now],
+            )?;
+            leave_event_id = Some(connection.last_insert_rowid());
+        }
         self.persist_locked(&connection)?;
-        Ok(())
+        Ok(leave_event_id)
     }
 
     pub fn insert_message(
@@ -703,14 +967,20 @@ impl Store {
         }
 
         let connection = self.connection.lock().unwrap();
+        let resolved_target = if let Some(found_room) = self.resolve_room_name_locked(&connection, target)? {
+            found_room
+        }
+        else {
+            target.to_string()
+        };
         let now = Utc::now().to_rfc3339();
         connection.execute(
             "INSERT INTO messages (sender, target, payload, created_at) VALUES (?1, ?2, ?3, ?4)",
-            params![sender, target, payload, now],
+            params![sender, resolved_target, payload, now],
         )?;
         let id = connection.last_insert_rowid();
 
-        let room_value = normalize_room_or_target(target);
+        let room_value = normalize_room_or_target(&resolved_target);
         for attachment_id in attachment_ids.iter().take(10) {
             let trimmed_attachment_id = attachment_id.trim();
             if !trimmed_attachment_id.is_empty() {
@@ -726,7 +996,7 @@ impl Store {
         Ok(MessageRecord {
             id,
             sender: sender.to_string(),
-            target: target.to_string(),
+            target: resolved_target,
             payload: payload.to_string(),
             created_at: now,
             attachments,
@@ -747,21 +1017,109 @@ impl Store {
     }
 
     /// Strict server-side room isolation:
-    /// Only returns DM to `session_id`, messages in rooms assigned by human, or `*` broadcast
-    /// when the session is assigned to at least one room (excluding own echo).
     pub fn fetch_unread(
         &self,
         session_id: &str,
         advance_cursor: bool,
     ) -> StoreResult<Vec<MessageRecord>> {
+        self.fetch_unread_scoped(session_id, None, Some(DEFAULT_UNREAD_LIMIT), advance_cursor)
+    }
+
+    /// Reads unread messages across all assigned channels + DM/`*` (when `channel_filter` is `None`),
+    /// or strictly from one assigned channel (when `Some`), using independent per-channel cursors
+    /// (`room_members.last_read_id`) and bounded by `limit` (default 50, max 500) to avoid context overflow.
+    pub fn fetch_unread_scoped(
+        &self,
+        session_id: &str,
+        channel_filter: Option<&str>,
+        limit: Option<usize>,
+        advance_cursor: bool,
+    ) -> StoreResult<Vec<MessageRecord>> {
         let connection = self.connection.lock().unwrap();
         let session = self.get_session_locked(&connection, session_id)?;
+        let effective_limit = limit.unwrap_or(DEFAULT_UNREAD_LIMIT).clamp(1, 500);
+
+        if let Some(raw_channel) = channel_filter.map(str::trim).filter(|value| !value.is_empty()) {
+            let resolved_channel = self
+                .resolve_room_name_locked(&connection, raw_channel)?
+                .or_else(|| normalize_room(raw_channel));
+            let Some(channel_name) = resolved_channel else {
+                return Err(StoreError::Validation("invalid channel name".to_string()));
+            };
+
+            let member_cursor: Option<i64> = connection
+                .query_row(
+                    "SELECT last_read_id FROM room_members WHERE room_name = ?1 AND session_id = ?2",
+                    params![channel_name, session.id],
+                    |row| row.get(0),
+                )
+                .ok();
+            let Some(cursor_id) = member_cursor else {
+                return Err(StoreError::Forbidden(format!(
+                    "not assigned to channel {}",
+                    channel_name
+                )));
+            };
+
+            let mut statement = connection.prepare(
+                "SELECT id, sender, target, payload, created_at
+                 FROM messages
+                 WHERE target = ?1 AND id > ?2 AND sender != ?3
+                 ORDER BY id ASC
+                 LIMIT ?4",
+            )?;
+            let rows = statement.query_map(
+                params![channel_name, cursor_id, session.id, effective_limit as i64],
+                |row| {
+                    Ok(MessageRecord {
+                        id: row.get(0)?,
+                        sender: row.get(1)?,
+                        target: row.get(2)?,
+                        payload: row.get(3)?,
+                        created_at: row.get(4)?,
+                        attachments: Vec::new(),
+                    })
+                },
+            )?;
+            let mut matched: Vec<MessageRecord> = rows.collect::<rusqlite::Result<Vec<_>>>()?;
+            for record in &mut matched {
+                record.attachments = self.attachments_for_message_locked(&connection, record.id)?;
+            }
+
+            if advance_cursor {
+                if let Some(last_message) = matched.last() {
+                    let now = Utc::now().to_rfc3339();
+                    connection.execute(
+                        "UPDATE room_members SET last_read_id = ?1 WHERE room_name = ?2 AND session_id = ?3",
+                        params![last_message.id, channel_name, session.id],
+                    )?;
+                    connection.execute(
+                        "UPDATE sessions SET last_seen = ?1 WHERE id = ?2",
+                        params![now, session.id],
+                    )?;
+                    self.persist_locked(&connection)?;
+                }
+            }
+
+            return Ok(matched);
+        }
+
+        let room_cursor_pairs = self.session_room_cursors_locked(&connection, &session.id)?;
+        let room_cursors: HashMap<String, i64> = room_cursor_pairs.into_iter().collect();
+        let is_assigned = !room_cursors.is_empty();
+        let dm_cursor = session.last_read_id;
+        let min_cursor = room_cursors
+            .values()
+            .copied()
+            .chain(std::iter::once(dm_cursor))
+            .min()
+            .unwrap_or(0);
 
         let mut statement = connection.prepare(
             "SELECT id, sender, target, payload, created_at
              FROM messages WHERE id > ?1 ORDER BY id ASC",
         )?;
-        let rows = statement.query_map(params![session.last_read_id], |row| {
+        let rows = statement.query_map(params![min_cursor], |row| {
             Ok(MessageRecord {
                 id: row.get(0)?,
                 sender: row.get(1)?,
@@ -773,33 +1131,61 @@ impl Store {
         })?;
 
         let mut matched = Vec::new();
-        let mut max_seen_id = session.last_read_id;
+        let mut delivered_room_max: HashMap<String, i64> = HashMap::new();
+        let mut delivered_dm_max: Option<i64> = None;
 
         for row_result in rows {
             let mut message = row_result?;
-            if message.id > max_seen_id {
-                max_seen_id = message.id;
-            }
-            let is_assigned = !session.rooms.is_empty();
-            let is_direct_message = message.target == session.id;
             let is_room = message.target.starts_with('#')
-                && session.rooms.iter().any(|room| room == &message.target)
+                && room_cursors
+                    .get(&message.target)
+                    .map(|cursor| message.id > *cursor)
+                    .unwrap_or(false)
                 && message.sender != session.id;
-            let is_broadcast =
-                is_assigned && message.target == "*" && message.sender != session.id;
+            let is_direct_message = message.target == session.id && message.id > dm_cursor;
+            let is_broadcast = is_assigned
+                && message.target == "*"
+                && message.id > dm_cursor
+                && message.sender != session.id;
 
-            if is_direct_message || is_room || is_broadcast {
+            if is_room {
                 message.attachments = self.attachments_for_message_locked(&connection, message.id)?;
+                delivered_room_max.insert(message.target.clone(), message.id);
                 matched.push(message);
+                if matched.len() >= effective_limit {
+                    break;
+                }
+            }
+            else if is_direct_message || is_broadcast {
+                message.attachments = self.attachments_for_message_locked(&connection, message.id)?;
+                delivered_dm_max = Some(message.id);
+                matched.push(message);
+                if matched.len() >= effective_limit {
+                    break;
+                }
             }
         }
 
-        if advance_cursor && max_seen_id > session.last_read_id {
+        if advance_cursor && (!delivered_room_max.is_empty() || delivered_dm_max.is_some()) {
             let now = Utc::now().to_rfc3339();
-            connection.execute(
-                "UPDATE sessions SET last_read_id = ?1, last_seen = ?2 WHERE id = ?3",
-                params![max_seen_id, now, session_id],
-            )?;
+            for (room_name, max_id) in delivered_room_max {
+                connection.execute(
+                    "UPDATE room_members SET last_read_id = ?1 WHERE room_name = ?2 AND session_id = ?3 AND last_read_id < ?1",
+                    params![max_id, room_name, session.id],
+                )?;
+            }
+            if let Some(dm_max_id) = delivered_dm_max {
+                connection.execute(
+                    "UPDATE sessions SET last_read_id = ?1, last_seen = ?2 WHERE id = ?3",
+                    params![dm_max_id, now, session.id],
+                )?;
+            }
+            else {
+                connection.execute(
+                    "UPDATE sessions SET last_seen = ?1 WHERE id = ?2",
+                    params![now, session.id],
+                )?;
+            }
             self.persist_locked(&connection)?;
         }
 
@@ -816,7 +1202,10 @@ impl Store {
 
         let normalized_channel = match history_query.channel.as_deref().map(str::trim) {
             Some(raw_channel) if !raw_channel.is_empty() => {
-                let Some(channel_name) = normalize_room(raw_channel) else {
+                let resolved = self
+                    .resolve_room_name_locked(&connection, raw_channel)?
+                    .or_else(|| normalize_room(raw_channel));
+                let Some(channel_name) = resolved else {
                     return Err(StoreError::Validation("invalid channel name".to_string()));
                 };
                 if !session.rooms.iter().any(|room| room == &channel_name) {
@@ -1018,8 +1407,8 @@ impl Store {
             ));
         }
 
-        let trimmed_room = normalize_room_or_target(raw_room);
-        if trimmed_room.is_empty() {
+        let trimmed_raw_room = raw_room.trim();
+        if trimmed_raw_room.is_empty() {
             return Err(StoreError::Validation(
                 "attachment room cannot be empty".to_string(),
             ));
@@ -1031,6 +1420,20 @@ impl Store {
         let now = Utc::now().to_rfc3339();
         let size_bytes = data.len() as i64;
 
+        let connection = self.connection.lock().unwrap();
+        let trimmed_room = if let Some(resolved) = self.resolve_room_name_locked(&connection, trimmed_raw_room)? {
+            resolved
+        }
+        else {
+            let fallback = normalize_room_or_target(trimmed_raw_room);
+            if fallback.is_empty() {
+                return Err(StoreError::Validation(
+                    "attachment room cannot be empty".to_string(),
+                ));
+            }
+            fallback
+        };
+
         if let Some(persistence) = &self.persistence {
             save_encrypted_attachment(&persistence.attachments_dir, &persistence.key, &attachment_id, data)?;
         }
@@ -1039,7 +1442,6 @@ impl Store {
             memory_map.insert(attachment_id.clone(), data.to_vec());
         }
 
-        let connection = self.connection.lock().unwrap();
         connection.execute(
             "INSERT INTO attachments (id, message_id, room, sender, filename, mime_type, size_bytes, created_at)
              VALUES (?1, NULL, ?2, ?3, ?4, ?5, ?6, ?7)",
@@ -1070,7 +1472,9 @@ impl Store {
     pub fn list_attachments(&self, room_filter: Option<&str>) -> StoreResult<Vec<AttachmentInfo>> {
         let connection = self.connection.lock().unwrap();
         if let Some(raw_room) = room_filter {
-            let normalized = normalize_room_or_target(raw_room);
+            let normalized = self
+                .resolve_room_name_locked(&connection, raw_room)?
+                .unwrap_or_else(|| normalize_room_or_target(raw_room));
             if !normalized.is_empty() {
                 let mut statement = connection.prepare(
                     "SELECT id, message_id, room, sender, filename, mime_type, size_bytes, created_at
@@ -1194,8 +1598,53 @@ impl Store {
     }
 
     pub fn count_unread_for_session(&self, session_id: &str) -> StoreResult<i64> {
-        let unread_messages = self.fetch_unread(session_id, false)?;
-        Ok(unread_messages.len() as i64)
+        let connection = self.connection.lock().unwrap();
+        let session = self.get_session_locked(&connection, session_id)?;
+        let room_total: i64 = session.room_unread.values().sum();
+        let is_assigned = !session.rooms.is_empty();
+        let dm_count: i64 = if is_assigned {
+            connection.query_row(
+                "SELECT COUNT(*) FROM messages
+                 WHERE id > ?1 AND ((target = ?2) OR (target = '*' AND sender != ?2))",
+                params![session.last_read_id, session.id],
+                |row| row.get(0),
+            )?
+        }
+        else {
+            connection.query_row(
+                "SELECT COUNT(*) FROM messages WHERE id > ?1 AND target = ?2",
+                params![session.last_read_id, session.id],
+                |row| row.get(0),
+            )?
+        };
+        Ok(room_total + dm_count)
+    }
+
+    pub fn count_unread_for_channel(
+        &self,
+        session_id: &str,
+        channel_id_or_name: &str,
+    ) -> StoreResult<i64> {
+        let connection = self.connection.lock().unwrap();
+        let Some(channel_name) = self.resolve_room_name_locked(&connection, channel_id_or_name)? else {
+            return Ok(0);
+        };
+        let member_cursor: Option<i64> = connection
+            .query_row(
+                "SELECT last_read_id FROM room_members WHERE room_name = ?1 AND session_id = ?2",
+                params![channel_name, session_id],
+                |row| row.get(0),
+            )
+            .ok();
+        let Some(cursor_id) = member_cursor else {
+            return Ok(0);
+        };
+        let unread_count: i64 = connection.query_row(
+            "SELECT COUNT(*) FROM messages WHERE target = ?1 AND id > ?2 AND sender != ?3",
+            params![channel_name, cursor_id, session_id],
+            |row| row.get(0),
+        )?;
+        Ok(unread_count)
     }
 
     pub fn get_server_user(&self) -> StoreResult<String> {
@@ -1264,7 +1713,7 @@ impl Store {
     pub fn reset_server_password_random(&self) -> StoreResult<String> {
         let random_nonce = Aes256Gcm::generate_nonce(&mut OsRng);
         let hex_suffix = bytes_to_hex(random_nonce.as_slice());
-        let temporary_password = format!("lgpw_{}", &hex_suffix[..12]);
+        let temporary_password = hex_suffix[..16].to_string();
         let connection = self.connection.lock().unwrap();
         connection.execute(
             "INSERT INTO settings (key, value) VALUES ('server_password', ?1)
@@ -1535,8 +1984,12 @@ fn hex_nibble(byte: u8) -> StoreResult<u8> {
 }
 
 fn generate_api_key() -> String {
+    Uuid::new_v4().simple().to_string()
+}
+
+fn generate_channel_id() -> String {
     let raw = Uuid::new_v4().simple().to_string();
-    format!("lg_{}", &raw[..16])
+    raw[..16].to_string()
 }
 
 pub fn normalize_room(raw: &str) -> Option<String> {
@@ -1842,6 +2295,38 @@ pub fn format_wire_lines(messages: &[MessageRecord]) -> String {
         .join("\n")
 }
 
+pub fn format_wire_lines_with_prompts(
+    messages: &[MessageRecord],
+    room_prompts: &HashMap<String, String>,
+) -> String {
+    if messages.is_empty() {
+        return "EMPTY".to_string();
+    }
+    let mut header_lines = Vec::new();
+    let mut seen_rooms = Vec::new();
+    for message in messages {
+        if message.target.starts_with('#')
+            && !seen_rooms.iter().any(|existing| existing == &message.target)
+        {
+            seen_rooms.push(message.target.clone());
+            if let Some(prompt) = room_prompts.get(&message.target) {
+                let escaped_prompt = prompt.replace('\r', "").replace('\n', "\\n");
+                let trimmed = escaped_prompt.trim();
+                if !trimmed.is_empty() {
+                    header_lines.push(format!("[SYS {}] {}", message.target, trimmed));
+                }
+            }
+        }
+    }
+    let wire_body = format_wire_lines(messages);
+    if header_lines.is_empty() {
+        wire_body
+    }
+    else {
+        format!("{}\n{}", header_lines.join("\n"), wire_body)
+    }
+}
+
 pub fn format_who_line(sessions: &[SessionInfo]) -> String {
     if sessions.is_empty() {
         return "EMPTY".to_string();
@@ -1867,14 +2352,19 @@ mod tests {
         let created = store.create_session("claude_ui", "UI").unwrap();
         assert_eq!(created.id, "claude_ui");
         assert_eq!(created.role, "UI");
-        assert!(created.api_key.starts_with("lg_"));
+        assert_eq!(created.api_key.len(), 32);
+        assert!(!created.api_key.starts_with("lg_"));
+        assert!(created.api_key.chars().all(|character| character.is_ascii_hexdigit()));
         assert!(created.rooms.is_empty());
+
+        let system_error = store.create_session("system", "Sys").unwrap_err();
+        assert!(matches!(system_error, StoreError::Validation(_)));
 
         let resolved = store.resolve_by_key(&created.api_key).unwrap().unwrap();
         assert_eq!(resolved.id, "claude_ui");
         assert_eq!(resolved.role, "UI");
 
-        let missing = store.resolve_by_key("lg_invalid_key").unwrap();
+        let missing = store.resolve_by_key("invalid_key_0000").unwrap();
         assert!(missing.is_none());
 
         let updated = store.create_session("claude_ui", "Frontend").unwrap();
@@ -1961,7 +2451,7 @@ mod tests {
         assert_eq!(consumed.len(), 3);
         assert_eq!(
             format_wire_lines(&consumed),
-            "#1 human>#all:msg1\n#2 human>#all:msg2\n#3 human>#all:msg3"
+            "#2 human>#all:msg1\n#3 human>#all:msg2\n#4 human>#all:msg3"
         );
 
         let empty_after = store.fetch_unread("gemini_plan", true).unwrap();
@@ -2006,8 +2496,11 @@ mod tests {
         assert_eq!(resolved.id, "claude_hud");
 
         let logs = store.recent_logs(10, 0).unwrap();
-        assert_eq!(logs[0].sender, "claude_hud");
-        assert_eq!(logs[1].target, "claude_hud");
+        assert_eq!(logs.len(), 3);
+        assert_eq!(logs[0].sender, SYSTEM_SENDER);
+        assert_eq!(logs[0].payload, "claude_ui joined");
+        assert_eq!(logs[1].sender, "claude_hud");
+        assert_eq!(logs[2].target, "claude_hud");
     }
 
     #[test]
@@ -2073,11 +2566,14 @@ mod tests {
             assert_eq!(sessions.len(), 1);
             assert_eq!(sessions[0].rooms, vec!["#개발".to_string()]);
             let logs = reopened.recent_logs(10, 0).unwrap();
-            assert_eq!(logs.len(), 1);
-            assert_eq!(logs[0].payload, "secret-message-payload");
+            assert_eq!(logs.len(), 2);
+            assert_eq!(logs[0].sender, SYSTEM_SENDER);
+            assert_eq!(logs[1].payload, "secret-message-payload");
 
             reset_password = reopened.reset_server_password_random().unwrap();
-            assert!(reset_password.starts_with("lgpw_"));
+            assert_eq!(reset_password.len(), 16);
+            assert!(!reset_password.starts_with("lgpw_"));
+            assert!(reset_password.chars().all(|character| character.is_ascii_hexdigit()));
             assert_ne!(reset_password, "initial-pass-123");
         }
 
@@ -2088,7 +2584,7 @@ mod tests {
                 Some(reset_password.as_str())
             );
             assert_eq!(after_reset.get_server_user().unwrap(), "관리자");
-            assert_eq!(after_reset.recent_logs(10, 0).unwrap().len(), 1);
+            assert_eq!(after_reset.recent_logs(10, 0).unwrap().len(), 2);
         }
 
         let _ = fs::remove_file(&db_path);
@@ -2143,7 +2639,7 @@ mod tests {
             assert_eq!(message.attachments.len(), 1);
             assert_eq!(
                 format_wire_lines(&[message]),
-                format!("#1 human>#ui:check image [att:{}:preview.png]", created_id)
+                format!("#2 human>#ui:check image [att:{}:preview.png]", created_id)
             );
 
             let room_attachments = store.list_attachments(Some("#ui")).unwrap();
@@ -2165,8 +2661,9 @@ mod tests {
         {
             let reopened = Store::open_encrypted(&db_string, &key_string).unwrap();
             let logs = reopened.recent_logs(10, 0).unwrap();
-            assert_eq!(logs[0].attachments.len(), 1);
-            assert_eq!(logs[0].attachments[0].filename, "preview.png");
+            assert_eq!(logs.len(), 2);
+            assert_eq!(logs[1].attachments.len(), 1);
+            assert_eq!(logs[1].attachments[0].filename, "preview.png");
 
             reopened.delete_attachment(&created_id).unwrap();
             assert!(!attachment_path.exists());
@@ -2200,7 +2697,7 @@ mod tests {
 
         let created_room = store.create_room("#dev", "Dev channel").unwrap();
         assert!(!created_room.auto_wake);
-        let updated_room = store.update_room("#dev", None, Some(true)).unwrap();
+        let updated_room = store.update_room("#dev", None, None, Some(true), None).unwrap();
         assert!(updated_room.auto_wake);
 
         let created_session = store.create_session("claude_ui", "UI").unwrap();
@@ -2289,7 +2786,12 @@ mod tests {
             )
             .unwrap();
         let dev_ids: Vec<i64> = full_dev.iter().map(|item| item.id).collect();
-        assert_eq!(dev_ids, vec![msg1.id, msg2.id, msg4.id]);
+        assert_eq!(dev_ids.len(), 5);
+        assert_eq!(full_dev[0].sender, SYSTEM_SENDER);
+        assert_eq!(full_dev[0].payload, "worker_1 joined");
+        assert_eq!(&dev_ids[1..4], &[msg1.id, msg2.id, msg4.id]);
+        assert_eq!(full_dev.last().unwrap().sender, SYSTEM_SENDER);
+        assert_eq!(full_dev.last().unwrap().payload, "reviewer joined");
 
         // Reviewer cannot read unassigned #secret.
         assert!(matches!(
@@ -2340,5 +2842,121 @@ mod tests {
         assert_eq!(reviewer_after.last_read_id, 0);
         let early_after = store.resolve_by_key(&early_worker.api_key).unwrap().unwrap();
         assert_eq!(early_after.last_read_id, 0);
+    }
+
+    #[test]
+    fn test_channel_unique_id_rename_system_events_and_prompt() {
+        let store = Store::open_memory().unwrap();
+        let created = store.create_room("#alpha", "Alpha channel").unwrap();
+        assert_eq!(created.id.len(), 16);
+        assert!(created.id.chars().all(|character| character.is_ascii_hexdigit()));
+        assert!(created.system_prompt.is_empty());
+
+        store.create_session("worker_1", "Dev").unwrap();
+        store.create_session("worker_2", "QA").unwrap();
+        let join1 = store.assign_member(&created.id, "worker_1").unwrap();
+        assert!(join1.is_some());
+        // Duplicate assign does not emit another system join event.
+        assert!(store.assign_member(&created.id, "worker_1").unwrap().is_none());
+
+        let join2 = store.assign_member("#alpha", "worker_2").unwrap();
+        assert!(join2.is_some());
+
+        store
+            .insert_message("human", &created.id, "before rename msg")
+            .unwrap();
+
+        let renamed = store
+            .update_room(
+                &created.id,
+                Some("beta"),
+                Some("Beta channel"),
+                Some(true),
+                Some("Always reply in 1 line.\nKeep strict scope."),
+            )
+            .unwrap();
+        assert_eq!(renamed.id, created.id);
+        assert_eq!(renamed.name, "#beta");
+        assert_eq!(renamed.description, "Beta channel");
+        assert!(renamed.auto_wake);
+        assert_eq!(
+            renamed.system_prompt,
+            "Always reply in 1 line.\nKeep strict scope."
+        );
+
+        let prompts = store.room_system_prompts().unwrap();
+        assert_eq!(
+            prompts.get("#beta").map(String::as_str),
+            Some("Always reply in 1 line.\nKeep strict scope.")
+        );
+
+        // worker_1 sees worker_2 joined, human message, and rename system event with [SYS #beta].
+        let w1_unread = store.fetch_unread_scoped("worker_1", Some(&created.id), Some(50), true).unwrap();
+        assert_eq!(w1_unread.len(), 3);
+        assert_eq!(w1_unread[0].sender, SYSTEM_SENDER);
+        assert_eq!(w1_unread[0].payload, "worker_2 joined");
+        assert_eq!(w1_unread[1].payload, "before rename msg");
+        assert_eq!(w1_unread[2].sender, SYSTEM_SENDER);
+        assert_eq!(w1_unread[2].payload, "renamed #alpha -> #beta");
+
+        let rendered = format_wire_lines_with_prompts(&w1_unread, &prompts);
+        assert!(rendered.starts_with("[SYS #beta] Always reply in 1 line.\\nKeep strict scope.\n"));
+
+        let leave2 = store.unassign_member(&created.id, "worker_2").unwrap();
+        assert!(leave2.is_some());
+        let after_leave = store.fetch_unread_scoped("worker_1", Some("#beta"), Some(50), true).unwrap();
+        assert_eq!(after_leave.len(), 1);
+        assert_eq!(after_leave[0].sender, SYSTEM_SENDER);
+        assert_eq!(after_leave[0].payload, "worker_2 left");
+    }
+
+    #[test]
+    fn test_per_channel_independent_cursors_and_unread_cap() {
+        let store = Store::open_memory().unwrap();
+        store.create_room("#ui", "UI").unwrap();
+        store.create_room("#backend", "Backend").unwrap();
+        let worker = store.create_session("worker_1", "Full").unwrap();
+        store.assign_member("#ui", "worker_1").unwrap();
+        store.assign_member("#backend", "worker_1").unwrap();
+
+        store.insert_message("human", "#ui", "ui task 1").unwrap();
+        store.insert_message("human", "#ui", "ui task 2").unwrap();
+        for index in 1..=6 {
+            store
+                .insert_message("human", "#backend", &format!("be task {}", index))
+                .unwrap();
+        }
+
+        // Unread counts per channel before reading.
+        let reloaded = store.resolve_by_key(&worker.api_key).unwrap().unwrap();
+        assert_eq!(reloaded.room_unread.get("#ui"), Some(&2));
+        assert_eq!(reloaded.room_unread.get("#backend"), Some(&6));
+        assert_eq!(store.count_unread_for_channel("worker_1", "#ui").unwrap(), 2);
+        assert_eq!(store.count_unread_for_channel("worker_1", "#backend").unwrap(), 6);
+
+        // Reading #ui ONLY advances #ui cursor; #backend stays 6 unread!
+        let ui_msgs = store
+            .fetch_unread_scoped("worker_1", Some("#ui"), Some(50), true)
+            .unwrap();
+        assert_eq!(ui_msgs.len(), 2);
+        assert_eq!(store.count_unread_for_channel("worker_1", "#ui").unwrap(), 0);
+        assert_eq!(store.count_unread_for_channel("worker_1", "#backend").unwrap(), 6);
+
+        // Unread cap limit=4 on #backend delivers 4 messages first, then remaining 2.
+        let be_batch_1 = store
+            .fetch_unread_scoped("worker_1", Some("#backend"), Some(4), true)
+            .unwrap();
+        assert_eq!(be_batch_1.len(), 4);
+        assert_eq!(be_batch_1[0].payload, "be task 1");
+        assert_eq!(be_batch_1[3].payload, "be task 4");
+        assert_eq!(store.count_unread_for_channel("worker_1", "#backend").unwrap(), 2);
+
+        let be_batch_2 = store
+            .fetch_unread_scoped("worker_1", Some("#backend"), Some(4), true)
+            .unwrap();
+        assert_eq!(be_batch_2.len(), 2);
+        assert_eq!(be_batch_2[0].payload, "be task 5");
+        assert_eq!(be_batch_2[1].payload, "be task 6");
+        assert_eq!(store.count_unread_for_channel("worker_1", "#backend").unwrap(), 0);
     }
 }

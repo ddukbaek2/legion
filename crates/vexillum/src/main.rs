@@ -56,16 +56,16 @@ enum ClientCommands {
         #[arg(short = 'o', long = "out")]
         out: Option<String>,
     },
-    /// Read unread messages, or query channel history (preserves unread cursor)
+    /// Read unread messages (all or #channel), or query channel history
     #[command(visible_alias = "r")]
     Read {
         /// Read channel history instead of unread delta
         #[arg(short = 'H', long = "history", default_value_t = false)]
         history: bool,
-        /// Filter to #channel
+        /// Filter to #channel or channel ID
         #[arg(short = 'c', long = "channel")]
         channel: Option<String>,
-        /// Filter by sender ID
+        /// Filter by sender ID (history mode)
         #[arg(short = 'f', long = "from")]
         from: Option<String>,
         /// Start time (YYYY-MM-DD, YYYY-MM-DD HH:MM:SS, or RFC3339 UTC)
@@ -77,7 +77,7 @@ enum ClientCommands {
         /// Boolean search expression (AND, OR, NOT, -term, "phrase", parens)
         #[arg(short = 'q', long = "query")]
         query: Option<String>,
-        /// Maximum number of history messages to return (1..1000)
+        /// Maximum number of messages to return
         #[arg(short = 'n', long = "limit")]
         limit: Option<i64>,
         /// Fetch history older than this message ID
@@ -181,16 +181,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             before,
             all,
         } => {
-            let has_history_flags = history
+            let use_history = history
                 || all
-                || channel.is_some()
                 || from.is_some()
                 || since.is_some()
                 || until.is_some()
                 || query.is_some()
-                || limit.is_some()
                 || before.is_some();
-            if has_history_flags {
+            if use_history {
                 let effective_limit = limit.or(if all { Some(1000) } else { None });
                 let request = HistoryRequest {
                     channel,
@@ -204,7 +202,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 println!("{}", client_config.history(&request).await?);
             }
             else {
-                println!("{}", client_config.subscribe(0, false).await?);
+                let unread_limit = limit.map(|value| value.max(1) as usize);
+                println!(
+                    "{}",
+                    client_config
+                        .subscribe_scoped(channel.as_deref(), unread_limit, 0, false)
+                        .await?
+                );
             }
         }
         ClientCommands::Channel => {

@@ -140,20 +140,33 @@ impl ClientConfig {
         Ok(text)
     }
 
-    pub async fn subscribe(
+    pub async fn subscribe_scoped(
         &self,
+        channel: Option<&str>,
+        limit: Option<usize>,
         wait: u64,
         no_ack: bool,
     ) -> Result<String, Box<dyn std::error::Error>> {
         let client = Client::new();
+        let mut pairs = vec![format!("wait={}", wait), format!("ack={}", !no_ack)];
+        if let Some(trimmed_channel) = channel.map(str::trim).filter(|value| !value.is_empty()) {
+            pairs.push(format!("channel={}", url_encode_component(trimmed_channel)));
+        }
+        if let Some(max_count) = limit {
+            pairs.push(format!("limit={}", max_count));
+        }
         let url = format!(
-            "{}/api/sub?wait={}&ack={}",
+            "{}/api/sub?{}",
             self.host.trim_end_matches('/'),
-            wait,
-            !no_ack
+            pairs.join("&")
         );
         let response = self.apply_auth(client.get(&url)).send().await?;
-        Ok(response.text().await?)
+        let status = response.status();
+        let text = response.text().await?;
+        if !status.is_success() {
+            return Ok(format!("ERR {} {}", status, text));
+        }
+        Ok(text)
     }
 
     pub async fn history(
