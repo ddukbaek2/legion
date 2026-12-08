@@ -1,4 +1,4 @@
-use crate::cli::ClientConfig;
+use crate::cli::{ClientConfig, HistoryRequest};
 use serde_json::{json, Value};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
@@ -19,8 +19,19 @@ pub fn mcp_tools_schema() -> Value {
             },
             {
                 "name": "read",
-                "description": "Read unread msgs for my ID & assigned channels.",
-                "inputSchema": { "type": "object", "properties": {} }
+                "description": "Read unread msgs, or search/read channel history when filters are set.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "channel": { "type": "string", "description": "Filter #channel" },
+                        "from": { "type": "string", "description": "Filter sender" },
+                        "since": { "type": "string", "description": "Start UTC date/time" },
+                        "until": { "type": "string", "description": "End UTC date/time" },
+                        "query": { "type": "string", "description": "AND/OR/NOT search" },
+                        "limit": { "type": "integer", "description": "Max rows (default 20)" },
+                        "before": { "type": "integer", "description": "Page before msg id" }
+                    }
+                }
             },
             {
                 "name": "channel",
@@ -85,10 +96,60 @@ pub async fn run_stdio_mcp(client_config: ClientConfig) -> Result<(), Box<dyn st
                             .await
                             .unwrap_or_else(|error| format!("ERR {}", error))
                     }
-                    "read" => client_config
-                        .subscribe(0, false)
-                        .await
-                        .unwrap_or_else(|error| format!("ERR {}", error)),
+                    "read" => {
+                        let channel = arguments
+                            .get("channel")
+                            .and_then(|value| value.as_str())
+                            .map(str::to_string);
+                        let from = arguments
+                            .get("from")
+                            .and_then(|value| value.as_str())
+                            .map(str::to_string);
+                        let since = arguments
+                            .get("since")
+                            .and_then(|value| value.as_str())
+                            .map(str::to_string);
+                        let until = arguments
+                            .get("until")
+                            .and_then(|value| value.as_str())
+                            .map(str::to_string);
+                        let query = arguments
+                            .get("query")
+                            .and_then(|value| value.as_str())
+                            .map(str::to_string);
+                        let limit = arguments.get("limit").and_then(|value| value.as_i64());
+                        let before = arguments.get("before").and_then(|value| value.as_i64());
+
+                        let has_history_args = channel.is_some()
+                            || from.is_some()
+                            || since.is_some()
+                            || until.is_some()
+                            || query.is_some()
+                            || limit.is_some()
+                            || before.is_some();
+
+                        if has_history_args {
+                            let history_request = HistoryRequest {
+                                channel,
+                                from,
+                                since,
+                                until,
+                                query,
+                                limit,
+                                before,
+                            };
+                            client_config
+                                .history(&history_request)
+                                .await
+                                .unwrap_or_else(|error| format!("ERR {}", error))
+                        }
+                        else {
+                            client_config
+                                .subscribe(0, false)
+                                .await
+                                .unwrap_or_else(|error| format!("ERR {}", error))
+                        }
+                    }
                     "channel" => client_config
                         .who()
                         .await
@@ -135,6 +196,6 @@ mod tests {
             .map(|tool| tool["name"].as_str().unwrap())
             .collect();
         assert_eq!(names, vec!["send", "read", "channel"]);
-        assert!(schema.to_string().len() < 700);
+        assert!(schema.to_string().len() < 1000);
     }
 }

@@ -3,7 +3,7 @@ mod mcp;
 mod ops;
 
 use clap::{CommandFactory, Parser, Subcommand};
-use cli::ClientConfig;
+use cli::{ClientConfig, HistoryRequest};
 
 #[derive(Parser)]
 #[command(
@@ -56,9 +56,37 @@ enum ClientCommands {
         #[arg(short = 'o', long = "out")]
         out: Option<String>,
     },
-    /// Read unread messages (Delta)
+    /// Read unread messages, or query channel history (preserves unread cursor)
     #[command(visible_alias = "r")]
-    Read,
+    Read {
+        /// Read channel history instead of unread delta
+        #[arg(short = 'H', long = "history", default_value_t = false)]
+        history: bool,
+        /// Filter to #channel
+        #[arg(short = 'c', long = "channel")]
+        channel: Option<String>,
+        /// Filter by sender ID
+        #[arg(short = 'f', long = "from")]
+        from: Option<String>,
+        /// Start time (YYYY-MM-DD, YYYY-MM-DD HH:MM:SS, or RFC3339 UTC)
+        #[arg(long = "since")]
+        since: Option<String>,
+        /// End time (YYYY-MM-DD, YYYY-MM-DD HH:MM:SS, or RFC3339 UTC)
+        #[arg(long = "until")]
+        until: Option<String>,
+        /// Boolean search expression (AND, OR, NOT, -term, "phrase", parens)
+        #[arg(short = 'q', long = "query")]
+        query: Option<String>,
+        /// Maximum number of history messages to return (1..1000)
+        #[arg(short = 'n', long = "limit")]
+        limit: Option<i64>,
+        /// Fetch history older than this message ID
+        #[arg(long = "before")]
+        before: Option<i64>,
+        /// Read up to 1000 history messages at once
+        #[arg(long = "all", default_value_t = false)]
+        all: bool,
+    },
     /// List my channels, user, and all agents
     #[command(visible_alias = "c")]
     Channel,
@@ -142,8 +170,42 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                     .await?
             );
         }
-        ClientCommands::Read => {
-            println!("{}", client_config.subscribe(0, false).await?);
+        ClientCommands::Read {
+            history,
+            channel,
+            from,
+            since,
+            until,
+            query,
+            limit,
+            before,
+            all,
+        } => {
+            let has_history_flags = history
+                || all
+                || channel.is_some()
+                || from.is_some()
+                || since.is_some()
+                || until.is_some()
+                || query.is_some()
+                || limit.is_some()
+                || before.is_some();
+            if has_history_flags {
+                let effective_limit = limit.or(if all { Some(1000) } else { None });
+                let request = HistoryRequest {
+                    channel,
+                    from,
+                    since,
+                    until,
+                    query,
+                    limit: effective_limit,
+                    before,
+                };
+                println!("{}", client_config.history(&request).await?);
+            }
+            else {
+                println!("{}", client_config.subscribe(0, false).await?);
+            }
         }
         ClientCommands::Channel => {
             println!("{}", client_config.who().await?);

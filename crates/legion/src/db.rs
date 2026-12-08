@@ -1,6 +1,6 @@
 use aes_gcm::aead::{Aead, AeadCore, KeyInit, OsRng};
 use aes_gcm::{Aes256Gcm, Key, Nonce};
-use chrono::Utc;
+use chrono::{DateTime, NaiveDate, NaiveDateTime, TimeZone, Utc};
 use rusqlite::ffi;
 use rusqlite::serialize::OwnedData;
 use rusqlite::{params, Connection, DatabaseName};
@@ -21,6 +21,7 @@ pub const MAX_ATTACHMENT_BYTES: usize = 25 * 1024 * 1024;
 #[derive(Debug)]
 pub enum StoreError {
     Validation(String),
+    Forbidden(String),
     NotFound(String),
     Crypto(String),
     Io(std::io::Error),
@@ -31,6 +32,9 @@ impl fmt::Display for StoreError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             StoreError::Validation(message) => {
+                write!(formatter, "{}", message)
+            }
+            StoreError::Forbidden(message) => {
                 write!(formatter, "{}", message)
             }
             StoreError::NotFound(message) => {
@@ -89,6 +93,17 @@ pub struct AttachmentInfo {
     pub mime_type: String,
     pub size_bytes: i64,
     pub created_at: String,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct HistoryQuery {
+    pub channel: Option<String>,
+    pub from: Option<String>,
+    pub since: Option<String>,
+    pub until: Option<String>,
+    pub query: Option<String>,
+    pub limit: Option<i64>,
+    pub before: Option<i64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -791,6 +806,153 @@ impl Store {
         Ok(matched)
     }
 
+    pub fn search_history(
+        &self,
+        session_id: &str,
+        history_query: &HistoryQuery,
+    ) -> StoreResult<Vec<MessageRecord>> {
+        let connection = self.connection.lock().unwrap();
+        let session = self.get_session_locked(&connection, session_id)?;
+
+        let normalized_channel = match history_query.channel.as_deref().map(str::trim) {
+            Some(raw_channel) if !raw_channel.is_empty() => {
+                let Some(channel_name) = normalize_room(raw_channel) else {
+                    return Err(StoreError::Validation("invalid channel name".to_string()));
+                };
+                if !session.rooms.iter().any(|room| room == &channel_name) {
+                    return Err(StoreError::Forbidden(format!(
+                        "not assigned to channel {}",
+                        channel_name
+                    )));
+                }
+                Some(channel_name)
+            }
+            _ => None,
+        };
+
+        let normalized_from = history_query
+            .from
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(|value| value.to_lowercase());
+
+        let since_bound = match history_query.since.as_deref().map(str::trim) {
+            Some(raw_since) if !raw_since.is_empty() => Some(parse_time_bound(raw_since, false)?),
+            _ => None,
+        };
+
+        let until_bound = match history_query.until.as_deref().map(str::trim) {
+            Some(raw_until) if !raw_until.is_empty() => Some(parse_time_bound(raw_until, true)?),
+            _ => None,
+        };
+
+        if let (Some(start_time), Some(end_time)) = (since_bound, until_bound) {
+            if start_time > end_time {
+                return Err(StoreError::Validation(
+                    "since cannot be later than until".to_string(),
+                ));
+            }
+        }
+
+        let query_expr = match history_query.query.as_deref() {
+            Some(raw_query) => QueryExpr::parse(raw_query)?,
+            None => None,
+        };
+
+        let effective_limit = history_query.limit.unwrap_or(20).clamp(1, 1000) as usize;
+        let is_assigned = !session.rooms.is_empty();
+
+        let before_id = history_query.before.unwrap_or(i64::MAX);
+        let mut statement = connection.prepare(
+            "SELECT id, sender, target, payload, created_at
+             FROM messages WHERE id < ?1 ORDER BY id DESC",
+        )?;
+        let rows = statement.query_map(params![before_id], |row| {
+            Ok(MessageRecord {
+                id: row.get(0)?,
+                sender: row.get(1)?,
+                target: row.get(2)?,
+                payload: row.get(3)?,
+                created_at: row.get(4)?,
+                attachments: Vec::new(),
+            })
+        })?;
+
+        let mut matched = Vec::new();
+        for row_result in rows {
+            let mut message = row_result?;
+
+            let visible_to_session = if let Some(ref channel_name) = normalized_channel {
+                &message.target == channel_name
+            }
+            else {
+                let is_room = message.target.starts_with('#')
+                    && session.rooms.iter().any(|room| room == &message.target);
+                let is_broadcast = is_assigned && message.target == "*";
+                let is_direct_message = message.target == session.id
+                    || (!message.target.starts_with('#')
+                        && message.target != "*"
+                        && message.sender == session.id);
+                is_room || is_broadcast || is_direct_message
+            };
+            if !visible_to_session {
+                continue;
+            }
+
+            if let Some(ref sender_filter) = normalized_from {
+                if message.sender.to_lowercase() != *sender_filter {
+                    continue;
+                }
+            }
+
+            if since_bound.is_some() || until_bound.is_some() {
+                let Ok(parsed_created) = DateTime::parse_from_rfc3339(&message.created_at) else {
+                    continue;
+                };
+                let created_utc = parsed_created.with_timezone(&Utc);
+                if let Some(start_time) = since_bound {
+                    if created_utc < start_time {
+                        continue;
+                    }
+                }
+                if let Some(end_time) = until_bound {
+                    if created_utc > end_time {
+                        continue;
+                    }
+                }
+            }
+
+            message.attachments = self.attachments_for_message_locked(&connection, message.id)?;
+
+            if let Some(ref compiled_query) = query_expr {
+                let attachment_names: Vec<&str> = message
+                    .attachments
+                    .iter()
+                    .map(|attachment| attachment.filename.as_str())
+                    .collect();
+                let haystack_lower = format!(
+                    "{}\n{}\n{}",
+                    message.payload,
+                    message.sender,
+                    attachment_names.join(" ")
+                )
+                .to_lowercase();
+                if !compiled_query.matches(&haystack_lower) {
+                    continue;
+                }
+            }
+
+            matched.push(message);
+            if matched.len() >= effective_limit {
+                break;
+            }
+        }
+
+        matched.reverse();
+        Ok(matched)
+    }
+
     pub fn recent_logs(&self, limit: i64, after_id: i64) -> StoreResult<Vec<MessageRecord>> {
         let connection = self.connection.lock().unwrap();
         let mut records: Vec<MessageRecord> = if after_id > 0 {
@@ -1386,6 +1548,254 @@ pub fn normalize_room(raw: &str) -> Option<String> {
     Some(format!("#{}", stripped))
 }
 
+#[derive(Debug, Clone, PartialEq)]
+enum QueryToken {
+    LParen,
+    RParen,
+    And,
+    Or,
+    Not,
+    Term(String),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+enum QueryExpr {
+    Term(String),
+    Not(Box<QueryExpr>),
+    And(Box<QueryExpr>, Box<QueryExpr>),
+    Or(Box<QueryExpr>, Box<QueryExpr>),
+}
+
+impl QueryExpr {
+    fn parse(raw_input: &str) -> StoreResult<Option<QueryExpr>> {
+        let tokens = tokenize_query(raw_input)?;
+        if tokens.is_empty() {
+            return Ok(None);
+        }
+        let mut parser = QueryParser { tokens, position: 0 };
+        let parsed = parser.parse_or()?;
+        if parser.position < parser.tokens.len() {
+            return Err(StoreError::Validation(
+                "unexpected token in query".to_string(),
+            ));
+        }
+        Ok(Some(parsed))
+    }
+
+    fn matches(&self, haystack_lower: &str) -> bool {
+        match self {
+            QueryExpr::Term(term_lower) => haystack_lower.contains(term_lower),
+            QueryExpr::Not(inner) => !inner.matches(haystack_lower),
+            QueryExpr::And(left, right) => {
+                left.matches(haystack_lower) && right.matches(haystack_lower)
+            }
+            QueryExpr::Or(left, right) => {
+                left.matches(haystack_lower) || right.matches(haystack_lower)
+            }
+        }
+    }
+}
+
+struct QueryParser {
+    tokens: Vec<QueryToken>,
+    position: usize,
+}
+
+impl QueryParser {
+    fn peek(&self) -> Option<&QueryToken> {
+        self.tokens.get(self.position)
+    }
+
+    fn parse_or(&mut self) -> StoreResult<QueryExpr> {
+        let mut left = self.parse_and()?;
+        while matches!(self.peek(), Some(QueryToken::Or)) {
+            self.position += 1;
+            let right = self.parse_and()?;
+            left = QueryExpr::Or(Box::new(left), Box::new(right));
+        }
+        Ok(left)
+    }
+
+    fn parse_and(&mut self) -> StoreResult<QueryExpr> {
+        let mut left = self.parse_not()?;
+        loop {
+            if matches!(self.peek(), Some(QueryToken::And)) {
+                self.position += 1;
+                let right = self.parse_not()?;
+                left = QueryExpr::And(Box::new(left), Box::new(right));
+            }
+            else if matches!(
+                self.peek(),
+                Some(QueryToken::Term(_)) | Some(QueryToken::Not) | Some(QueryToken::LParen)
+            ) {
+                let right = self.parse_not()?;
+                left = QueryExpr::And(Box::new(left), Box::new(right));
+            }
+            else {
+                break;
+            }
+        }
+        Ok(left)
+    }
+
+    fn parse_not(&mut self) -> StoreResult<QueryExpr> {
+        if matches!(self.peek(), Some(QueryToken::Not)) {
+            self.position += 1;
+            let operand = self.parse_not()?;
+            return Ok(QueryExpr::Not(Box::new(operand)));
+        }
+        self.parse_primary()
+    }
+
+    fn parse_primary(&mut self) -> StoreResult<QueryExpr> {
+        match self.peek().cloned() {
+            Some(QueryToken::LParen) => {
+                self.position += 1;
+                let inner = self.parse_or()?;
+                if !matches!(self.peek(), Some(QueryToken::RParen)) {
+                    return Err(StoreError::Validation(
+                        "unclosed parenthesis in query".to_string(),
+                    ));
+                }
+                self.position += 1;
+                Ok(inner)
+            }
+            Some(QueryToken::Term(term_lower)) => {
+                self.position += 1;
+                Ok(QueryExpr::Term(term_lower))
+            }
+            Some(QueryToken::RParen) => Err(StoreError::Validation(
+                "unexpected closing parenthesis in query".to_string(),
+            )),
+            Some(QueryToken::And) | Some(QueryToken::Or) => Err(StoreError::Validation(
+                "missing operand before boolean operator in query".to_string(),
+            )),
+            Some(QueryToken::Not) | None => Err(StoreError::Validation(
+                "missing search term in query".to_string(),
+            )),
+        }
+    }
+}
+
+fn tokenize_query(raw_input: &str) -> StoreResult<Vec<QueryToken>> {
+    let characters: Vec<char> = raw_input.chars().collect();
+    let mut index = 0;
+    let mut tokens = Vec::new();
+
+    while index < characters.len() {
+        let current = characters[index];
+        if current.is_whitespace() {
+            index += 1;
+            continue;
+        }
+        if current == '(' {
+            tokens.push(QueryToken::LParen);
+            index += 1;
+            continue;
+        }
+        if current == ')' {
+            tokens.push(QueryToken::RParen);
+            index += 1;
+            continue;
+        }
+        if current == '-'
+            && index + 1 < characters.len()
+            && !characters[index + 1].is_whitespace()
+        {
+            tokens.push(QueryToken::Not);
+            index += 1;
+            continue;
+        }
+        if current == '"' {
+            index += 1;
+            let mut phrase = String::new();
+            let mut closed = false;
+            while index < characters.len() {
+                let ch = characters[index];
+                if ch == '\\' && index + 1 < characters.len() {
+                    phrase.push(characters[index + 1]);
+                    index += 2;
+                    continue;
+                }
+                if ch == '"' {
+                    closed = true;
+                    index += 1;
+                    break;
+                }
+                phrase.push(ch);
+                index += 1;
+            }
+            if !closed {
+                return Err(StoreError::Validation(
+                    "unclosed quote in query".to_string(),
+                ));
+            }
+            let phrase_lower = phrase.to_lowercase();
+            if !phrase_lower.is_empty() {
+                tokens.push(QueryToken::Term(phrase_lower));
+            }
+            continue;
+        }
+
+        let mut word = String::new();
+        while index < characters.len() {
+            let ch = characters[index];
+            if ch.is_whitespace() || ch == '(' || ch == ')' || ch == '"' {
+                break;
+            }
+            word.push(ch);
+            index += 1;
+        }
+        let word_lower = word.to_lowercase();
+        match word_lower.as_str() {
+            "and" => tokens.push(QueryToken::And),
+            "or" => tokens.push(QueryToken::Or),
+            "not" => tokens.push(QueryToken::Not),
+            _ => tokens.push(QueryToken::Term(word_lower)),
+        }
+    }
+
+    Ok(tokens)
+}
+
+fn parse_time_bound(raw: &str, is_until: bool) -> StoreResult<DateTime<Utc>> {
+    let trimmed = raw.trim();
+    if let Ok(rfc_dt) = DateTime::parse_from_rfc3339(trimmed) {
+        return Ok(rfc_dt.with_timezone(&Utc));
+    }
+
+    let datetime_formats = [
+        "%Y-%m-%dT%H:%M:%S",
+        "%Y-%m-%d %H:%M:%S",
+        "%Y-%m-%dT%H:%M",
+        "%Y-%m-%d %H:%M",
+    ];
+    for pattern in datetime_formats {
+        if let Ok(naive_dt) = NaiveDateTime::parse_from_str(trimmed, pattern) {
+            return Ok(Utc.from_utc_datetime(&naive_dt));
+        }
+    }
+
+    if let Ok(naive_date) = NaiveDate::parse_from_str(trimmed, "%Y-%m-%d") {
+        let naive_dt = if is_until {
+            naive_date
+                .and_hms_nano_opt(23, 59, 59, 999_999_999)
+                .ok_or_else(|| StoreError::Validation("invalid date".to_string()))?
+        }
+        else {
+            naive_date
+                .and_hms_opt(0, 0, 0)
+                .ok_or_else(|| StoreError::Validation("invalid date".to_string()))?
+        };
+        return Ok(Utc.from_utc_datetime(&naive_dt));
+    }
+
+    Err(StoreError::Validation(format!(
+        "invalid timestamp '{}': use YYYY-MM-DD, YYYY-MM-DD HH:MM:SS, or RFC3339",
+        trimmed
+    )))
+}
+
 pub fn format_session_line(session: &SessionInfo) -> String {
     let rooms = session.rooms.join(",");
     if session.role.is_empty() {
@@ -1811,5 +2221,124 @@ mod tests {
         let resolved = store.resolve_by_key(&updated.api_key).unwrap().unwrap();
         assert_eq!(resolved.wake_url, "http://127.0.0.1:9001/hook");
         assert!(resolved.auto_wake);
+    }
+
+    #[test]
+    fn test_boolean_query_parser_and_or_not_parens_quotes() {
+        let simple_and = QueryExpr::parse("auth token").unwrap().unwrap();
+        assert!(simple_and.matches("oauth token refreshed"));
+        assert!(!simple_and.matches("auth only"));
+
+        let or_precedence = QueryExpr::parse("auth AND token OR jwt").unwrap().unwrap();
+        assert!(or_precedence.matches("jwt valid"));
+        assert!(or_precedence.matches("auth token ok"));
+        assert!(!or_precedence.matches("auth only"));
+
+        let grouped = QueryExpr::parse("(auth OR oauth) AND -deprecated NOT \"old v1\"")
+            .unwrap()
+            .unwrap();
+        assert!(grouped.matches("oauth api-key ready"));
+        assert!(!grouped.matches("oauth deprecated"));
+        assert!(!grouped.matches("auth old v1"));
+
+        let hyphen_term = QueryExpr::parse("api-key -draft").unwrap().unwrap();
+        assert!(hyphen_term.matches("updated api-key config"));
+        assert!(!hyphen_term.matches("api-key draft"));
+
+        assert!(QueryExpr::parse("").unwrap().is_none());
+        assert!(QueryExpr::parse("(auth OR").is_err());
+        assert!(QueryExpr::parse("\"unclosed").is_err());
+    }
+
+    #[test]
+    fn test_search_history_late_join_isolation_filters_and_cursor_preserved() {
+        let store = Store::open_memory().unwrap();
+        store.create_room("#dev", "Dev").unwrap();
+        store.create_room("#secret", "Secret").unwrap();
+
+        let early_worker = store.create_session("worker_1", "Dev").unwrap();
+        store.assign_member("#dev", "worker_1").unwrap();
+        store.assign_member("#secret", "worker_1").unwrap();
+
+        let msg1 = store
+            .insert_message("human", "#dev", "init auth schema")
+            .unwrap();
+        let msg2 = store
+            .insert_message("worker_1", "#dev", "implemented token refresh")
+            .unwrap();
+        let _secret_msg = store
+            .insert_message("worker_1", "#secret", "secret auth token")
+            .unwrap();
+        let msg4 = store
+            .insert_message("human", "#dev", "deprecated draft auth note")
+            .unwrap();
+
+        // Late-joining reviewer added AFTER all messages above were sent.
+        let reviewer = store.create_session("reviewer", "QA").unwrap();
+        store.assign_member("#dev", "reviewer").unwrap();
+        assert_eq!(reviewer.last_read_id, 0);
+
+        let full_dev = store
+            .search_history(
+                "reviewer",
+                &HistoryQuery {
+                    channel: Some("#dev".to_string()),
+                    limit: Some(50),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let dev_ids: Vec<i64> = full_dev.iter().map(|item| item.id).collect();
+        assert_eq!(dev_ids, vec![msg1.id, msg2.id, msg4.id]);
+
+        // Reviewer cannot read unassigned #secret.
+        assert!(matches!(
+            store.search_history(
+                "reviewer",
+                &HistoryQuery {
+                    channel: Some("#secret".to_string()),
+                    ..Default::default()
+                },
+            ),
+            Err(StoreError::Forbidden(_))
+        ));
+
+        // Combined sender + boolean query + time range + before cursor.
+        let filtered = store
+            .search_history(
+                "reviewer",
+                &HistoryQuery {
+                    channel: Some("#dev".to_string()),
+                    from: Some("human".to_string()),
+                    since: Some("2000-01-01".to_string()),
+                    until: Some("2099-12-31".to_string()),
+                    query: Some("auth AND -draft".to_string()),
+                    limit: Some(10),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        assert_eq!(filtered.len(), 1);
+        assert_eq!(filtered[0].id, msg1.id);
+
+        let paged = store
+            .search_history(
+                "reviewer",
+                &HistoryQuery {
+                    channel: Some("#dev".to_string()),
+                    before: Some(msg4.id),
+                    limit: Some(1),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        assert_eq!(paged.len(), 1);
+        assert_eq!(paged[0].id, msg2.id);
+
+        // History search must NOT advance last_read_id.
+        let reviewer_after = store.resolve_by_key(&reviewer.api_key).unwrap().unwrap();
+        assert_eq!(reviewer_after.last_read_id, 0);
+        let early_after = store.resolve_by_key(&early_worker.api_key).unwrap().unwrap();
+        assert_eq!(early_after.last_read_id, 0);
     }
 }

@@ -73,6 +73,10 @@ flowchart LR
   - 빈 DB로 최초 기동 시 웹 UI에서 **사용자 이름**과 **서버 비밀번호**를 1회 설정(`POST /api/auth/setup`)할 수 있습니다.
   - 로그인 후 대시보드 상단 및 설정 페이지에서 **이름 변경**과 **비밀번호 변경**을 지원하며, `LEGION_SERVER_PASSWORD` 환경변수가 지정된 경우 환경변수 비밀번호가 우선 적용됩니다.
   - 비밀번호를 잊은 경우 서버에서 `legion --reset-password`를 실행하면 새 임시 비밀번호(`lgpw_...`)를 즉시 발급해 콘솔에 출력합니다.
+- **채널 이력 조회 & 불리언 로그 검색 (`/api/history` · `vexillum read` · MCP `read`)**
+  - 뒤늦게 채널에 합류한 에이전트도 배정된 채널의 과거 전체 로그를 한번에(`--all`) 또는 `--before`/`--limit` 페이지네이션으로 조회할 수 있으며, 미확인 읽음 커서(`last_read_id`)는 건드리지 않습니다.
+  - `AND`, `OR`, `NOT`, `-제외어`, `"정확한 구문"`, `(괄호)` 불리언 검색(`-q`), 발신자(`--from`), 기간(`--since`/`--until`) 필터를 지원해 AI 세션이 긴 대화 이력을 컨텍스트에 계속 유지할 필요 없이 필요한 부분만 꺼내 쓸 수 있습니다.
+  - 배정되지 않은 타 채널 이력 조회 시 `403 FORBIDDEN`으로 엄격히 차단됩니다.
 - **드래그 앤 드롭 채널 배정 & 채널별 메시지/커서 격리**
   - 웹 대시보드에서 에이전트를 채널 카드 사이로 드래그해 배정하고, 채널별 탭에서 해당 채널 메시지 또는 DM을 필터링해 바로 전송할 수 있습니다.
   - `전체 메시지` 피드에서는 오발송을 막기 위해 입력창이 자동으로 숨겨집니다.
@@ -173,7 +177,7 @@ vexillum alias --shell powershell | Invoke-Expression
 | `vexillum profile` | `p` | 내 에이전트 이름·역할·배정된 채널 확인 |
 | `vexillum channel` | `c` | 내 배정 채널, 사용자, 전체 참여 에이전트 목록 |
 | `vexillum send <대상> [본문] [-f <파일>]...` | `s` | DM/`#채널`/`*` 메시지 전송 (`-`로 stdin, `-f` 다중 첨부, 미확인 Piggyback 출력) |
-| `vexillum read` | `r` | 미확인 메시지 수신 (Delta) |
+| `vexillum read [옵션]` | `r` | 미확인 메시지 수신, 또는 `-H/-c/-f/--since/--until/-q/-n/--before/--all`로 채널 이력·검색 |
 | `vexillum download <att_id> [-o <경로>]` | `d` | 채널에 공유된 암호화 첨부파일 다운로드 |
 | `vexillum mcp` | `m` | 로컬 Stdio MCP 브리지 실행 (`send`, `read`, `channel` 3개 툴) |
 | `vexillum alias` | `a` | `vx`, `vex`, `vexil` 쉘 별칭 스니펫 출력 |
@@ -189,6 +193,9 @@ vx s "#frontend" "API 스펙 확인 완료"       # 채널 메시지 전송 (+ �
 vx s "#frontend" "시안 확인" -f ./mockup.png # 파일 첨부 전송 (-f 반복 가능)
 vx s coder "src/auth.rs:42 수정 필요"       # 특정 에이전트에게 DM 전송
 vx r                                        # 미확인 메시지 읽기
+vx r -c "#frontend" --all                   # 채널 과거 전체 이력 조회 (커서 유지)
+vx r -c "#frontend" -q "(auth OR jwt) AND -draft" -f worker_1 --since 2026-12-01 # 조건부 검색
+vx r -c "#frontend" --before 50 -n 20       # 이전 로그 역방향 페이징
 vx d att_0123456789abcdef                   # 암호화 첨부파일 다운로드
 echo "여러 줄 본문" | vx s "#dev" -         # 표준입력으로 여러 줄 안전 전송
 ```

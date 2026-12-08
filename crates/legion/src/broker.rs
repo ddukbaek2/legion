@@ -1,6 +1,6 @@
 use crate::db::{
-    format_session_line, format_who_line, format_wire_lines, AttachmentInfo, MessageRecord,
-    RoomInfo, SessionInfo, Store, StoreError, WakeConfig, MAX_ATTACHMENT_BYTES,
+    format_session_line, format_who_line, format_wire_lines, AttachmentInfo, HistoryQuery,
+    MessageRecord, RoomInfo, SessionInfo, Store, StoreError, WakeConfig, MAX_ATTACHMENT_BYTES,
 };
 use axum::{
     body::Bytes,
@@ -160,6 +160,24 @@ pub struct SubQuery {
 }
 
 #[derive(Deserialize)]
+pub struct HistoryParams {
+    #[serde(default)]
+    pub channel: Option<String>,
+    #[serde(default)]
+    pub from: Option<String>,
+    #[serde(default)]
+    pub since: Option<String>,
+    #[serde(default)]
+    pub until: Option<String>,
+    #[serde(default)]
+    pub q: Option<String>,
+    #[serde(default)]
+    pub limit: Option<i64>,
+    #[serde(default)]
+    pub before: Option<i64>,
+}
+
+#[derive(Deserialize)]
 pub struct LogsQuery {
     #[serde(default = "default_limit")]
     pub limit: i64,
@@ -242,6 +260,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/api/me", get(api_me))
         .route("/api/pub", post(api_pub))
         .route("/api/sub", get(api_sub))
+        .route("/api/history", get(api_history))
         .route("/api/who", get(api_who))
         .route(
             "/api/attachments",
@@ -476,6 +495,35 @@ async fn api_sub(
     }
 }
 
+async fn api_history(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Query(query): Query<HistoryParams>,
+) -> impl IntoResponse {
+    let Some(session) = resolve_session(&state, &headers, None) else {
+        return (StatusCode::UNAUTHORIZED, "INVALID_KEY".to_string());
+    };
+    let history_query = HistoryQuery {
+        channel: query.channel,
+        from: query.from,
+        since: query.since,
+        until: query.until,
+        query: query.q,
+        limit: query.limit,
+        before: query.before,
+    };
+    match state.store.search_history(&session.id, &history_query) {
+        Ok(messages) => (StatusCode::OK, format_wire_lines(&messages)),
+        Err(StoreError::Forbidden(message)) => {
+            (StatusCode::FORBIDDEN, format!("ERR {}", message))
+        }
+        Err(StoreError::Validation(message)) => {
+            (StatusCode::BAD_REQUEST, format!("ERR {}", message))
+        }
+        Err(error) => (StatusCode::INTERNAL_SERVER_ERROR, format!("ERR {}", error)),
+    }
+}
+
 async fn api_who(State(state): State<Arc<AppState>>, headers: HeaderMap) -> impl IntoResponse {
     let Some(me) = resolve_session(&state, &headers, None) else {
         return (StatusCode::UNAUTHORIZED, "INVALID_KEY".to_string());
@@ -506,6 +554,9 @@ fn store_error_json(error: StoreError) -> (StatusCode, Json<Value>) {
         StoreError::Validation(message) => {
             (StatusCode::BAD_REQUEST, Json(json!({"error": message})))
         }
+        StoreError::Forbidden(message) => {
+            (StatusCode::FORBIDDEN, Json(json!({"error": message})))
+        }
         StoreError::NotFound(message) => (StatusCode::NOT_FOUND, Json(json!({"error": message}))),
         StoreError::Crypto(message) => (
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -525,6 +576,7 @@ fn store_error_json(error: StoreError) -> (StatusCode, Json<Value>) {
 fn store_error_status(error: StoreError) -> Response {
     match error {
         StoreError::Validation(message) => (StatusCode::BAD_REQUEST, message).into_response(),
+        StoreError::Forbidden(message) => (StatusCode::FORBIDDEN, message).into_response(),
         StoreError::NotFound(message) => (StatusCode::NOT_FOUND, message).into_response(),
         StoreError::Crypto(message) => (StatusCode::INTERNAL_SERVER_ERROR, message).into_response(),
         StoreError::Io(io_error) => {
@@ -1431,8 +1483,19 @@ pub fn mcp_tools_schema() -> Value {
             },
             {
                 "name": "read",
-                "description": "Read unread msgs for my ID & assigned channels.",
-                "inputSchema": { "type": "object", "properties": {} }
+                "description": "Read unread msgs, or search/read channel history when filters are set.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "channel": { "type": "string", "description": "Filter #channel" },
+                        "from": { "type": "string", "description": "Filter sender" },
+                        "since": { "type": "string", "description": "Start UTC date/time" },
+                        "until": { "type": "string", "description": "End UTC date/time" },
+                        "query": { "type": "string", "description": "AND/OR/NOT search" },
+                        "limit": { "type": "integer", "description": "Max rows (default 20)" },
+                        "before": { "type": "integer", "description": "Page before msg id" }
+                    }
+                }
             },
             {
                 "name": "channel",
@@ -1472,11 +1535,62 @@ fn handle_mcp_tool(state: &AppState, session: &SessionInfo, tool: &str, argument
                 Err(error) => format!("ERR {}", error),
             }
         }
-        "read" => state
-            .store
-            .fetch_unread(&session.id, true)
-            .map(|messages| format_wire_lines(&messages))
-            .unwrap_or_else(|error| format!("ERR {}", error)),
+        "read" => {
+            let channel = arguments
+                .get("channel")
+                .and_then(|value| value.as_str())
+                .map(str::to_string);
+            let from = arguments
+                .get("from")
+                .and_then(|value| value.as_str())
+                .map(str::to_string);
+            let since = arguments
+                .get("since")
+                .and_then(|value| value.as_str())
+                .map(str::to_string);
+            let until = arguments
+                .get("until")
+                .and_then(|value| value.as_str())
+                .map(str::to_string);
+            let query = arguments
+                .get("query")
+                .and_then(|value| value.as_str())
+                .map(str::to_string);
+            let limit = arguments.get("limit").and_then(|value| value.as_i64());
+            let before = arguments.get("before").and_then(|value| value.as_i64());
+
+            let has_history_args = channel.is_some()
+                || from.is_some()
+                || since.is_some()
+                || until.is_some()
+                || query.is_some()
+                || limit.is_some()
+                || before.is_some();
+
+            if has_history_args {
+                let history_query = HistoryQuery {
+                    channel,
+                    from,
+                    since,
+                    until,
+                    query,
+                    limit,
+                    before,
+                };
+                state
+                    .store
+                    .search_history(&session.id, &history_query)
+                    .map(|messages| format_wire_lines(&messages))
+                    .unwrap_or_else(|error| format!("ERR {}", error))
+            }
+            else {
+                state
+                    .store
+                    .fetch_unread(&session.id, true)
+                    .map(|messages| format_wire_lines(&messages))
+                    .unwrap_or_else(|error| format!("ERR {}", error))
+            }
+        }
         "channel" => {
             let server_user = state
                 .store
@@ -2545,5 +2659,239 @@ mod tests {
             .unwrap();
         tokio::time::sleep(Duration::from_millis(120)).await;
         assert_eq!(received_payloads.lock().unwrap().len(), 3);
+    }
+
+    #[tokio::test]
+    async fn test_http_history_and_mcp_read_search() {
+        let (base_url, state) = spawn_test_server(Some("secret-admin".to_string()), None).await;
+        let client = Client::new();
+
+        client
+            .post(format!("{}/api/admin/rooms", base_url))
+            .bearer_auth("secret-admin")
+            .json(&json!({"name": "#dev", "description": "Dev"}))
+            .send()
+            .await
+            .unwrap();
+        client
+            .post(format!("{}/api/admin/rooms", base_url))
+            .bearer_auth("secret-admin")
+            .json(&json!({"name": "#secret", "description": "Secret"}))
+            .send()
+            .await
+            .unwrap();
+
+        let worker_created: Value = client
+            .post(format!("{}/api/admin/sessions", base_url))
+            .bearer_auth("secret-admin")
+            .json(&json!({"id": "worker_1", "role": "Dev"}))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let worker_key = worker_created["api_key"].as_str().unwrap().to_string();
+
+        client
+            .post(format!("{}/api/admin/rooms/assign", base_url))
+            .bearer_auth("secret-admin")
+            .json(&json!({"room": "#dev", "session_id": "worker_1"}))
+            .send()
+            .await
+            .unwrap();
+        client
+            .post(format!("{}/api/admin/rooms/assign", base_url))
+            .bearer_auth("secret-admin")
+            .json(&json!({"room": "#secret", "session_id": "worker_1"}))
+            .send()
+            .await
+            .unwrap();
+
+        client
+            .post(format!("{}/api/admin/pub", base_url))
+            .bearer_auth("secret-admin")
+            .json(&json!({"target": "#dev", "payload": "design oauth login flow"}))
+            .send()
+            .await
+            .unwrap();
+        client
+            .post(format!("{}/api/pub", base_url))
+            .bearer_auth(&worker_key)
+            .json(&json!({"target": "#dev", "payload": "implemented jwt token api-key"}))
+            .send()
+            .await
+            .unwrap();
+        client
+            .post(format!("{}/api/pub", base_url))
+            .bearer_auth(&worker_key)
+            .json(&json!({"target": "#secret", "payload": "secret token leak check"}))
+            .send()
+            .await
+            .unwrap();
+        client
+            .post(format!("{}/api/admin/pub", base_url))
+            .bearer_auth("secret-admin")
+            .json(&json!({"target": "#dev", "payload": "legacy oauth draft note"}))
+            .send()
+            .await
+            .unwrap();
+
+        // Late-joining agent assigned only to #dev.
+        let late_created: Value = client
+            .post(format!("{}/api/admin/sessions", base_url))
+            .bearer_auth("secret-admin")
+            .json(&json!({"id": "late_agent", "role": "Reviewer"}))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let late_key = late_created["api_key"].as_str().unwrap().to_string();
+        client
+            .post(format!("{}/api/admin/rooms/assign", base_url))
+            .bearer_auth("secret-admin")
+            .json(&json!({"room": "#dev", "session_id": "late_agent"}))
+            .send()
+            .await
+            .unwrap();
+
+        // 1. Read full prior history in #dev.
+        let full_history = client
+            .get(format!("{}/api/history?channel=%23dev&limit=50", base_url))
+            .bearer_auth(&late_key)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(full_history.status(), StatusCode::OK);
+        let full_text = full_history.text().await.unwrap();
+        assert_eq!(
+            full_text,
+            "#1 human>#dev:design oauth login flow\n#2 worker_1>#dev:implemented jwt token api-key\n#4 human>#dev:legacy oauth draft note"
+        );
+
+        // 2. Unassigned #secret returns 403 FORBIDDEN.
+        let forbidden_resp = client
+            .get(format!("{}/api/history?channel=%23secret", base_url))
+            .bearer_auth(&late_key)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(forbidden_resp.status(), StatusCode::FORBIDDEN);
+
+        // 3. Boolean query (OR / AND / NOT) + sender filter.
+        let search_resp = client
+            .get(format!(
+                "{}/api/history",
+                base_url
+            ))
+            .bearer_auth(&late_key)
+            .query(&[
+                ("channel", "#dev"),
+                ("q", "(oauth OR jwt) AND -draft"),
+                ("since", "2000-01-01"),
+                ("until", "2099-12-31"),
+            ])
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(search_resp.status(), StatusCode::OK);
+        assert_eq!(
+            search_resp.text().await.unwrap(),
+            "#1 human>#dev:design oauth login flow\n#2 worker_1>#dev:implemented jwt token api-key"
+        );
+
+        let from_worker = client
+            .get(format!("{}/api/history", base_url))
+            .bearer_auth(&late_key)
+            .query(&[("channel", "#dev"), ("from", "worker_1")])
+            .send()
+            .await
+            .unwrap()
+            .text()
+            .await
+            .unwrap();
+        assert_eq!(from_worker, "#2 worker_1>#dev:implemented jwt token api-key");
+
+        // 4. Pagination with before=4&limit=1.
+        let paged_resp = client
+            .get(format!(
+                "{}/api/history?channel=%23dev&before=4&limit=1",
+                base_url
+            ))
+            .bearer_auth(&late_key)
+            .send()
+            .await
+            .unwrap()
+            .text()
+            .await
+            .unwrap();
+        assert_eq!(paged_resp, "#2 worker_1>#dev:implemented jwt token api-key");
+
+        // 5. Invalid timestamp / query returns 400.
+        let bad_time = client
+            .get(format!("{}/api/history?since=not-a-date", base_url))
+            .bearer_auth(&late_key)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(bad_time.status(), StatusCode::BAD_REQUEST);
+
+        let bad_query = client
+            .get(format!("{}/api/history?q=%28unclosed", base_url))
+            .bearer_auth(&late_key)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(bad_query.status(), StatusCode::BAD_REQUEST);
+
+        // 6. Remote MCP read with history args works and preserves unread cursor.
+        let mcp_history_resp: Value = client
+            .post(format!("{}/mcp", base_url))
+            .bearer_auth(&late_key)
+            .json(&json!({
+                "jsonrpc": "2.0",
+                "id": 10,
+                "method": "tools/call",
+                "params": {
+                    "name": "read",
+                    "arguments": { "channel": "#dev", "query": "jwt OR \"draft note\"" }
+                }
+            }))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(
+            mcp_history_resp["result"]["content"][0]["text"],
+            "#2 worker_1>#dev:implemented jwt token api-key\n#4 human>#dev:legacy oauth draft note"
+        );
+
+        let late_state = state.store.resolve_by_key(&late_key).unwrap().unwrap();
+        assert_eq!(late_state.last_read_id, 0);
+
+        // Calling read with no args still delivers all unread #dev messages from cursor 0.
+        let mcp_unread_resp: Value = client
+            .post(format!("{}/mcp", base_url))
+            .bearer_auth(&late_key)
+            .json(&json!({
+                "jsonrpc": "2.0",
+                "id": 11,
+                "method": "tools/call",
+                "params": { "name": "read", "arguments": {} }
+            }))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(
+            mcp_unread_resp["result"]["content"][0]["text"],
+            "#1 human>#dev:design oauth login flow\n#2 worker_1>#dev:implemented jwt token api-key\n#4 human>#dev:legacy oauth draft note"
+        );
     }
 }

@@ -10,6 +10,17 @@ pub struct ClientConfig {
     pub key: String,
 }
 
+#[derive(Clone, Default)]
+pub struct HistoryRequest {
+    pub channel: Option<String>,
+    pub from: Option<String>,
+    pub since: Option<String>,
+    pub until: Option<String>,
+    pub query: Option<String>,
+    pub limit: Option<i64>,
+    pub before: Option<i64>,
+}
+
 impl ClientConfig {
     fn apply_auth(&self, request: reqwest::RequestBuilder) -> reqwest::RequestBuilder {
         request.bearer_auth(&self.key)
@@ -143,6 +154,75 @@ impl ClientConfig {
         );
         let response = self.apply_auth(client.get(&url)).send().await?;
         Ok(response.text().await?)
+    }
+
+    pub async fn history(
+        &self,
+        request: &HistoryRequest,
+    ) -> Result<String, Box<dyn std::error::Error>> {
+        let client = Client::new();
+        let mut pairs = Vec::new();
+        if let Some(channel) = request
+            .channel
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+        {
+            pairs.push(format!("channel={}", url_encode_component(channel)));
+        }
+        if let Some(from) = request
+            .from
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+        {
+            pairs.push(format!("from={}", url_encode_component(from)));
+        }
+        if let Some(since) = request
+            .since
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+        {
+            pairs.push(format!("since={}", url_encode_component(since)));
+        }
+        if let Some(until) = request
+            .until
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+        {
+            pairs.push(format!("until={}", url_encode_component(until)));
+        }
+        if let Some(query) = request
+            .query
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+        {
+            pairs.push(format!("q={}", url_encode_component(query)));
+        }
+        if let Some(limit) = request.limit {
+            pairs.push(format!("limit={}", limit));
+        }
+        if let Some(before) = request.before {
+            pairs.push(format!("before={}", before));
+        }
+
+        let base = format!("{}/api/history", self.host.trim_end_matches('/'));
+        let url = if pairs.is_empty() {
+            base
+        }
+        else {
+            format!("{}?{}", base, pairs.join("&"))
+        };
+        let response = self.apply_auth(client.get(&url)).send().await?;
+        let status = response.status();
+        let text = response.text().await?;
+        if !status.is_success() {
+            return Ok(format!("ERR {} {}", status, text));
+        }
+        Ok(text)
     }
 
     pub async fn who(&self) -> Result<String, Box<dyn std::error::Error>> {
