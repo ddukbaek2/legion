@@ -286,7 +286,7 @@
     pointer-events: none;
   }
 
-  input, button {
+  input, textarea, button {
     background: var(--input-bg);
     color: var(--text);
     border: 1px solid var(--border);
@@ -298,7 +298,7 @@
     transition: background-color 0.12s ease, border-color 0.12s ease;
   }
 
-  input:focus {
+  input:focus, textarea:focus {
     border-color: var(--accent);
   }
 
@@ -1112,16 +1112,27 @@
 
   form.composer {
     display: flex;
-    gap: 6px;
-    padding: 8px 12px;
+    gap: 10px;
+    padding: 12px 14px;
     border-top: 1px solid var(--border);
     background: var(--card);
-    align-items: center;
+    align-items: flex-end;
   }
 
-  form.composer input[name="payload"] {
+  form.composer textarea[name="payload"] {
     flex: 1;
-    height: 32px;
+    min-height: 80px;
+    max-height: 220px;
+    resize: vertical;
+    padding: 10px 12px;
+    font-size: 13.5px;
+    line-height: 1.5;
+    overflow-y: auto;
+  }
+
+  .composer-action-btn {
+    width: 40px;
+    height: 40px;
   }
 
   .hint {
@@ -1615,9 +1626,9 @@
       <div id="pendingAttachmentsBar" class="pending-bar hidden"></div>
       <form class="composer hidden" id="sendForm">
         <input id="composerFileInput" type="file" multiple class="hidden" />
-        <button id="attachFileBtn" type="button" class="icon-btn" title="파일 첨부" aria-label="파일 첨부"><svg class="ico"><use href="#ico-attach"/></svg></button>
-        <input id="composerPayload" name="payload" placeholder="메시지 입력" />
-        <button id="composerSendBtn" type="submit" class="icon-btn primary" title="전송" aria-label="전송"><svg class="ico"><use href="#ico-send"/></svg></button>
+        <button id="attachFileBtn" type="button" class="icon-btn composer-action-btn" title="파일 첨부" aria-label="파일 첨부"><svg class="ico"><use href="#ico-attach"/></svg></button>
+        <textarea id="composerPayload" name="payload" rows="3" placeholder="메시지 입력"></textarea>
+        <button id="composerSendBtn" type="submit" class="icon-btn primary composer-action-btn" title="전송" aria-label="전송"><svg class="ico"><use href="#ico-send"/></svg></button>
       </form>
     </section>
   </main>
@@ -1859,6 +1870,7 @@
   let currentPreviewBlobUrl = '';
   let editingOriginalId = null;
   let isDragging = false;
+  let fileDragDepth = 0;
   let lastSessionsJson = '';
   let lastRoomsJson = '';
   let currentServerPassword = '';
@@ -3335,6 +3347,28 @@
     }
   });
 
+  function resizeComposerTextarea() {
+    composerPayloadInput.style.height = 'auto';
+    const nextHeight = Math.max(80, Math.min(220, composerPayloadInput.scrollHeight));
+    composerPayloadInput.style.height = nextHeight + 'px';
+  }
+
+  function hasDraggedFiles(event) {
+    if (!event.dataTransfer || !event.dataTransfer.types) {
+      return false;
+    }
+    return Array.from(event.dataTransfer.types).includes('Files');
+  }
+
+  composerPayloadInput.addEventListener('input', resizeComposerTextarea);
+
+  composerPayloadInput.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter' && !event.shiftKey && !event.isComposing && event.keyCode !== 229) {
+      event.preventDefault();
+      sendForm.requestSubmit();
+    }
+  });
+
   composerPayloadInput.addEventListener('paste', (event) => {
     if (!event.clipboardData || !event.clipboardData.items) {
       return;
@@ -3353,29 +3387,66 @@
     }
   });
 
-  feedSection.addEventListener('dragover', (event) => {
-    if (selectedRoom === null || isDragging) {
+  window.addEventListener('dragover', (event) => {
+    if (!isDragging && hasDraggedFiles(event)) {
+      event.preventDefault();
+    }
+  });
+
+  window.addEventListener('drop', (event) => {
+    fileDragDepth = 0;
+    feedSection.classList.remove('file-drag-over');
+    if (!isDragging && hasDraggedFiles(event)) {
+      event.preventDefault();
+    }
+  });
+
+  window.addEventListener('dragend', () => {
+    fileDragDepth = 0;
+    feedSection.classList.remove('file-drag-over');
+  });
+
+  feedSection.addEventListener('dragenter', (event) => {
+    if (isDragging || !hasDraggedFiles(event)) {
       return;
     }
-    if (event.dataTransfer && Array.from(event.dataTransfer.types || []).includes('Files')) {
-      event.preventDefault();
+    event.preventDefault();
+    fileDragDepth += 1;
+    if (selectedRoom !== null) {
+      feedSection.classList.add('file-drag-over');
+    }
+  });
+
+  feedSection.addEventListener('dragover', (event) => {
+    if (isDragging || !hasDraggedFiles(event)) {
+      return;
+    }
+    event.preventDefault();
+    event.dataTransfer.dropEffect = selectedRoom !== null ? 'copy' : 'none';
+    if (selectedRoom !== null) {
       feedSection.classList.add('file-drag-over');
     }
   });
 
   feedSection.addEventListener('dragleave', (event) => {
-    if (!feedSection.contains(event.relatedTarget)) {
+    if (isDragging || !hasDraggedFiles(event)) {
+      return;
+    }
+    fileDragDepth = Math.max(0, fileDragDepth - 1);
+    if (fileDragDepth === 0) {
       feedSection.classList.remove('file-drag-over');
     }
   });
 
   feedSection.addEventListener('drop', (event) => {
+    fileDragDepth = 0;
     feedSection.classList.remove('file-drag-over');
     if (isDragging) {
       return;
     }
     if (event.dataTransfer && event.dataTransfer.files && event.dataTransfer.files.length > 0) {
       event.preventDefault();
+      event.stopPropagation();
       addPendingFiles(event.dataTransfer.files);
     }
   });
@@ -3857,6 +3928,7 @@
         return;
       }
       composerPayloadInput.value = '';
+      resizeComposerTextarea();
       pendingFiles = [];
       renderPendingFiles();
       refreshAll();
