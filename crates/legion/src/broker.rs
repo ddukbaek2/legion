@@ -7,7 +7,7 @@ use axum::{
     extract::{DefaultBodyLimit, Path, Query, State},
     http::{header, HeaderMap, HeaderValue, StatusCode},
     response::{Html, IntoResponse, Response},
-    routing::{delete, get, post, put},
+    routing::{get, post, put},
     Json, Router,
 };
 use serde::{Deserialize, Serialize};
@@ -54,6 +54,8 @@ pub struct UpdateSessionReq {
     pub role: String,
     #[serde(default)]
     pub wake_url: Option<String>,
+    #[serde(default)]
+    pub auto_wake: Option<bool>,
 }
 
 #[derive(Deserialize)]
@@ -61,6 +63,14 @@ pub struct CreateRoomReq {
     pub name: String,
     #[serde(default)]
     pub description: String,
+}
+
+#[derive(Deserialize)]
+pub struct UpdateRoomReq {
+    #[serde(default)]
+    pub description: Option<String>,
+    #[serde(default)]
+    pub auto_wake: Option<bool>,
 }
 
 #[derive(Deserialize)]
@@ -253,7 +263,10 @@ pub fn build_router(state: Arc<AppState>) -> Router {
             "/api/admin/rooms",
             get(admin_list_rooms).post(admin_create_room),
         )
-        .route("/api/admin/rooms/:name", delete(admin_delete_room))
+        .route(
+            "/api/admin/rooms/:name",
+            put(admin_update_room).delete(admin_delete_room),
+        )
         .route("/api/admin/rooms/assign", post(admin_assign_member))
         .route("/api/admin/rooms/unassign", post(admin_unassign_member))
         .route("/api/admin/logs", get(admin_logs))
@@ -570,6 +583,7 @@ async fn admin_update_session(
         &request.id,
         &request.role,
         request.wake_url.as_deref(),
+        request.auto_wake,
     ) {
         Ok(info) => (StatusCode::OK, Json(serde_json::to_value(info).unwrap())),
         Err(error) => store_error_json(error),
@@ -615,6 +629,27 @@ async fn admin_create_room(
         );
     }
     match state.store.create_room(&request.name, &request.description) {
+        Ok(info) => (StatusCode::OK, Json(serde_json::to_value(info).unwrap())),
+        Err(error) => store_error_json(error),
+    }
+}
+
+async fn admin_update_room(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(name): Path<String>,
+    Json(request): Json<UpdateRoomReq>,
+) -> impl IntoResponse {
+    if !check_admin(&state, &headers) {
+        return (
+            StatusCode::UNAUTHORIZED,
+            Json(json!({"error": "UNAUTHORIZED"})),
+        );
+    }
+    match state
+        .store
+        .update_room(&name, request.description.as_deref(), request.auto_wake)
+    {
         Ok(info) => (StatusCode::OK, Json(serde_json::to_value(info).unwrap())),
         Err(error) => store_error_json(error),
     }
@@ -1063,6 +1098,7 @@ async fn admin_wake(
         &server_user,
         None,
         request.message.as_deref(),
+        false,
     )
     .await;
     (StatusCode::OK, Json(serde_json::to_value(report).unwrap()))
@@ -1074,14 +1110,20 @@ fn spawn_auto_wake_for_message(
     sender: String,
     message_id: i64,
 ) {
-    let auto_enabled = state
+    let any_agent_auto_wake = state
         .store
-        .get_wake_config()
-        .map(|config| config.auto_enabled)
+        .list_sessions()
+        .map(|sessions| sessions.iter().any(|session| session.auto_wake))
         .unwrap_or(false);
-    if !auto_enabled {
+    let any_channel_auto_wake = state
+        .store
+        .list_rooms()
+        .map(|rooms| rooms.iter().any(|room| room.auto_wake))
+        .unwrap_or(false);
+    if !any_agent_auto_wake && !any_channel_auto_wake {
         return;
     }
+
     tokio::spawn(async move {
         if target.starts_with('#') {
             let _ = dispatch_wake(
@@ -1093,6 +1135,7 @@ fn spawn_auto_wake_for_message(
                 &sender,
                 Some(message_id),
                 None,
+                true,
             )
             .await;
         }
@@ -1106,6 +1149,7 @@ fn spawn_auto_wake_for_message(
                 &sender,
                 Some(message_id),
                 None,
+                true,
             )
             .await;
         }
@@ -1119,6 +1163,7 @@ fn spawn_auto_wake_for_message(
                 &sender,
                 Some(message_id),
                 None,
+                true,
             )
             .await;
         }
@@ -1134,12 +1179,18 @@ async fn dispatch_wake(
     sender_label: &str,
     message_id: Option<i64>,
     note: Option<&str>,
+    only_auto_wake: bool,
 ) -> WakeReport {
     let _ = state.tx.send(0);
 
     let sessions = state.store.list_sessions().unwrap_or_default();
+    let rooms = state.store.list_rooms().unwrap_or_default();
+    let auto_wake_rooms: HashSet<String> = rooms
+        .into_iter()
+        .filter(|room| room.auto_wake)
+        .map(|room| room.name)
+        .collect();
     let wake_config = state.store.get_wake_config().unwrap_or(WakeConfig {
-        auto_enabled: false,
         webhook_url: String::new(),
         webhook_token: String::new(),
     });
@@ -1181,6 +1232,17 @@ async fn dispatch_wake(
         }
         else if session.rooms.is_empty() && reason != "test" {
             continue;
+        }
+
+        if only_auto_wake {
+            let allowed_by_channel = match normalized_room {
+                Some(ref expected_room) => auto_wake_rooms.contains(expected_room),
+                None if trimmed_session_filter.is_some() => false,
+                None => session.rooms.iter().any(|room| auto_wake_rooms.contains(room)),
+            };
+            if !session.auto_wake && !allowed_by_channel {
+                continue;
+            }
         }
 
         if seen_ids.insert(session.id.clone()) {
@@ -1356,25 +1418,25 @@ pub fn mcp_tools_schema() -> Value {
     json!({
         "tools": [
             {
-                "name": "pub",
-                "description": "Send msg to session ID or #room. Returns unread inbox.",
+                "name": "send",
+                "description": "Send msg to session ID or #channel. Returns unread inbox.",
                 "inputSchema": {
                     "type": "object",
                     "properties": {
-                        "to": { "type": "string", "description": "Target ID or #room" },
+                        "to": { "type": "string", "description": "Target ID or #channel" },
                         "msg": { "type": "string", "description": "Compact 1-line message" }
                     },
                     "required": ["to", "msg"]
                 }
             },
             {
-                "name": "sub",
-                "description": "Read unread msgs for my ID & assigned rooms.",
+                "name": "read",
+                "description": "Read unread msgs for my ID & assigned channels.",
                 "inputSchema": { "type": "object", "properties": {} }
             },
             {
-                "name": "who",
-                "description": "Show my assigned rooms & all sessions.",
+                "name": "channel",
+                "description": "Show my assigned channels & all sessions.",
                 "inputSchema": { "type": "object", "properties": {} }
             }
         ]
@@ -1383,7 +1445,7 @@ pub fn mcp_tools_schema() -> Value {
 
 fn handle_mcp_tool(state: &AppState, session: &SessionInfo, tool: &str, arguments: &Value) -> String {
     match tool {
-        "pub" => {
+        "send" => {
             let to = arguments
                 .get("to")
                 .and_then(|value| value.as_str())
@@ -1410,12 +1472,12 @@ fn handle_mcp_tool(state: &AppState, session: &SessionInfo, tool: &str, argument
                 Err(error) => format!("ERR {}", error),
             }
         }
-        "sub" => state
+        "read" => state
             .store
             .fetch_unread(&session.id, true)
             .map(|messages| format_wire_lines(&messages))
             .unwrap_or_else(|error| format!("ERR {}", error)),
-        "who" => {
+        "channel" => {
             let server_user = state
                 .store
                 .get_server_user()
@@ -1898,6 +1960,11 @@ mod tests {
             .unwrap();
         let tools = tools_resp["result"]["tools"].as_array().unwrap();
         assert_eq!(tools.len(), 3);
+        let tool_names: Vec<&str> = tools
+            .iter()
+            .filter_map(|item| item.get("name").and_then(|value| value.as_str()))
+            .collect();
+        assert_eq!(tool_names, vec!["send", "read", "channel"]);
 
         client
             .post(format!("{}/api/admin/pub", base_url))
@@ -1914,7 +1981,7 @@ mod tests {
                 "id": 3,
                 "method": "tools/call",
                 "params": {
-                    "name": "pub",
+                    "name": "send",
                     "arguments": { "to": "#all", "msg": "plan ready" }
                 }
             }))
@@ -1935,7 +2002,7 @@ mod tests {
                 "jsonrpc": "2.0",
                 "id": 4,
                 "method": "tools/call",
-                "params": { "name": "who", "arguments": {} }
+                "params": { "name": "channel", "arguments": {} }
             }))
             .send()
             .await
@@ -2388,7 +2455,6 @@ mod tests {
             .put(format!("{}/api/admin/wake-config", base_url))
             .bearer_auth("secret-admin")
             .json(&json!({
-                "auto_enabled": true,
                 "webhook_url": hook_url,
                 "webhook_token": "hook-secret"
             }))
@@ -2396,6 +2462,17 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(put_wake.status(), StatusCode::OK);
+
+        // When both channel and agent have auto_wake == false, publishing does NOT auto-wake.
+        client
+            .post(format!("{}/api/admin/pub", base_url))
+            .bearer_auth("secret-admin")
+            .json(&json!({"target": "#dev", "payload": "quiet message"}))
+            .send()
+            .await
+            .unwrap();
+        tokio::time::sleep(Duration::from_millis(80)).await;
+        assert_eq!(received_payloads.lock().unwrap().len(), 0);
 
         let wake_resp: Value = client
             .post(format!("{}/api/admin/wake", base_url))
@@ -2409,15 +2486,64 @@ mod tests {
             .unwrap();
         assert_eq!(wake_resp["webhooks_sent"], 1);
         assert_eq!(wake_resp["woken_sessions"][0]["id"], "worker_1");
-        assert_eq!(wake_resp["woken_sessions"][0]["unread"], 1);
+        assert_eq!(wake_resp["woken_sessions"][0]["unread"], 2);
 
-        let captured = received_payloads.lock().unwrap();
-        assert_eq!(captured.len(), 1);
-        assert_eq!(captured[0].0.as_deref(), Some("Bearer hook-secret"));
-        assert_eq!(captured[0].1["event"], "wake");
-        assert_eq!(captured[0].1["reason"], "manual");
-        assert_eq!(captured[0].1["target"], "#dev");
-        assert_eq!(captured[0].1["agents"][0]["id"], "worker_1");
-        assert_eq!(captured[0].1["agents"][0]["unread"], 1);
+        {
+            let captured = received_payloads.lock().unwrap();
+            assert_eq!(captured.len(), 1);
+            assert_eq!(captured[0].0.as_deref(), Some("Bearer hook-secret"));
+            assert_eq!(captured[0].1["event"], "wake");
+            assert_eq!(captured[0].1["reason"], "manual");
+            assert_eq!(captured[0].1["target"], "#dev");
+            assert_eq!(captured[0].1["agents"][0]["id"], "worker_1");
+            assert_eq!(captured[0].1["agents"][0]["unread"], 2);
+        }
+
+        // Enabling auto_wake on channel #dev triggers automatic webhook on message.
+        let room_update = client
+            .put(format!("{}/api/admin/rooms/%23dev", base_url))
+            .bearer_auth("secret-admin")
+            .json(&json!({"auto_wake": true}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(room_update.status(), StatusCode::OK);
+        let room_json: Value = room_update.json().await.unwrap();
+        assert_eq!(room_json["auto_wake"], true);
+
+        client
+            .post(format!("{}/api/admin/pub", base_url))
+            .bearer_auth("secret-admin")
+            .json(&json!({"target": "#dev", "payload": "auto wake channel ping"}))
+            .send()
+            .await
+            .unwrap();
+        tokio::time::sleep(Duration::from_millis(120)).await;
+        assert_eq!(received_payloads.lock().unwrap().len(), 2);
+
+        // Turn off channel auto_wake, turn on agent auto_wake, and verify DM wakes worker_1.
+        client
+            .put(format!("{}/api/admin/rooms/%23dev", base_url))
+            .bearer_auth("secret-admin")
+            .json(&json!({"auto_wake": false}))
+            .send()
+            .await
+            .unwrap();
+        client
+            .put(format!("{}/api/admin/sessions/worker_1", base_url))
+            .bearer_auth("secret-admin")
+            .json(&json!({"id": "worker_1", "role": "Dev", "auto_wake": true}))
+            .send()
+            .await
+            .unwrap();
+        client
+            .post(format!("{}/api/admin/pub", base_url))
+            .bearer_auth("secret-admin")
+            .json(&json!({"target": "worker_1", "payload": "direct auto wake"}))
+            .send()
+            .await
+            .unwrap();
+        tokio::time::sleep(Duration::from_millis(120)).await;
+        assert_eq!(received_payloads.lock().unwrap().len(), 3);
     }
 }

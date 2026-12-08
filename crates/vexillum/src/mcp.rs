@@ -6,25 +6,25 @@ pub fn mcp_tools_schema() -> Value {
     json!({
         "tools": [
             {
-                "name": "pub",
-                "description": "Send msg to session ID or #room. Returns unread inbox.",
+                "name": "send",
+                "description": "Send msg to session ID or #channel. Returns unread inbox.",
                 "inputSchema": {
                     "type": "object",
                     "properties": {
-                        "to": { "type": "string", "description": "Target ID or #room" },
+                        "to": { "type": "string", "description": "Target ID or #channel" },
                         "msg": { "type": "string", "description": "Compact 1-line message" }
                     },
                     "required": ["to", "msg"]
                 }
             },
             {
-                "name": "sub",
-                "description": "Read unread msgs for my ID & assigned rooms.",
+                "name": "read",
+                "description": "Read unread msgs for my ID & assigned channels.",
                 "inputSchema": { "type": "object", "properties": {} }
             },
             {
-                "name": "who",
-                "description": "Show my assigned rooms & all sessions.",
+                "name": "channel",
+                "description": "Show my assigned channels & all sessions.",
                 "inputSchema": { "type": "object", "properties": {} }
             }
         ]
@@ -71,7 +71,7 @@ pub async fn run_stdio_mcp(client_config: ClientConfig) -> Result<(), Box<dyn st
                 let arguments = params.get("arguments").cloned().unwrap_or(json!({}));
 
                 let text = match name {
-                    "pub" => {
+                    "send" => {
                         let to = arguments
                             .get("to")
                             .and_then(|value| value.as_str())
@@ -85,11 +85,11 @@ pub async fn run_stdio_mcp(client_config: ClientConfig) -> Result<(), Box<dyn st
                             .await
                             .unwrap_or_else(|error| format!("ERR {}", error))
                     }
-                    "sub" => client_config
+                    "read" => client_config
                         .subscribe(0, false)
                         .await
                         .unwrap_or_else(|error| format!("ERR {}", error)),
-                    "who" => client_config
+                    "channel" => client_config
                         .who()
                         .await
                         .unwrap_or_else(|error| format!("ERR {}", error)),
@@ -134,6 +134,7 @@ mod tests {
             .iter()
             .map(|tool| tool["name"].as_str().unwrap())
             .collect();
-        assert_eq!(names, vec!["pub", "sub", "who"]);
+        assert_eq!(names, vec!["send", "read", "channel"]);
+        assert!(schema.to_string().len() < 700);
     }
 }

@@ -12,7 +12,7 @@ description: legion 프로젝트 Git 브랜치(dev/release) 및 버전 태깅 �
 ## 버전 관리 및 태깅
 - 버전 체계는 SemVer(`MAJOR.MINOR.PATCH`)를 따르며, 시작 릴리즈 버전은 `0.0.1`이다.
 - 태그는 `v<MAJOR.MINOR.PATCH>` 형식(예: `v0.0.1`)의 annotated tag로 `release` 브랜치의 머지 커밋에 부여한다.
-- `Cargo.toml`의 `workspace.package.version`이 단일 버전 기준이며, 서버(`crates/legion/src/broker.rs`) 및 클라이언트 MCP(`crates/vexillum/src/mcp.rs`) 메타데이터는 `env!("CARGO_PKG_VERSION")`을 사용한다.
+- `Cargo.toml`의 `workspace.package.version`이 단일 버전 기준이며, 서버(`legion`)와 클라이언트(`vexillum`)는 한쪽만 패치되더라도 **무조건 동일한 버전을 락스텝(Lockstep)으로 유지**한다. 서버(`crates/legion/src/broker.rs`) 및 클라이언트 MCP(`crates/vexillum/src/mcp.rs`) 메타데이터 모두 `env!("CARGO_PKG_VERSION")`을 사용한다.
 
 ## 릴리즈 절차
 - **사전 승인 필수:** 사용자가 명시적으로 릴리즈를 지시하기 전까지는 절대 `release` 브랜치 머지 및 버전 태깅을 수행하지 않는다.

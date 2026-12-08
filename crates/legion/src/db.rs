@@ -75,6 +75,8 @@ pub struct SessionInfo {
     pub last_seen: String,
     #[serde(default)]
     pub wake_url: String,
+    #[serde(default)]
+    pub auto_wake: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -94,6 +96,8 @@ pub struct RoomInfo {
     pub name: String,
     pub description: String,
     pub members: Vec<String>,
+    #[serde(default)]
+    pub auto_wake: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -109,7 +113,6 @@ pub struct MessageRecord {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct WakeConfig {
-    pub auto_enabled: bool,
     pub webhook_url: String,
     pub webhook_token: String,
 }
@@ -194,12 +197,14 @@ impl Store {
                  role TEXT NOT NULL DEFAULT '',
                  last_read_id INTEGER NOT NULL DEFAULT 0,
                  last_seen TEXT NOT NULL,
-                 wake_url TEXT NOT NULL DEFAULT ''
+                 wake_url TEXT NOT NULL DEFAULT '',
+                 auto_wake INTEGER NOT NULL DEFAULT 0
              );
              CREATE TABLE IF NOT EXISTS rooms (
                  name TEXT PRIMARY KEY,
                  description TEXT NOT NULL DEFAULT '',
-                 created_at TEXT NOT NULL
+                 created_at TEXT NOT NULL,
+                 auto_wake INTEGER NOT NULL DEFAULT 0
              );
              CREATE TABLE IF NOT EXISTS room_members (
                  room_name TEXT NOT NULL,
@@ -235,13 +240,30 @@ impl Store {
              CREATE INDEX IF NOT EXISTS idx_attachments_room ON attachments(room);",
         )?;
 
-        let mut pragma_statement = connection.prepare("PRAGMA table_info(sessions)")?;
-        let column_names: Vec<String> = pragma_statement
+        let mut session_pragma_statement = connection.prepare("PRAGMA table_info(sessions)")?;
+        let session_columns: Vec<String> = session_pragma_statement
             .query_map([], |row| row.get::<_, String>(1))?
             .collect::<rusqlite::Result<Vec<String>>>()?;
-        if !column_names.iter().any(|column| column == "wake_url") {
+        if !session_columns.iter().any(|column| column == "wake_url") {
             connection.execute(
                 "ALTER TABLE sessions ADD COLUMN wake_url TEXT NOT NULL DEFAULT ''",
+                [],
+            )?;
+        }
+        if !session_columns.iter().any(|column| column == "auto_wake") {
+            connection.execute(
+                "ALTER TABLE sessions ADD COLUMN auto_wake INTEGER NOT NULL DEFAULT 0",
+                [],
+            )?;
+        }
+
+        let mut room_pragma_statement = connection.prepare("PRAGMA table_info(rooms)")?;
+        let room_columns: Vec<String> = room_pragma_statement
+            .query_map([], |row| row.get::<_, String>(1))?
+            .collect::<rusqlite::Result<Vec<String>>>()?;
+        if !room_columns.iter().any(|column| column == "auto_wake") {
+            connection.execute(
+                "ALTER TABLE rooms ADD COLUMN auto_wake INTEGER NOT NULL DEFAULT 0",
                 [],
             )?;
         }
@@ -285,7 +307,7 @@ impl Store {
         new_raw_id: &str,
         new_role: &str,
     ) -> StoreResult<SessionInfo> {
-        self.update_session_with_wake(current_id, new_raw_id, new_role, None)
+        self.update_session_with_wake(current_id, new_raw_id, new_role, None, None)
     }
 
     pub fn update_session_with_wake(
@@ -294,6 +316,7 @@ impl Store {
         new_raw_id: &str,
         new_role: &str,
         new_wake_url: Option<&str>,
+        new_auto_wake: Option<bool>,
     ) -> StoreResult<SessionInfo> {
         let trimmed_current_id = current_id.trim();
         let trimmed_new_id = new_raw_id.trim();
@@ -319,12 +342,19 @@ impl Store {
             Some(url_value) => url_value.trim().to_string(),
             None => existing.wake_url.clone(),
         };
+        let resolved_auto_wake = new_auto_wake.unwrap_or(existing.auto_wake);
+        let auto_wake_int: i64 = if resolved_auto_wake {
+            1
+        }
+        else {
+            0
+        };
 
         if trimmed_new_id == trimmed_current_id {
             let now = Utc::now().to_rfc3339();
             connection.execute(
-                "UPDATE sessions SET role = ?1, last_seen = ?2, wake_url = ?3 WHERE id = ?4",
-                params![trimmed_role, now, resolved_wake_url, trimmed_current_id],
+                "UPDATE sessions SET role = ?1, last_seen = ?2, wake_url = ?3, auto_wake = ?4 WHERE id = ?5",
+                params![trimmed_role, now, resolved_wake_url, auto_wake_int, trimmed_current_id],
             )?;
             self.persist_locked(&connection)?;
             return Ok(self.get_session_locked(&connection, trimmed_current_id)?);
@@ -349,15 +379,16 @@ impl Store {
             params![trimmed_current_id],
         )?;
         transaction.execute(
-            "INSERT INTO sessions (id, api_key, role, last_read_id, last_seen, wake_url)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            "INSERT INTO sessions (id, api_key, role, last_read_id, last_seen, wake_url, auto_wake)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
             params![
                 trimmed_new_id,
                 existing.api_key,
                 trimmed_role,
                 existing.last_read_id,
                 existing.last_seen,
-                resolved_wake_url
+                resolved_wake_url,
+                auto_wake_int
             ],
         )?;
         for room_name in &existing.rooms {
@@ -417,15 +448,16 @@ impl Store {
         connection: &Connection,
         session_id: &str,
     ) -> rusqlite::Result<SessionInfo> {
-        let (resolved_id, api_key, role, last_read_id, last_seen, wake_url): (
+        let (resolved_id, api_key, role, last_read_id, last_seen, wake_url, auto_wake_int): (
             String,
             String,
             String,
             i64,
             String,
             String,
+            i64,
         ) = connection.query_row(
-            "SELECT id, api_key, role, last_read_id, last_seen, wake_url FROM sessions WHERE id = ?1",
+            "SELECT id, api_key, role, last_read_id, last_seen, wake_url, auto_wake FROM sessions WHERE id = ?1",
             params![session_id],
             |row| {
                 Ok((
@@ -435,6 +467,7 @@ impl Store {
                     row.get(3)?,
                     row.get(4)?,
                     row.get(5)?,
+                    row.get(6)?,
                 ))
             },
         )?;
@@ -447,6 +480,7 @@ impl Store {
             last_read_id,
             last_seen,
             wake_url,
+            auto_wake: auto_wake_int != 0,
         })
     }
 
@@ -465,7 +499,7 @@ impl Store {
     pub fn list_sessions(&self) -> StoreResult<Vec<SessionInfo>> {
         let connection = self.connection.lock().unwrap();
         let mut statement = connection.prepare(
-            "SELECT id, api_key, role, last_read_id, last_seen, wake_url FROM sessions ORDER BY id ASC",
+            "SELECT id, api_key, role, last_read_id, last_seen, wake_url, auto_wake FROM sessions ORDER BY id ASC",
         )?;
         let rows = statement.query_map([], |row| {
             Ok((
@@ -475,11 +509,12 @@ impl Store {
                 row.get::<_, i64>(3)?,
                 row.get::<_, String>(4)?,
                 row.get::<_, String>(5)?,
+                row.get::<_, i64>(6)?,
             ))
         })?;
         let mut sessions = Vec::new();
         for row_result in rows {
-            let (id, api_key, role, last_read_id, last_seen, wake_url) = row_result?;
+            let (id, api_key, role, last_read_id, last_seen, wake_url, auto_wake_int) = row_result?;
             let rooms = self.session_rooms_locked(&connection, &id)?;
             sessions.push(SessionInfo {
                 id,
@@ -489,6 +524,7 @@ impl Store {
                 last_read_id,
                 last_seen,
                 wake_url,
+                auto_wake: auto_wake_int != 0,
             });
         }
         Ok(sessions)
@@ -497,7 +533,7 @@ impl Store {
     pub fn create_room(&self, raw_name: &str, description: &str) -> StoreResult<RoomInfo> {
         let Some(name) = normalize_room(raw_name) else {
             return Err(StoreError::Validation(
-                "room name cannot be empty".to_string(),
+                "channel name cannot be empty".to_string(),
             ));
         };
         let connection = self.connection.lock().unwrap();
@@ -511,10 +547,50 @@ impl Store {
         Ok(self.get_room_locked(&connection, &name)?)
     }
 
+    pub fn update_room(
+        &self,
+        raw_name: &str,
+        description: Option<&str>,
+        auto_wake: Option<bool>,
+    ) -> StoreResult<RoomInfo> {
+        let Some(name) = normalize_room(raw_name) else {
+            return Err(StoreError::Validation(
+                "channel name cannot be empty".to_string(),
+            ));
+        };
+        let connection = self.connection.lock().unwrap();
+        let existing = match self.get_room_locked(&connection, &name) {
+            Ok(room) => room,
+            Err(rusqlite::Error::QueryReturnedNoRows) => {
+                return Err(StoreError::NotFound("channel not found".to_string()));
+            }
+            Err(error) => {
+                return Err(StoreError::Sqlite(error));
+            }
+        };
+        let resolved_description = match description {
+            Some(value) => value.trim().to_string(),
+            None => existing.description,
+        };
+        let resolved_auto_wake = auto_wake.unwrap_or(existing.auto_wake);
+        let auto_wake_int: i64 = if resolved_auto_wake {
+            1
+        }
+        else {
+            0
+        };
+        connection.execute(
+            "UPDATE rooms SET description = ?1, auto_wake = ?2 WHERE name = ?3",
+            params![resolved_description, auto_wake_int, name],
+        )?;
+        self.persist_locked(&connection)?;
+        Ok(self.get_room_locked(&connection, &name)?)
+    }
+
     pub fn delete_room(&self, raw_name: &str) -> StoreResult<()> {
         let Some(name) = normalize_room(raw_name) else {
             return Err(StoreError::Validation(
-                "room name cannot be empty".to_string(),
+                "channel name cannot be empty".to_string(),
             ));
         };
         let connection = self.connection.lock().unwrap();
@@ -524,10 +600,10 @@ impl Store {
     }
 
     fn get_room_locked(&self, connection: &Connection, name: &str) -> rusqlite::Result<RoomInfo> {
-        let (room_name, description): (String, String) = connection.query_row(
-            "SELECT name, description FROM rooms WHERE name = ?1",
+        let (room_name, description, auto_wake_int): (String, String, i64) = connection.query_row(
+            "SELECT name, description, auto_wake FROM rooms WHERE name = ?1",
             params![name],
-            |row| Ok((row.get(0)?, row.get(1)?)),
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
         )?;
         let mut statement = connection.prepare(
             "SELECT session_id FROM room_members WHERE room_name = ?1 ORDER BY session_id ASC",
@@ -538,6 +614,7 @@ impl Store {
             name: room_name,
             description,
             members: members?,
+            auto_wake: auto_wake_int != 0,
         })
     }
 
@@ -910,13 +987,6 @@ impl Store {
 
     pub fn get_wake_config(&self) -> StoreResult<WakeConfig> {
         let connection = self.connection.lock().unwrap();
-        let auto_raw: Option<String> = connection
-            .query_row(
-                "SELECT value FROM settings WHERE key = 'wake_auto_enabled'",
-                [],
-                |row| row.get(0),
-            )
-            .ok();
         let url_raw: Option<String> = connection
             .query_row(
                 "SELECT value FROM settings WHERE key = 'wake_webhook_url'",
@@ -932,30 +1002,17 @@ impl Store {
             )
             .ok();
 
-        let auto_enabled = matches!(auto_raw.as_deref(), Some("true") | Some("1"));
         Ok(WakeConfig {
-            auto_enabled,
             webhook_url: url_raw.unwrap_or_default(),
             webhook_token: token_raw.unwrap_or_default(),
         })
     }
 
     pub fn set_wake_config(&self, config: &WakeConfig) -> StoreResult<WakeConfig> {
-        let auto_text = if config.auto_enabled {
-            "true"
-        }
-        else {
-            "false"
-        };
         let trimmed_url = config.webhook_url.trim().to_string();
         let trimmed_token = config.webhook_token.trim().to_string();
 
         let connection = self.connection.lock().unwrap();
-        connection.execute(
-            "INSERT INTO settings (key, value) VALUES ('wake_auto_enabled', ?1)
-             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-            params![auto_text],
-        )?;
         connection.execute(
             "INSERT INTO settings (key, value) VALUES ('wake_webhook_url', ?1)
              ON CONFLICT(key) DO UPDATE SET value = excluded.value",
@@ -969,7 +1026,6 @@ impl Store {
         self.persist_locked(&connection)?;
 
         Ok(WakeConfig {
-            auto_enabled: config.auto_enabled,
             webhook_url: trimmed_url,
             webhook_token: trimmed_token,
         })
@@ -1717,38 +1773,43 @@ mod tests {
     fn test_wake_config_and_session_wake_url() {
         let store = Store::open_memory().unwrap();
         let initial_config = store.get_wake_config().unwrap();
-        assert!(!initial_config.auto_enabled);
         assert!(initial_config.webhook_url.is_empty());
 
         let saved_config = store
             .set_wake_config(&WakeConfig {
-                auto_enabled: true,
                 webhook_url: " http://127.0.0.1:9999/wake ".to_string(),
                 webhook_token: " tok_123 ".to_string(),
             })
             .unwrap();
-        assert!(saved_config.auto_enabled);
         assert_eq!(saved_config.webhook_url, "http://127.0.0.1:9999/wake");
         assert_eq!(saved_config.webhook_token, "tok_123");
 
         let loaded_config = store.get_wake_config().unwrap();
-        assert!(loaded_config.auto_enabled);
         assert_eq!(loaded_config.webhook_url, "http://127.0.0.1:9999/wake");
         assert_eq!(loaded_config.webhook_token, "tok_123");
 
-        store.create_session("claude_ui", "UI").unwrap();
+        let created_room = store.create_room("#dev", "Dev channel").unwrap();
+        assert!(!created_room.auto_wake);
+        let updated_room = store.update_room("#dev", None, Some(true)).unwrap();
+        assert!(updated_room.auto_wake);
+
+        let created_session = store.create_session("claude_ui", "UI").unwrap();
+        assert!(!created_session.auto_wake);
         let updated = store
             .update_session_with_wake(
                 "claude_ui",
                 "claude_hud",
                 "HUD",
                 Some("http://127.0.0.1:9001/hook"),
+                Some(true),
             )
             .unwrap();
         assert_eq!(updated.id, "claude_hud");
         assert_eq!(updated.wake_url, "http://127.0.0.1:9001/hook");
+        assert!(updated.auto_wake);
 
         let resolved = store.resolve_by_key(&updated.api_key).unwrap().unwrap();
         assert_eq!(resolved.wake_url, "http://127.0.0.1:9001/hook");
+        assert!(resolved.auto_wake);
     }
 }

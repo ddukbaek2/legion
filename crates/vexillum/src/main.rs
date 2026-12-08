@@ -1,13 +1,15 @@
 mod cli;
 mod mcp;
+mod ops;
 
-use clap::{Parser, Subcommand};
+use clap::{CommandFactory, Parser, Subcommand};
 use cli::ClientConfig;
 
 #[derive(Parser)]
 #[command(
     name = "vexillum",
     version,
+    disable_help_subcommand = true,
     about = "Ultra-lightweight CLI & Stdio MCP client for legion (aliases: vx, vex, vexil)"
 )]
 struct ClientCli {
@@ -16,7 +18,7 @@ struct ClientCli {
         long = "server-host",
         alias = "host",
         env = "LEGION_SERVER_HOST",
-        default_value = "http://127.0.0.1:8787"
+        default_value = "http://127.0.0.1:12910"
     )]
     host: String,
 
@@ -31,11 +33,14 @@ struct ClientCli {
 #[derive(Subcommand)]
 enum ClientCommands {
     /// Run local Stdio MCP bridge (requires LEGION_AGENT_ID)
+    #[command(visible_alias = "m")]
     Mcp,
-    /// Show my agent identity and assigned rooms
-    Me,
-    /// Publish a message to an agent name, #room, or * (use '-' for stdin)
-    Pub {
+    /// Show my agent identity and assigned channels
+    #[command(visible_alias = "p")]
+    Profile,
+    /// Send a message to an agent name, #channel, or * (use '-' for stdin)
+    #[command(visible_alias = "s")]
+    Send {
         target: String,
         #[arg(default_value = "")]
         payload: String,
@@ -44,32 +49,38 @@ enum ClientCommands {
         files: Vec<String>,
     },
     /// Download an encrypted attachment by ID
-    Get {
+    #[command(visible_alias = "d")]
+    Download {
         attachment_id: String,
         /// Optional local output file path
         #[arg(short = 'o', long = "out")]
         out: Option<String>,
     },
-    /// Fetch unread messages (Delta)
-    Sub {
-        #[arg(long, default_value_t = 0)]
-        wait: u64,
-        #[arg(long, default_value_t = false)]
-        no_ack: bool,
-    },
-    /// Watch for incoming messages and optionally trigger a command
-    Watch {
-        #[arg(long, default_value_t = 30)]
-        wait: u64,
-        #[arg(long)]
-        exec: Option<String>,
-    },
-    /// List my rooms, commander, and all agents
-    Who,
+    /// Read unread messages (Delta)
+    #[command(visible_alias = "r")]
+    Read,
+    /// List my channels, commander, and all agents
+    #[command(visible_alias = "c")]
+    Channel,
     /// Print shell alias snippets for vx, vex, and vexil
+    #[command(visible_alias = "a")]
     Alias {
         #[arg(long, default_value = "auto")]
         shell: String,
+    },
+    /// Check local vexillum setup, server reachability, and auth status
+    #[command(visible_alias = "st")]
+    Status,
+    /// Update vexillum binary from the latest GitHub Release
+    #[command(visible_alias = "u")]
+    Update,
+    /// Print vexillum version
+    #[command(visible_alias = "v")]
+    Version,
+    /// Print help for vexillum or a subcommand
+    #[command(visible_alias = "h")]
+    Help {
+        command: Option<String>,
     },
 }
 
@@ -108,10 +119,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         ClientCommands::Mcp => {
             mcp::run_stdio_mcp(client_config).await?;
         }
-        ClientCommands::Me => {
+        ClientCommands::Profile => {
             println!("{}", client_config.me().await?);
         }
-        ClientCommands::Pub {
+        ClientCommands::Send {
             target,
             payload,
             files,
@@ -123,7 +134,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                     .await?
             );
         }
-        ClientCommands::Get { attachment_id, out } => {
+        ClientCommands::Download { attachment_id, out } => {
             println!(
                 "{}",
                 client_config
@@ -131,17 +142,48 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                     .await?
             );
         }
-        ClientCommands::Sub { wait, no_ack } => {
-            println!("{}", client_config.subscribe(wait, no_ack).await?);
+        ClientCommands::Read => {
+            println!("{}", client_config.subscribe(0, false).await?);
         }
-        ClientCommands::Watch { wait, exec } => {
-            client_config.watch(wait, exec.as_deref()).await?;
-        }
-        ClientCommands::Who => {
+        ClientCommands::Channel => {
             println!("{}", client_config.who().await?);
         }
         ClientCommands::Alias { shell } => {
             println!("{}", format_alias_snippet(&shell));
+        }
+        ClientCommands::Status => {
+            ops::run_client_status(&client_config).await?;
+        }
+        ClientCommands::Update => {
+            ops::run_self_update("vexillum", env!("CARGO_PKG_VERSION")).await?;
+        }
+        ClientCommands::Version => {
+            println!("vexillum {}", env!("CARGO_PKG_VERSION"));
+        }
+        ClientCommands::Help { command } => {
+            let mut root_command = ClientCli::command();
+            if let Some(target_name) = command {
+                let matched = root_command
+                    .get_subcommands()
+                    .find(|sub| {
+                        sub.get_name() == target_name
+                            || sub.get_all_aliases().any(|alias| alias == target_name)
+                    })
+                    .cloned();
+                if let Some(mut found_subcommand) = matched {
+                    found_subcommand.print_help()?;
+                    println!();
+                }
+                else {
+                    eprintln!("Unknown subcommand: {}", target_name);
+                    root_command.print_help()?;
+                    println!();
+                }
+            }
+            else {
+                root_command.print_help()?;
+                println!();
+            }
         }
     }
 

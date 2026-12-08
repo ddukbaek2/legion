@@ -3,7 +3,6 @@ use serde_json::{json, Value};
 use std::fs;
 use std::io::{self, Read};
 use std::path::Path;
-use std::time::Duration;
 
 #[derive(Clone)]
 pub struct ClientConfig {
@@ -88,6 +87,10 @@ impl ClientConfig {
         else {
             payload.to_string()
         };
+
+        if actual_payload.trim().is_empty() && files.is_empty() {
+            return Ok("ERR message or -f <file> is required".to_string());
+        }
 
         let mut attachment_ids = Vec::new();
         for file_path in files {
@@ -186,47 +189,6 @@ impl ClientConfig {
         }
         fs::write(output_path, &bytes)?;
         Ok(format!("SAVED {} ({} bytes)", output_name, bytes.len()))
-    }
-
-    pub async fn watch(
-        &self,
-        wait: u64,
-        exec_command: Option<&str>,
-    ) -> Result<(), Box<dyn std::error::Error>> {
-        loop {
-            match self.subscribe(wait, false).await {
-                Ok(text) => {
-                    let trimmed = text.trim();
-                    if !trimmed.is_empty() && trimmed != "EMPTY" {
-                        println!("{}", trimmed);
-                        if let Some(command_text) = exec_command {
-                            run_wake_command(command_text, trimmed);
-                        }
-                    }
-                }
-                Err(error) => {
-                    eprintln!("ERR {}", error);
-                    tokio::time::sleep(Duration::from_secs(2)).await;
-                }
-            }
-        }
-    }
-}
-
-fn run_wake_command(command_text: &str, messages_text: &str) {
-    let mut command = if cfg!(windows) {
-        let mut builder = std::process::Command::new("powershell");
-        builder.args(["-NoProfile", "-Command", command_text]);
-        builder
-    }
-    else {
-        let mut builder = std::process::Command::new("sh");
-        builder.args(["-c", command_text]);
-        builder
-    };
-    command.env("LEGION_MESSAGES", messages_text);
-    if let Err(error) = command.status() {
-        eprintln!("ERR exec: {}", error);
     }
 }
 

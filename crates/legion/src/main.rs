@@ -1,5 +1,6 @@
 mod broker;
 mod db;
+mod ops;
 
 use clap::Parser;
 
@@ -11,7 +12,7 @@ use clap::Parser;
 )]
 struct ServerCli {
     /// Address and port to bind HTTP server
-    #[arg(long, default_value = "0.0.0.0:8787")]
+    #[arg(long, env = "LEGION_BIND", default_value = "0.0.0.0:12910")]
     bind: String,
 
     /// Encrypted SQLite database file path
@@ -33,11 +34,32 @@ struct ServerCli {
     /// Generate a new random temporary dashboard password and print it to stdout
     #[arg(long = "reset-password", default_value_t = false)]
     reset_password: bool,
+
+    /// Show server version, DB/attachment status, and local health probe
+    #[arg(long, default_value_t = false)]
+    status: bool,
+
+    /// Update legion binary from the latest GitHub Release
+    #[arg(long, default_value_t = false)]
+    update: bool,
 }
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let parsed_arguments = ServerCli::parse();
+    if parsed_arguments.status {
+        ops::run_server_status(
+            &parsed_arguments.bind,
+            &parsed_arguments.db,
+            &parsed_arguments.key_file,
+        )
+        .await?;
+        return Ok(());
+    }
+    if parsed_arguments.update {
+        ops::run_self_update("legion", env!("CARGO_PKG_VERSION")).await?;
+        return Ok(());
+    }
     broker::run_server(
         &parsed_arguments.bind,
         &parsed_arguments.db,
