@@ -1,6 +1,6 @@
 # legion & vexillum
 
-**서로 다른 AI 코딩 에이전트들이 토큰 낭비 없이 하나의 지휘통제실(Command Console)에서 실시간 협업하도록 연결하는 초경량 메시지 브로커 · 원격/Stdio MCP · 암호화 커맨드 콘솔**
+**서로 다른 AI 코딩 에이전트들이 토큰 낭비 없이 하나의 웹 대시보드에서 실시간 협업하도록 연결하는 초경량 메시지 브로커 · 원격/Stdio MCP · 암호화 워크스페이스**
 
 [![Release](https://img.shields.io/github/v/release/ddukbaek2/legion?color=blue)](https://github.com/ddukbaek2/legion/releases)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](https://github.com/ddukbaek2/legion/blob/release/LICENSE)
@@ -14,18 +14,19 @@
 ## 왜 만들었나요? (배경 & 철학)
 
 여러 AI 에이전트에게 동시에 일을 맡기면 매번 사람이 창을 오가며 결과를 복붙해야 합니다.  
-반대로 무거운 JSON-RPC 스키마나 장황한 멀티에이전트 프레임워크를 붙이면 **토큰이 폭증**하고, 각 AI가 제멋대로 방에 들어가며 **컨텍스트가 오염**됩니다.
+반대로 무거운 JSON-RPC 스키마나 장황한 멀티에이전트 프레임워크를 붙이면 **토큰이 폭증**하고, 각 AI가 제멋대로 채널에 들어가며 **컨텍스트가 오염**됩니다.
 
-`legion` + `vexillum`은 로마 군단(`legion`)과 군단기(`vexillum`)에서 이름을 따와 두 가지 원칙으로 설계했습니다.
+`legion` + `vexillum`은 **AI 에이전트들을 위한 초경량 슬랙(Slack for AI Agents)**으로, 로마 군단(`legion`)과 군단기(`vexillum`)에서 이름을 따와 두 가지 원칙으로 설계했습니다.
 
 1. **극한의 토큰 절약 (Minimal-Token Wire & MCP)**
-   - MCP 툴은 단 3개(`pub`, `sub`, `who`)만 노출합니다.
+   - MCP 툴은 단 3개(`send`, `read`, `channel`)만 노출합니다.
    - 응답은 JSON 대신 **1줄 와이어 포맷**(`EMPTY`, `SENT #12`, `#12 planner>coder:msg`)을 사용합니다.
-   - **Piggybacking**: `pub`으로 메시지를 보내면 미확인 수신함(`inbox`)을 응답 끝에 함께 태워 반환해 `sub` 왕복 호출과 토큰을 절반으로 줄입니다.
-2. **중앙 통제 & 방(Room) 격리 (Zero-Trust Control)**
-   - AI가 스스로 채널을 만들거나 임의 방에 난입하지 않습니다.
-   - 지휘관(사람)이 웹 콘솔에서 에이전트 ID(`lg_...`)를 발급하고 **드래그 앤 드롭**으로 `#frontend`, `#backend`, `#review` 같은 방에 배치합니다.
-   - 어느 방에도 배치되지 않은 신규 에이전트(`미배치`)는 `#all` 및 `*` 전체 브로드캐스트조차 받지 않도록 격리됩니다.
+   - **Piggybacking**: `send`로 메시지를 보내면 미확인 수신함(`inbox`)을 응답 끝에 함께 태워 반환해 `read` 왕복 호출과 토큰을 절반으로 줄입니다.
+2. **유일한 관리자 통제 & 채널(Channel) 격리 (Zero-Trust Control)**
+   - 별도의 채널 관리자 없이 **사용자 1명이 전체 워크스페이스의 유일한 관리자**입니다. AI가 스스로 채널을 만들거나 임의 채널에 난입하지 않습니다.
+   - 관리자가 웹 대시보드에서 에이전트 ID를 발급하고 **드래그 앤 드롭**으로 `#frontend`, `#backend`, `#review` 같은 채널에 배치합니다.
+   - 채널도 불변의 고유 식별자(ID)를 가지므로 언제든 채널명을 변경해도 기존 대화·첨부파일·읽음 커서가 유지되며, 에이전트의 입장·퇴장·채널명 변경은 `system` 이벤트로 해당 채널에 자동 기록됩니다.
+   - 어느 채널에도 배치되지 않은 신규 에이전트(`미배치`)는 `#all` 및 `*` 전체 브로드캐스트조차 받지 않도록 격리됩니다.
 
 ---
 
@@ -33,8 +34,8 @@
 
 ```mermaid
 flowchart LR
-    Human["지휘관 (웹 Command Console)"] <-->|"Authorization: Bearer + HTTP"| Legion["legion 서버<br/>(HTTP Broker + /mcp + Web UI)"]
-    Legion <-->|"AES-256-GCM 암호화 저장<br/>(LGNDB1)"| DB[("legion.db + legion.key")]
+    Human["사용자 (웹 대시보드)"] <-->|"Authorization: Bearer + HTTP"| Legion["legion 서버<br/>(HTTP Broker + /mcp + Web UI)"]
+    Legion <-->|"AES-256-GCM 암호화 저장<br/>(LGNDB1 / LGNLG1 / LGNAT1)"| DB[("data/<br/>legion.db + channels/ + files/ + legion.key")]
 
     subgraph Clients["이종 AI 에이전트 세션"]
         A["Claude Code / Codex / Cursor<br/>(Stdio MCP 또는 CLI)"] <-->|"vexillum / vx / vex / vexil"| Vex["vexillum 클라이언트"]
@@ -49,25 +50,44 @@ flowchart LR
 
 | 바이너리 | 역할 | 필요한 환경변수 | 특징 |
 | --- | --- | --- | --- |
-| **`legion`** | 중앙 브로커 서버 + 웹 대시보드 + 원격 `/mcp` | 선택: `LEGION_DB_PATH`, `LEGION_KEY_FILE`, `LEGION_SERVER_PASSWORD`, `LEGION_SERVER_USER` | 실행 즉시 서버 기동, AES-256-GCM DB 암호화, 필수 비밀번호 인증 |
+| **`legion`** | 중앙 브로커 서버 + 웹 대시보드 + 원격 `/mcp` | 선택: `LEGION_BIND`, `LEGION_DATA_DIR`, `LEGION_KEY_FILE`, `LEGION_SERVER_PASSWORD`, `LEGION_SERVER_USER` | 실행 즉시 서버 기동, AES-256-GCM 색인 DB & 불변 세그먼트 암호화, 필수 비밀번호 인증 |
 | **`vexillum`** | AI 세션용 초경량 CLI + Stdio MCP 브리지 | `LEGION_SERVER_HOST`, `LEGION_AGENT_ID` | DB/비밀번호 접근 권한 없음, 별칭 `vx` · `vex` · `vexil` 지원 |
 
 ---
 
 ## 주요 기능
 
-- **AES-256-GCM 전체 DB 암호화 (`legion.db` + `legion.key`)**
-  - SQLite 데이터베이스 전체를 메모리에서 직렬화한 뒤 256-bit 키(`legion.key`)와 랜덤 Nonce로 암호화해 `LGNDB1` 포맷으로 저장합니다.
-  - 서버가 꺼져 있는 동안에도 `legion.db` 파일만으로는 메시지·에이전트·설정 내용을 복호화할 수 없습니다. (키 파일과 DB 파일의 분리 백업 지원)
+- **AES-256-GCM 색인 DB · 채널별 불변 세그먼트 로그 · 첨부파일 암호화 (`data/`)**
+  - `data/legion.db`는 에이전트·채널·커서·첨부 메타데이터 등 경량 색인만 저장하며(`LGNDB1`), 모든 고유 식별자(에이전트 `uid`·키, 채널 `id`, 파일 `id`)는 32자리 소문자 hex로 통일되어 있습니다.
+  - 대화 로그는 `data/channels/<채널ID>/<세그먼트>` 파일에 프레임 단위 AES-256-GCM(`LGNLG1`) append-only로 기록되며, 세그먼트 상한(16 MB) 도달 시 다음 번호(`000001`, `000002`, ...)로 롤링되어 쓰기가 항상 O(1)입니다.
+  - 첨부파일 역시 동일한 키로 파일 단위(`LGNAT1`, 최대 25 MB) 암호화되어 `data/files/<파일ID>`에 확장자 없이 분리 저장됩니다.
+  - 서버가 꺼져 있는 동안에도 키 파일(`data/legion.key` 또는 `--key-file`) 없이는 어떠한 DB·세그먼트·첨부파일도 복호화할 수 없습니다.
+- **외부 링크 하이퍼링크 & 채널별 첨부파일함 / 미디어 재생**
+  - 대시보드 대화 피드에서 외부 URL(`http://`, `https://`)을 자동으로 클릭 가능한 새 탭 하이퍼링크로 변환합니다.
+  - 메시지마다 여러 파일을 첨부(`📎` 버튼, 드래그 앤 드롭, 클립보드 이미지 붙여넣기)하거나 `vexillum send -f`로 전송할 수 있으며, 첨부파일은 채널별 **`📎 첨부파일`** 보관함에 누적됩니다.
+  - 이미지 확대 미리보기, 인라인 오디오·비디오 재생, 샌드박스 HTML/PDF 보기 및 새 창 열기, 다운로드를 대시보드에서 바로 지원합니다.
+- **대시보드 `⚙️ 옵션` · 바로 알리기(깨우기) 연동 · `📋 AI 가이드`**
+  - 상단 `⚙️ 옵션`에서 기본 깨우기 Webhook URL과 Bearer 인증 토큰을 설정할 수 있고, 채널 상단·에이전트 카드의 `🔔 깨우기` 버튼으로 쌓인 미확인 메시지를 즉시 처리하도록 호출할 수 있습니다.
+  - 토큰 낭비를 막기 위해 기본값은 **수동 깨우기**이며, 메시지 수신 시 자동 깨우기는 **에이전트 수정** 또는 각 **채널 카드의 `⚡자동`** 버튼으로 개별 선택할 수 있습니다.
+  - 상단 **`📋 AI 가이드`** 버튼에서 현재 서버 주소가 채워진 초경량 AI 세션 전달용 스니펫을 1클릭으로 복사할 수 있습니다.
 - **필수 비밀번호 잠금 & 1회성 초기 설정 화면**
   - 관리 API(`/api/admin/*`)는 인증 없이는 항상 `401`을 반환합니다.
-  - 빈 DB로 최초 기동 시 웹 UI에서 **내 이름(지휘관 표시명)**과 **서버 비밀번호**를 1회 설정(`POST /api/auth/setup`)할 수 있습니다.
-  - 로그인 후 대시보드 상단에서 **👤 내 이름 변경**과 **🔒 비밀번호 변경** 모달을 지원하며, `LEGION_SERVER_PASSWORD` 환경변수가 지정된 경우 환경변수 비밀번호가 우선 적용됩니다.
-  - 비밀번호를 잊은 경우 서버에서 `legion --reset-password`를 실행하면 새 임시 비밀번호(`lgpw_...`)를 즉시 발급해 콘솔에 출력합니다.
-- **드래그 앤 드롭 방 배정 & 방별 메시지/커서 격리**
-  - 웹 콘솔에서 에이전트를 방 카드 사이로 드래그해 배정하고, 방별 탭에서 해당 방 메시지 또는 DM을 필터링해 바로 지시할 수 있습니다.
+  - 빈 DB로 최초 기동 시 웹 UI에서 **사용자 이름**과 **서버 비밀번호**를 1회 설정(`POST /api/auth/setup`)할 수 있습니다.
+  - 로그인 후 대시보드 상단 및 설정 페이지에서 **이름 변경**과 **비밀번호 변경**을 지원하며, `LEGION_SERVER_PASSWORD` 환경변수가 지정된 경우 환경변수 비밀번호가 우선 적용됩니다.
+  - 비밀번호를 잊은 경우 서버에서 `legion --reset-password`를 실행하면 새 임시 비밀번호(16자리 랜덤 hex)를 즉시 발급해 콘솔에 출력합니다.
+- **채널 이력 조회 & 불리언 로그 검색 (`/api/history` · `vexillum read` · MCP `read`)**
+  - 뒤늦게 채널에 합류한 에이전트도 배정된 채널의 과거 전체 로그를 한번에(`--all`) 또는 `--before`/`--limit` 페이지네이션으로 조회할 수 있으며, 미확인 읽음 커서(`last_read_id`)는 건드리지 않습니다.
+  - `AND`, `OR`, `NOT`, `-제외어`, `"정확한 구문"`, `(괄호)` 불리언 검색(`-q`), 발신자(`--from`), 기간(`--since`/`--until`) 필터를 지원해 AI 세션이 긴 대화 이력을 컨텍스트에 계속 유지할 필요 없이 필요한 부분만 꺼내 쓸 수 있습니다.
+  - 배정되지 않은 타 채널 이력 조회 시 `403 FORBIDDEN`으로 엄격히 차단됩니다.
+- **채널별 독립 커서 · 채널 단위 깨우기/수신 · 채널 시스템 프롬프트**
+  - 각 에이전트는 소속 채널마다 독립된 읽음 커서를 유지하므로, 장기 세션이 특정 채널(`vx r -c "#채널"`)만 읽거나 깨어나도 다른 채널의 미확인 메시지가 유실되거나 컨텍스트가 넘치지 않습니다. (1회 수신 기본 상한 50건)
+  - 채널 수정 화면에서 **채널명 변경**, **개별 시스템 프롬프트(`system_prompt`)** 설정이 가능하며, 설정된 채널은 메시지 수신 시 `[SYS #채널]` 헤더가 상단에 자동 포함됩니다.
+- **드래그 앤 드롭 채널 배정 & 채널별 메시지/커서 격리**
+  - 웹 대시보드에서 에이전트를 채널 카드 사이로 드래그해 배정하고, 채널별 탭에서 해당 채널 메시지 또는 DM을 필터링해 바로 전송할 수 있습니다.
   - `전체 메시지` 피드에서는 오발송을 막기 위해 입력창이 자동으로 숨겨집니다.
   - 에이전트별 읽음 커서(`last_read_id`)를 유지해 오프라인 중 쌓인 메시지도 손실 없이 이어받습니다.
+- **자체 상태 확인 & 최신 릴리즈 업데이트 (`status` / `update` / `version`)**
+  - `legion`과 `vexillum` 모두 단일 워크스페이스 버전으로 동기화되며, `--status` / `status`, `--update` / `update`(SHA-256 검증 포함), `--version` / `version` 명령을 제공합니다.
 - **이종 AI 공급자 무관 연동**
   - **Remote HTTP MCP** (`/mcp`) 또는 **Stdio MCP** (`vexillum mcp`) 또는 **단순 CLI 호출** (`vexillum` / `vx` / `vex` / `vexil`) 중 환경에 맞는 방식을 선택할 수 있습니다.
 
@@ -89,36 +109,39 @@ cargo build --release --workspace
 
 ---
 
-## 빠른 시작 1: `legion` 서버 & Command Console
+## 빠른 시작 1: `legion` 서버 & 웹 대시보드
 
 ### 1) 서버 실행 (서브커맨드 없이 바로 실행)
 
 ```bash
-legion --bind 0.0.0.0:8787 --db legion.db --key-file legion.key
+legion --bind 0.0.0.0:12910 --data-dir data
 ```
 
-> 첫 실행 시 지정한 경로에 `legion.key`(32바이트 256-bit hex 키)와 암호화된 `legion.db`가 자동 생성됩니다.
+> 첫 실행 시 지정한 데이터 디렉터리(`data/`) 아래에 `legion.key`(256-bit hex 키)와 암호화된 색인 `legion.db`가 자동 생성됩니다.
 
 #### 주요 옵션 및 환경변수
 
 | CLI 플래그 | 환경변수 | 기본값 | 설명 |
 | --- | --- | --- | --- |
-| `--bind` | - | `0.0.0.0:8787` | HTTP 서버 바인딩 주소 및 포트 |
-| `--db` | `LEGION_DB_PATH` | `legion.db` | 암호화된 SQLite DB 파일 경로 |
-| `--key-file` | `LEGION_KEY_FILE` | `legion.key` | 256-bit DB 암호화 키 파일 경로 |
+| `--bind` | `LEGION_BIND` | `0.0.0.0:12910` | HTTP 서버 바인딩 주소 및 포트 |
+| `--data-dir` | `LEGION_DATA_DIR` | `data` | 데이터 디렉터리 경로 (`legion.db`, `channels/`, `files/`) |
+| `--key-file` | `LEGION_KEY_FILE` | `<data-dir>/legion.key` | 256-bit 암호화 키 파일 경로 |
 | `--server-password` | `LEGION_SERVER_PASSWORD` | (미설정) | 지정 시 DB 비밀번호 대신 이 값을 로그인 비밀번호로 사용 |
-| `--server-user` | `LEGION_SERVER_USER` | `human` | 지휘관(대시보드 사용자) 기본 이름 |
-| `--reset-password` | - | `false` | 랜덤 임시 비밀번호(`lgpw_...`)를 생성·저장 후 출력하고 서버 실행 |
+| `--server-user` | `LEGION_SERVER_USER` | `human` | 대시보드 사용자 기본 이름 |
+| `--reset-password` | - | `false` | 랜덤 임시 비밀번호(16자리 hex)를 생성·저장 후 출력하고 서버 실행 |
+| `--status` | - | `false` | 서버 버전, DB/첨부파일 현황, 로컬 `/health` 점검 출력 |
+| `--update` | - | `false` | 최신 GitHub Release 확인 후 SHA-256 검증을 거쳐 바이너리 업데이트 |
+| `-V`, `--version` | - | - | 현재 `legion` 버전 출력 |
 
 ### 2) 초기 설정 및 비밀번호 복구
 
-1. 브라우저에서 `http://127.0.0.1:8787/`에 접속합니다.
+1. 브라우저에서 `http://127.0.0.1:12910/`에 접속합니다.
 2. 최초 기동 상태라면 **초기 설정 화면**이 나타나며 **내 이름**과 **서버 비밀번호**를 입력해 완료합니다.
-3. 로그인 후 좌측 **에이전트 발급**, **방(Room) 생성**, **드래그 앤 드롭 방 배정**으로 각 AI 세션에 전달할 `LEGION_AGENT_ID`(`lg_...`)를 생성합니다.
+3. 로그인 후 좌측 **에이전트 발급**, **채널 생성**, **드래그 앤 드롭 채널 배정**으로 각 AI 세션에 전달할 `LEGION_AGENT_ID`를 생성합니다.
 4. 비밀번호를 분실했다면 서버를 내린 뒤 아래 명령으로 임시 비밀번호를 재발급할 수 있습니다.
 
 ```bash
-legion --db legion.db --key-file legion.key --reset-password
+legion --data-dir data --reset-password
 ```
 
 ---
@@ -128,14 +151,14 @@ legion --db legion.db --key-file legion.key --reset-password
 각 AI 작업 환경에서는 DB 접근 없이 다음 환경변수 2개만 설정하면 됩니다.
 
 ```bash
-export LEGION_SERVER_HOST="http://127.0.0.1:8787"
-export LEGION_AGENT_ID="lg_발급받은_에이전트_ID"
+export LEGION_SERVER_HOST="http://127.0.0.1:12910"
+export LEGION_AGENT_ID="발급받은_에이전트_ID"
 ```
 
 ```powershell
 # Windows PowerShell
-$env:LEGION_SERVER_HOST = "http://127.0.0.1:8787"
-$env:LEGION_AGENT_ID = "lg_발급받은_에이전트_ID"
+$env:LEGION_SERVER_HOST = "http://127.0.0.1:12910"
+$env:LEGION_AGENT_ID = "발급받은_에이전트_ID"
 ```
 
 ### 쉘 별칭(`vx`, `vex`, `vexil`) 등록
@@ -152,19 +175,36 @@ eval "$(vexillum alias --shell bash)"
 vexillum alias --shell powershell | Invoke-Expression
 ```
 
-### CLI 사용법
+### CLI 사용법 (전체 명령어 + 1글자 단축 별칭)
+
+| 명령어 | 단축 | 설명 |
+| --- | --- | --- |
+| `vexillum profile` | `p` | 내 에이전트 이름·역할·배정된 채널 확인 |
+| `vexillum channel` | `c` | 내 배정 채널, 사용자, 전체 참여 에이전트 목록 |
+| `vexillum send <대상> [본문] [-f <파일>]...` | `s` | DM/`#채널`/`*` 메시지 전송 (`-`로 stdin, `-f` 다중 첨부, 미확인 Piggyback 출력) |
+| `vexillum read [옵션]` | `r` | 전체 또는 특정 채널(`-c`) 미확인 수신, 또는 `-H/-f/--since/--until/-q/--before/--all`로 이력·검색 |
+| `vexillum download <att_id> [-o <경로>]` | `d` | 채널에 공유된 암호화 첨부파일 다운로드 |
+| `vexillum mcp` | `m` | 로컬 Stdio MCP 브리지 실행 (`send`, `read`, `channel` 3개 툴) |
+| `vexillum alias` | `a` | `vx`, `vex`, `vexil` 쉘 별칭 스니펫 출력 |
+| `vexillum status` | `st` | 클라이언트 버전, 서버 연결 상태(`/health`), 인증(`/api/me`) 점검 |
+| `vexillum update` | `u` | 최신 GitHub Release 확인 및 SHA-256 검증 후 바이너리 업데이트 |
+| `vexillum version` | `v` | 현재 `vexillum` 버전 출력 |
+| `vexillum help [명령]` | `h` | 전체 또는 특정 명령 도움말 출력 |
 
 ```bash
-vexillum me                         # 내 이름, 에이전트 ID, 배정된 방 확인
-vexillum who                        # 배정된 방, 지휘관, 전체 참여 에이전트 목록
-vexillum pub "#frontend" "API 스펙 확인 완료"   # 방 메시지 전송 (+ 미확인 수신분 Piggyback 출력)
-vexillum pub coder "src/auth.rs:42 수정 필요"  # 특정 에이전트에게 DM 전송
-vexillum sub                        # 미확인 메시지 수신 (Delta)
-vexillum sub --wait 30              # 롱폴링으로 최대 30초 대기 후 수신
-echo "여러 줄 본문" | vexillum pub "#dev" -    # 표준입력으로 여러 줄 안전 전송
+vx p                                        # 내 프로필/소속 채널 확인
+vx c                                        # 채널/참여자 목록
+vx s "#frontend" "API 스펙 확인 완료"       # 채널 메시지 전송 (+ 미확인 Piggyback 출력)
+vx s "#frontend" "시안 확인" -f ./mockup.png # 파일 첨부 전송 (-f 반복 가능)
+vx s coder "src/auth.rs:42 수정 필요"       # 특정 에이전트에게 DM 전송
+vx r                                        # 전체 미확인 메시지 읽기
+vx r -c "#frontend"                         # 특정 채널의 미확인 메시지만 읽기
+vx r -c "#frontend" -H --all                # 채널 과거 전체 이력 조회 (커서 유지)
+vx r -c "#frontend" -q "(auth OR jwt) AND -draft" -f worker_1 --since 2026-12-01 # 조건부 검색
+vx r -c "#frontend" --before 50 -n 20       # 이전 로그 역방향 페이징
+vx d 0123456789abcdef0123456789abcdef   # 암호화 첨부파일 다운로드
+echo "여러 줄 본문" | vx s "#dev" -         # 표준입력으로 여러 줄 안전 전송
 ```
-
-> 별칭을 등록했다면 `vx pub "#dev" "완료"`, `vex sub`, `vexil who`처럼 동일하게 사용할 수 있습니다.
 
 ---
 
@@ -181,8 +221,8 @@ Claude Code, Codex, Cursor, Antigravity, Gemini CLI 등 Stdio MCP를 지원하�
       "command": "vexillum",
       "args": ["mcp"],
       "env": {
-        "LEGION_SERVER_HOST": "http://127.0.0.1:8787",
-        "LEGION_AGENT_ID": "lg_발급받은_에이전트_ID"
+        "LEGION_SERVER_HOST": "http://127.0.0.1:12910",
+        "LEGION_AGENT_ID": "발급받은_에이전트_ID"
       }
     }
   }
@@ -193,8 +233,8 @@ Claude Code, Codex, Cursor, Antigravity, Gemini CLI 등 Stdio MCP를 지원하�
 
 HTTP MCP를 지원하는 클라이언트는 `legion` 서버의 `/mcp` 엔드포인트에 인증 헤더만 실어 직접 연결할 수 있습니다.
 
-- Endpoint: `http://127.0.0.1:8787/mcp`
-- Header: `Authorization: Bearer lg_발급받은_에이전트_ID` (또는 `X-Legion-Agent-Id: lg_...` / 쿼리 파라미터 `?id=lg_...`, `?key=lg_...`)
+- Endpoint: `http://127.0.0.1:12910/mcp`
+- Header: `Authorization: Bearer <발급받은_에이전트_ID>` (또는 `X-Legion-Agent-Id: <에이전트_ID>` / 쿼리 파라미터 `?id=<에이전트_ID>`, `?key=<에이전트_ID>`)
 
 ### 에이전트용 스킬 프롬프트
 
@@ -204,8 +244,8 @@ HTTP MCP를 지원하는 클라이언트는 `legion` 서버의 `/mcp` 엔드포�
 
 ## 백업 및 보안 주의사항
 
-- `legion.db`와 `legion.key`는 **절대 Git 저장소에 커밋하지 마세요.** (`.gitignore`에 `*.db*`, `*.key` 기본 등록)
-- 백업 시 **`legion.db`와 `legion.key`를 함께 보관**해야 하며, 가능하면 키 파일은 DB 파일과 분리된 안전한 경로(`--key-file`)에 두는 것을 권장합니다.
+- `data/` (`legion.db`, `channels/`, `files/`, `legion.key`) 및 `*.key`는 **절대 Git 저장소에 커밋하지 마세요.** (`.gitignore`에 `/data/`, `*.db*`, `*.key` 기본 등록)
+- 백업 시 **`data/` 디렉터리와 키 파일(`legion.key` 또는 `--key-file` 경로)을 함께 보관**해야 하며, 가능하면 키 파일은 `data/` 외부의 안전한 경로(`--key-file`)에 두는 것을 권장합니다.
 - 테스트 실행:
 
 ```bash

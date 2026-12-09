@@ -6,6 +6,9 @@ on:
       - "v*"
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   build:
     strategy:
@@ -13,16 +16,20 @@ jobs:
         include:
           - os: macos-latest
             target: aarch64-apple-darwin
-            artifact: legion-macos-arm64
-          - os: macos-13
+            name: macos-arm64
+            ext: ""
+          - os: macos-latest
             target: x86_64-apple-darwin
-            artifact: legion-macos-x64
+            name: macos-x64
+            ext: ""
           - os: windows-latest
             target: x86_64-pc-windows-msvc
-            artifact: legion-windows-x64.exe
+            name: windows-x64
+            ext: ".exe"
           - os: ubuntu-latest
             target: x86_64-unknown-linux-gnu
-            artifact: legion-linux-x64
+            name: linux-x64
+            ext: ""
 
     runs-on: ${{ matrix.os }}
     steps:
@@ -32,21 +39,41 @@ jobs:
           targets: ${{ matrix.target }}
       - name: Build release binaries
         run: cargo build --release --workspace --target ${{ matrix.target }}
-      - name: Rename binaries
+      - name: Stage binaries
         shell: bash
         run: |
-          suffix="${{ matrix.artifact }}"
-          suffix="${suffix#legion}"
-          if [[ "${{ matrix.os }}" == "windows-latest" ]]; then
-            cp target/${{ matrix.target }}/release/legion.exe "legion${suffix}"
-            cp target/${{ matrix.target }}/release/vexillum.exe "vexillum${suffix}"
-          else
-            cp target/${{ matrix.target }}/release/legion "legion${suffix}"
-            cp target/${{ matrix.target }}/release/vexillum "vexillum${suffix}"
-          fi
+          mkdir -p dist
+          cp "target/${{ matrix.target }}/release/legion${{ matrix.ext }}" "dist/legion-${{ matrix.name }}${{ matrix.ext }}"
+          cp "target/${{ matrix.target }}/release/vexillum${{ matrix.ext }}" "dist/vexillum-${{ matrix.name }}${{ matrix.ext }}"
       - uses: actions/upload-artifact@v4
         with:
-          name: ${{ matrix.artifact }}
-          path: |
-            legion*
-            vexillum*
+          name: binaries-${{ matrix.name }}
+          path: dist/*
+
+  release:
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Generate SHA256SUMS.txt
+        shell: bash
+        run: |
+          cd dist
+          sha256sum * > SHA256SUMS.txt
+      - name: Publish GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/* --clobber
+          else
+            gh release create "$TAG" dist/* --title "$TAG" --generate-notes
+          fi

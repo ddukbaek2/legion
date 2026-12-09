@@ -1,4 +1,4 @@
-use crate::cli::ClientConfig;
+use crate::cli::{ClientConfig, HistoryRequest};
 use serde_json::{json, Value};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
@@ -6,25 +6,37 @@ pub fn mcp_tools_schema() -> Value {
     json!({
         "tools": [
             {
-                "name": "pub",
-                "description": "Send msg to session ID or #room. Returns unread inbox.",
+                "name": "send",
+                "description": "Send msg to session ID or #channel. Returns unread inbox.",
                 "inputSchema": {
                     "type": "object",
                     "properties": {
-                        "to": { "type": "string", "description": "Target ID or #room" },
+                        "to": { "type": "string", "description": "Target ID or #channel" },
                         "msg": { "type": "string", "description": "Compact 1-line message" }
                     },
                     "required": ["to", "msg"]
                 }
             },
             {
-                "name": "sub",
-                "description": "Read unread msgs for my ID & assigned rooms.",
-                "inputSchema": { "type": "object", "properties": {} }
+                "name": "read",
+                "description": "Read unread msgs (all or #channel) or search channel history.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "channel": { "type": "string", "description": "Filter #channel or ID" },
+                        "history": { "type": "boolean", "description": "Read past logs (no ack)" },
+                        "from": { "type": "string", "description": "Filter sender" },
+                        "since": { "type": "string", "description": "Start UTC date/time" },
+                        "until": { "type": "string", "description": "End UTC date/time" },
+                        "query": { "type": "string", "description": "AND/OR/NOT search" },
+                        "limit": { "type": "integer", "description": "Max rows" },
+                        "before": { "type": "integer", "description": "Page before msg id" }
+                    }
+                }
             },
             {
-                "name": "who",
-                "description": "Show my assigned rooms & all sessions.",
+                "name": "channel",
+                "description": "Show my assigned channels & all sessions.",
                 "inputSchema": { "type": "object", "properties": {} }
             }
         ]
@@ -71,7 +83,7 @@ pub async fn run_stdio_mcp(client_config: ClientConfig) -> Result<(), Box<dyn st
                 let arguments = params.get("arguments").cloned().unwrap_or(json!({}));
 
                 let text = match name {
-                    "pub" => {
+                    "send" => {
                         let to = arguments
                             .get("to")
                             .and_then(|value| value.as_str())
@@ -85,11 +97,65 @@ pub async fn run_stdio_mcp(client_config: ClientConfig) -> Result<(), Box<dyn st
                             .await
                             .unwrap_or_else(|error| format!("ERR {}", error))
                     }
-                    "sub" => client_config
-                        .subscribe(0, false)
-                        .await
-                        .unwrap_or_else(|error| format!("ERR {}", error)),
-                    "who" => client_config
+                    "read" => {
+                        let channel = arguments
+                            .get("channel")
+                            .and_then(|value| value.as_str())
+                            .map(str::to_string);
+                        let history_mode = arguments
+                            .get("history")
+                            .and_then(|value| value.as_bool())
+                            .unwrap_or(false);
+                        let from = arguments
+                            .get("from")
+                            .and_then(|value| value.as_str())
+                            .map(str::to_string);
+                        let since = arguments
+                            .get("since")
+                            .and_then(|value| value.as_str())
+                            .map(str::to_string);
+                        let until = arguments
+                            .get("until")
+                            .and_then(|value| value.as_str())
+                            .map(str::to_string);
+                        let query = arguments
+                            .get("query")
+                            .and_then(|value| value.as_str())
+                            .map(str::to_string);
+                        let limit = arguments.get("limit").and_then(|value| value.as_i64());
+                        let before = arguments.get("before").and_then(|value| value.as_i64());
+
+                        let use_history = history_mode
+                            || from.is_some()
+                            || since.is_some()
+                            || until.is_some()
+                            || query.is_some()
+                            || before.is_some();
+
+                        if use_history {
+                            let history_request = HistoryRequest {
+                                channel,
+                                from,
+                                since,
+                                until,
+                                query,
+                                limit,
+                                before,
+                            };
+                            client_config
+                                .history(&history_request)
+                                .await
+                                .unwrap_or_else(|error| format!("ERR {}", error))
+                        }
+                        else {
+                            let unread_limit = limit.map(|value| value.max(1) as usize);
+                            client_config
+                                .subscribe_scoped(channel.as_deref(), unread_limit, 0, false)
+                                .await
+                                .unwrap_or_else(|error| format!("ERR {}", error))
+                        }
+                    }
+                    "channel" => client_config
                         .who()
                         .await
                         .unwrap_or_else(|error| format!("ERR {}", error)),
@@ -134,6 +200,7 @@ mod tests {
             .iter()
             .map(|tool| tool["name"].as_str().unwrap())
             .collect();
-        assert_eq!(names, vec!["pub", "sub", "who"]);
+        assert_eq!(names, vec!["send", "read", "channel"]);
+        assert!(schema.to_string().len() < 1100);
     }
 }
