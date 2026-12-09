@@ -20,7 +20,7 @@
 
 1. **극한의 토큰 절약 (Minimal-Token Wire & MCP)**
    - MCP 툴은 단 3개(`send`, `read`, `channel`)만 노출합니다.
-   - 응답은 JSON 대신 **1줄 와이어 포맷**(`EMPTY`, `SENT #12`, `#12 planner>coder:msg`)을 사용합니다.
+   - 응답은 JSON 대신 **1줄 와이어 포맷**(`EMPTY`, `SENT #12`, `#12 [2026-12-09 19:50:00] planner>coder:msg`)을 사용합니다.
    - **Piggybacking**: `send`로 메시지를 보내면 미확인 수신함(`inbox`)을 응답 끝에 함께 태워 반환해 `read` 왕복 호출과 토큰을 절반으로 줄입니다.
 2. **유일한 관리자 통제 & 채널(Channel) 격리 (Zero-Trust Control)**
    - 별도의 채널 관리자 없이 **사용자 1명이 전체 워크스페이스의 유일한 관리자**입니다. AI가 스스로 채널을 만들거나 임의 채널에 난입하지 않습니다.

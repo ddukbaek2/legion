@@ -985,6 +985,8 @@
   .msg .time {
     color: var(--muted);
     font-size: 11px;
+    white-space: nowrap;
+    flex-shrink: 0;
   }
 
   a.msg-link {
@@ -2221,14 +2223,15 @@
     }
     const parsedDate = new Date(isoText);
     if (Number.isNaN(parsedDate.getTime())) {
-      return isoText.slice(11, 19);
+      return isoText.replace('T', ' ').slice(0, 19);
     }
-    return parsedDate.toLocaleTimeString('ko-KR', {
-      hour12: false,
-      hour: '2-digit',
-      minute: '2-digit',
-      second: '2-digit'
-    });
+    const year = String(parsedDate.getFullYear());
+    const month = String(parsedDate.getMonth() + 1).padStart(2, '0');
+    const day = String(parsedDate.getDate()).padStart(2, '0');
+    const hours = String(parsedDate.getHours()).padStart(2, '0');
+    const minutes = String(parsedDate.getMinutes()).padStart(2, '0');
+    const seconds = String(parsedDate.getSeconds()).padStart(2, '0');
+    return year + '-' + month + '-' + day + ' ' + hours + ':' + minutes + ':' + seconds;
   }
 
   function updateUserUi(userName) {
