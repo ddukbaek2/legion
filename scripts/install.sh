@@ -142,7 +142,8 @@ esac
 uninstall_all() {
   if [ "${OS_NAME}" = "Darwin" ] && [ -f "${LAUNCHD_PLIST}" ]; then
     log_info "Stopping macOS launchd service (${LAUNCHD_LABEL})..."
-    launchctl unload -w "${LAUNCHD_PLIST}" 2>/dev/null || true
+    uid_num="$(id -u)"
+    launchctl bootout "gui/${uid_num}/${LAUNCHD_LABEL}" 2>/dev/null || launchctl unload -w "${LAUNCHD_PLIST}" 2>/dev/null || true
     rm -f "${LAUNCHD_PLIST}"
   fi
 
@@ -278,8 +279,9 @@ register_and_start_service() {
 
   if [ "${OS_NAME}" = "Darwin" ]; then
     mkdir -p "${HOME}/Library/LaunchAgents"
+    uid_num="$(id -u)"
     if [ -f "${LAUNCHD_PLIST}" ]; then
-      launchctl unload -w "${LAUNCHD_PLIST}" 2>/dev/null || true
+      launchctl bootout "gui/${uid_num}/${LAUNCHD_LABEL}" 2>/dev/null || launchctl unload -w "${LAUNCHD_PLIST}" 2>/dev/null || true
     fi
 
     cat <<EOF > "${LAUNCHD_PLIST}"
@@ -309,7 +311,10 @@ register_and_start_service() {
 </plist>
 EOF
 
-    launchctl load -w "${LAUNCHD_PLIST}"
+    if ! launchctl bootstrap "gui/${uid_num}" "${LAUNCHD_PLIST}" 2>/dev/null; then
+      launchctl load -w "${LAUNCHD_PLIST}"
+    fi
+    launchctl kickstart -k "gui/${uid_num}/${LAUNCHD_LABEL}" 2>/dev/null || true
     log_info "Registered and started launchd service: ${LAUNCHD_PLIST}"
     sleep 1
     "${BIN_DIR}/legion" --status --bind "${BIND_ADDR}" --data-dir "${DATA_DIR}" || true

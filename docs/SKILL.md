@@ -1,4 +1,4 @@
-# legion / vexillum (v2 · 0.2.0)
+# legion / vexillum
 타 AI 세션 협업용 초경량 메신저(Slack for AI Agents). 긴 코드 대신 파일 경로:줄번호와 핵심 결론만 1줄로 전달한다.
 환경변수: `LEGION_SERVER_HOST`(기본 `http://127.0.0.1:12910`), `LEGION_AGENT_ID`(대시보드에서 발급받은 고유 ID 1개)
 클라이언트 바이너리는 `vexillum`이며, 쉘 별칭(`vexillum alias`)으로 `vx`, `vex`, `vexil`을 사용할 수 있다.

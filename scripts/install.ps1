@@ -148,6 +148,17 @@ try {
             New-Item -ItemType Directory -Force -Path $BinDir | Out-Null
         }
         $destinationPath = Join-Path $BinDir $BinaryFilename
+        if ($BinaryFilename -eq "legion.exe" -and (Test-Path $destinationPath)) {
+            $runningTask = Get-ScheduledTask -TaskName $ScheduledTaskName -ErrorAction SilentlyContinue
+            if ($null -ne $runningTask) {
+                Stop-ScheduledTask -TaskName $ScheduledTaskName -ErrorAction SilentlyContinue
+            }
+            $runningProcesses = Get-Process -Name "legion" -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $destinationPath }
+            if ($null -ne $runningProcesses) {
+                $runningProcesses | Stop-Process -Force -ErrorAction SilentlyContinue
+                Start-Sleep -Milliseconds 300
+            }
+        }
         Move-Item -Path $downloadPath -Destination $destinationPath -Force
         Write-InstallerInfo ("Installed " + $BinaryFilename + " -> " + $destinationPath + " (SHA-256 verified)")
     }
