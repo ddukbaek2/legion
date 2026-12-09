@@ -682,7 +682,18 @@
   }
 
   .session-card {
-    cursor: grab;
+    cursor: pointer;
+    border: 1px solid var(--border);
+    transition: border-color 0.12s ease, background-color 0.12s ease;
+  }
+
+  .session-card:hover {
+    background: var(--elevated);
+  }
+
+  .session-card.selected {
+    border-color: var(--accent);
+    background: var(--selected-bg);
   }
 
   .session-card:active {
@@ -1562,6 +1573,9 @@
   <symbol id="ico-copy" viewBox="0 0 24 24">
     <path d="M16 1H4c-1.1 0-2 .9-2 2v14h2V3h12V1zm3 4H8c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h11c1.1 0 2-.9 2-2V7c0-1.1-.9-2-2-2zm0 16H8V7h11v14z"/>
   </symbol>
+  <symbol id="ico-refresh" viewBox="0 0 24 24">
+    <path d="M17.65 6.35A7.958 7.958 0 0 0 12 4c-4.42 0-7.99 3.58-7.99 8s3.57 8 7.99 8c3.73 0 6.84-2.55 7.73-6h-2.08A5.99 5.99 0 0 1 12 18c-3.31 0-6-2.69-6-6s2.69-6 6-6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z"/>
+  </symbol>
   <symbol id="ico-check" viewBox="0 0 24 24">
     <path d="M9 16.17L4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z"/>
   </symbol>
@@ -1587,8 +1601,8 @@
     </div>
 
     <div id="setupUserGroup" class="field-group hidden">
-      <label for="setupUserName">이름</label>
-      <input id="setupUserName" placeholder="이름" />
+      <label for="setupUserName">리전_유저_네임</label>
+      <input id="setupUserName" placeholder="리전_유저_네임 (기본: human)" />
     </div>
 
     <div class="field-group">
@@ -1624,8 +1638,8 @@
     <aside id="agentsPane" class="workspace-pane">
       <h2>에이전트</h2>
       <form id="addSessionForm" class="card" style="display:flex;flex-direction:column;gap:6px;">
-        <input name="id" placeholder="이름" required />
-        <input name="role" placeholder="역할 (선택)" />
+        <input name="name" placeholder="리전_에이전트_네임" required />
+        <input name="role" placeholder="리전_에이전트_롤 (선택)" />
         <button type="submit">+ 추가</button>
       </form>
       <div id="sessions" style="display:flex;flex-direction:column;gap:8px;"></div>
@@ -1641,8 +1655,8 @@
         </div>
       </div>
       <form id="addRoomForm" class="card" style="display:flex;flex-direction:column;gap:6px;">
-        <input name="name" placeholder="채널 이름" required />
-        <input name="description" placeholder="설명 (선택)" />
+        <input name="name" placeholder="리전_채널_네임" required />
+        <input name="description" placeholder="리전_채널_디스크립션 (선택)" />
         <button type="submit">+ 추가</button>
       </form>
       <hr class="pane-divider" />
@@ -1660,7 +1674,7 @@
         <div class="row">
           <div class="feed-tabs">
             <button id="tabChatBtn" type="button" class="tab-btn active"><svg class="ico-sm"><use href="#ico-chat"/></svg><span>대화</span></button>
-            <button id="tabAttachmentsBtn" type="button" class="tab-btn"><svg class="ico-sm"><use href="#ico-attach"/></svg><span id="tabAttachmentsCount">첨부 (0)</span></button>
+            <button id="tabAttachmentsBtn" type="button" class="tab-btn"><svg class="ico-sm"><use href="#ico-attach"/></svg><span id="tabAttachmentsCount">파일 (0)</span></button>
           </div>
           <button id="wakeRoomBtn" type="button" class="icon-btn hidden" title="깨우기" aria-label="깨우기"><svg class="ico"><use href="#ico-bell"/></svg></button>
         </div>
@@ -1700,8 +1714,8 @@
         <h2>프로필</h2>
         <form id="editUserForm" class="settings-card">
           <div class="modal-field">
-            <label for="editUserNameInput">이름</label>
-            <input id="editUserNameInput" name="user" required />
+            <label for="editUserNameInput">리전_유저_네임</label>
+            <input id="editUserNameInput" name="user_name" required />
           </div>
           <div class="settings-actions">
             <button type="submit">저장</button>
@@ -1789,7 +1803,7 @@
       <div id="settingsPanelSecurity" class="settings-section hidden">
         <h2>보안</h2>
         <form id="editPasswordForm" class="settings-card">
-          <div id="passwordEnvNotice" class="hint hidden"><code>LEGION_SERVER_PASSWORD</code> 환경변수로 고정되어 변경할 수 없습니다.</div>
+          <div id="passwordEnvNotice" class="hint hidden"><code>LEGION_USER_PASSWORD</code> 환경변수로 고정되어 변경할 수 없습니다.</div>
           <div id="passwordEditableFields" style="display:flex;flex-direction:column;gap:12px;">
             <div class="modal-field">
               <label for="currentPasswordInput">현재 비밀번호</label>
@@ -1864,11 +1878,11 @@
   <form id="editAgentForm" class="modal-card">
     <h3 id="editModalTitle">에이전트 설정</h3>
     <div class="modal-field">
-      <label for="editAgentName">이름</label>
-      <input id="editAgentName" name="id" required />
+      <label for="editAgentName">리전_에이전트_네임</label>
+      <input id="editAgentName" name="name" required />
     </div>
     <div class="modal-field">
-      <label for="editAgentRole">역할</label>
+      <label for="editAgentRole">리전_에이전트_롤</label>
       <input id="editAgentRole" name="role" placeholder="역할 (선택)" />
     </div>
     <div class="modal-field">
@@ -1880,17 +1894,18 @@
       <span>자동 깨우기</span>
     </label>
     <div class="modal-field">
-      <label>에이전트 ID</label>
+      <label>리전_에이전트_토큰 (LEGION_AGENT_TOKEN)</label>
       <div class="modal-copy-row">
-        <span id="editAgentUidPreview"></span>
-        <button id="copyEditAgentUidBtn" type="button" class="icon-btn-sm" title="에이전트 ID 복사" aria-label="에이전트 ID 복사"><svg class="ico-sm"><use href="#ico-copy"/></svg></button>
+        <span id="editAgentTokenPreview"></span>
+        <button id="copyEditAgentTokenBtn" type="button" class="icon-btn-sm" title="토큰 복사" aria-label="토큰 복사"><svg class="ico-sm"><use href="#ico-copy"/></svg></button>
+        <button id="rotateEditAgentTokenBtn" type="button" class="icon-btn-sm" title="토큰 재발급" aria-label="토큰 재발급"><svg class="ico-sm"><use href="#ico-refresh"/></svg></button>
       </div>
     </div>
     <div class="modal-field">
-      <label>LEGION_AGENT_ID</label>
+      <label>Claude Code 연결 명령</label>
       <div class="modal-copy-row">
-        <span id="editAgentKeyPreview"></span>
-        <button id="copyEditAgentKeyBtn" type="button" class="icon-btn-sm" title="LEGION_AGENT_ID 복사" aria-label="LEGION_AGENT_ID 복사"><svg class="ico-sm"><use href="#ico-copy"/></svg></button>
+        <span id="editAgentMcpCmdPreview"></span>
+        <button id="copyEditAgentMcpCmdBtn" type="button" class="icon-btn-sm" title="연결 명령 복사" aria-label="연결 명령 복사"><svg class="ico-sm"><use href="#ico-copy"/></svg></button>
       </div>
     </div>
     <div class="modal-actions split">
@@ -1907,11 +1922,11 @@
   <form id="editRoomForm" class="modal-card">
     <h3 id="editRoomModalTitle">채널 설정</h3>
     <div class="modal-field">
-      <label for="editRoomName">이름</label>
+      <label for="editRoomName">리전_채널_네임</label>
       <input id="editRoomName" name="name" required />
     </div>
     <div class="modal-field">
-      <label for="editRoomDescription">설명</label>
+      <label for="editRoomDescription">리전_채널_디스크립션</label>
       <input id="editRoomDescription" name="description" placeholder="설명 (선택)" />
     </div>
     <div class="modal-field">
@@ -1922,13 +1937,6 @@
       <input id="editRoomAutoWakeInput" type="checkbox" />
       <span>자동 깨우기</span>
     </label>
-    <div class="modal-field">
-      <label>채널 ID</label>
-      <div class="modal-copy-row">
-        <span id="editRoomIdPreview"></span>
-        <button id="copyEditRoomIdBtn" type="button" class="icon-btn-sm" title="채널 ID 복사" aria-label="채널 ID 복사"><svg class="ico-sm"><use href="#ico-copy"/></svg></button>
-      </div>
-    </div>
     <div class="modal-actions split">
       <button id="deleteEditRoomBtn" type="button" class="danger danger-btn">삭제</button>
       <div class="modal-actions-right">
@@ -1956,29 +1964,30 @@
 <script>
   let lastId = 0;
   let allLogs = [];
-  let cachedSessions = [];
-  let cachedRooms = [];
-  let cachedAttachments = [];
+  let cachedDmMessages = [];
+  let cachedAgents = [];
+  let cachedChannels = [];
+  let cachedFiles = [];
   let pendingFiles = [];
-  let selectedRoom = null;
+  let activeChannel = null;
+  let activeDmAgent = null;
   let activeFeedTab = 'chat';
   let activeMediaFilter = 'all';
   let activeSettingsTab = 'notifications';
   let currentLogViewKey = '';
   let renderedMessageIds = new Set();
-  let lastAttachmentsJson = '';
-  let attachmentBlobCache = new Map();
-  let currentPreviewAttachment = null;
+  let lastFilesJson = '';
+  let fileBlobCache = new Map();
+  let currentPreviewFile = null;
   let currentPreviewBlobUrl = '';
-  let editingOriginalId = null;
-  let editingOriginalRoomId = null;
-  let editingOriginalRoomName = null;
+  let editingOriginalAgentName = null;
+  let editingOriginalChannelName = null;
   let isDragging = false;
   let fileDragDepth = 0;
-  let lastSessionsJson = '';
-  let lastRoomsJson = '';
-  let currentServerPassword = '';
-  let currentServerUser = 'human';
+  let lastAgentsJson = '';
+  let lastChannelsJson = '';
+  let currentUserPassword = '';
+  let currentUserName = 'human';
   let serverVersion = '';
   let setupRequired = false;
   let passwordFromEnv = false;
@@ -2002,7 +2011,7 @@
   const setupConfirmGroup = document.getElementById('setupConfirmGroup');
   const setupPasswordConfirmInput = document.getElementById('setupPasswordConfirm');
   const loginHint = document.getElementById('loginHint');
-  const loginErrorEl = document.getElementById('loginError');
+  const loginErrorElement = document.getElementById('loginError');
   const loginSubmitBtn = document.getElementById('loginSubmitBtn');
 
   const brandHomeBtn = document.getElementById('brandHomeBtn');
@@ -2017,19 +2026,19 @@
   const resizerLeft = document.getElementById('resizerLeft');
   const resizerRight = document.getElementById('resizerRight');
   const feedSection = document.getElementById('feedSection');
-  const logsEl = document.getElementById('logs');
+  const logsElement = document.getElementById('logs');
   const attachmentsView = document.getElementById('attachmentsView');
   const attachmentsGrid = document.getElementById('attachmentsGrid');
-  const attFilterBar = document.getElementById('attFilterBar');
+  const fileFilterBar = document.getElementById('attFilterBar');
   const tabChatBtn = document.getElementById('tabChatBtn');
   const tabAttachmentsBtn = document.getElementById('tabAttachmentsBtn');
   const tabAttachmentsCount = document.getElementById('tabAttachmentsCount');
-  const wakeRoomBtn = document.getElementById('wakeRoomBtn');
-  const sessionsEl = document.getElementById('sessions');
-  const roomsEl = document.getElementById('rooms');
+  const wakeChannelBtn = document.getElementById('wakeRoomBtn');
+  const agentsListElement = document.getElementById('sessions');
+  const channelsListElement = document.getElementById('rooms');
   const allMessagesItem = document.getElementById('allMessagesItem');
-  const feedTitleEl = document.getElementById('feedTitle');
-  const feedSubtitleEl = document.getElementById('feedSubtitle');
+  const feedTitleElement = document.getElementById('feedTitle');
+  const feedSubtitleElement = document.getElementById('feedSubtitle');
   const pendingAttachmentsBar = document.getElementById('pendingAttachmentsBar');
   const sendForm = document.getElementById('sendForm');
   const composerFileInput = document.getElementById('composerFileInput');
@@ -2083,10 +2092,11 @@
   const editAgentRoleInput = document.getElementById('editAgentRole');
   const editAgentWakeUrlInput = document.getElementById('editAgentWakeUrl');
   const editAgentAutoWakeInput = document.getElementById('editAgentAutoWakeInput');
-  const editAgentUidPreview = document.getElementById('editAgentUidPreview');
-  const copyEditAgentUidBtn = document.getElementById('copyEditAgentUidBtn');
-  const editAgentKeyPreview = document.getElementById('editAgentKeyPreview');
-  const copyEditAgentKeyBtn = document.getElementById('copyEditAgentKeyBtn');
+  const editAgentTokenPreview = document.getElementById('editAgentTokenPreview');
+  const copyEditAgentTokenBtn = document.getElementById('copyEditAgentTokenBtn');
+  const rotateEditAgentTokenBtn = document.getElementById('rotateEditAgentTokenBtn');
+  const editAgentMcpCmdPreview = document.getElementById('editAgentMcpCmdPreview');
+  const copyEditAgentMcpCmdBtn = document.getElementById('copyEditAgentMcpCmdBtn');
   const deleteEditAgentBtn = document.getElementById('deleteEditAgentBtn');
 
   const editRoomModal = document.getElementById('editRoomModal');
@@ -2095,8 +2105,6 @@
   const editRoomDescriptionInput = document.getElementById('editRoomDescription');
   const editRoomSystemPromptInput = document.getElementById('editRoomSystemPrompt');
   const editRoomAutoWakeInput = document.getElementById('editRoomAutoWakeInput');
-  const editRoomIdPreview = document.getElementById('editRoomIdPreview');
-  const copyEditRoomIdBtn = document.getElementById('copyEditRoomIdBtn');
   const deleteEditRoomBtn = document.getElementById('deleteEditRoomBtn');
 
   const mediaPreviewModal = document.getElementById('mediaPreviewModal');
@@ -2118,14 +2126,32 @@
     return '<svg class="' + className + '"><use href="#' + iconId + '"/></svg>';
   }
 
+  function activeComposeTarget() {
+    if (activeDmAgent !== null) {
+      return activeDmAgent;
+    }
+    if (activeChannel !== null) {
+      return activeChannel;
+    }
+    return null;
+  }
+
+  function buildClaudeMcpCommand(agentToken) {
+    const serverOrigin = window.location.origin;
+    const tokenValue = agentToken || '';
+    const removeStep = 'claude mcp remove legion 2>/dev/null';
+    const addStep = 'claude mcp add --transport http legion ' + serverOrigin + '/mcp --header "Authorization: Bearer ' + tokenValue + '"';
+    return removeStep + '; ' + addStep;
+  }
+
   function showLoginError(message) {
-    loginErrorEl.textContent = message;
-    loginErrorEl.classList.add('visible');
+    loginErrorElement.textContent = message;
+    loginErrorElement.classList.add('visible');
   }
 
   function clearLoginError() {
-    loginErrorEl.textContent = '';
-    loginErrorEl.classList.remove('visible');
+    loginErrorElement.textContent = '';
+    loginErrorElement.classList.remove('visible');
   }
 
   function showPasswordModalError(message) {
@@ -2174,7 +2200,7 @@
     }
     statusHost.textContent = window.location.host || 'localhost';
     statusVersion.textContent = serverVersion ? 'v' + serverVersion : '';
-    statusCounts.textContent = '에이전트 ' + cachedSessions.length + ' · 채널 ' + cachedRooms.length + ' · 메시지 ' + allLogs.length;
+    statusCounts.textContent = '에이전트 ' + cachedAgents.length + ' · 채널 ' + cachedChannels.length + ' · 메시지 ' + allLogs.length;
     if (typeof latencyMilliseconds === 'number') {
       statusLatency.textContent = Math.round(latencyMilliseconds) + 'ms';
     }
@@ -2191,7 +2217,7 @@
 
   function buildAuthOnlyHeaders(passwordOverride) {
     const headersMap = {};
-    const passwordValue = passwordOverride !== undefined ? passwordOverride : currentServerPassword;
+    const passwordValue = passwordOverride !== undefined ? passwordOverride : currentUserPassword;
     if (passwordValue) {
       headersMap['Authorization'] = 'Bearer ' + passwordValue;
     }
@@ -2200,7 +2226,7 @@
 
   function buildHeaders(passwordOverride) {
     const headersMap = { 'Content-Type': 'application/json' };
-    const passwordValue = passwordOverride !== undefined ? passwordOverride : currentServerPassword;
+    const passwordValue = passwordOverride !== undefined ? passwordOverride : currentUserPassword;
     if (passwordValue) {
       headersMap['Authorization'] = 'Bearer ' + passwordValue;
     }
@@ -2235,10 +2261,11 @@
   }
 
   function updateUserUi(userName) {
-    currentServerUser = userName || 'human';
-    userBadgeName.textContent = currentServerUser;
-    if (selectedRoom !== null) {
-      composerPayloadInput.placeholder = selectedRoom + '에 메시지 입력';
+    currentUserName = userName || 'human';
+    userBadgeName.textContent = currentUserName;
+    const composeTarget = activeComposeTarget();
+    if (composeTarget !== null) {
+      composerPayloadInput.placeholder = composeTarget + '에 메시지 입력';
     }
   }
 
@@ -2302,11 +2329,11 @@
     return htmlParts.join('');
   }
 
-  async function fetchAttachmentBlobUrl(attachmentId) {
-    if (attachmentBlobCache.has(attachmentId)) {
-      return attachmentBlobCache.get(attachmentId);
+  async function fetchFileBlobUrl(fileId) {
+    if (fileBlobCache.has(fileId)) {
+      return fileBlobCache.get(fileId);
     }
-    const response = await fetch('/api/admin/attachments/' + encodeURIComponent(attachmentId), {
+    const response = await fetch('/api/user/files/' + encodeURIComponent(fileId), {
       headers: buildAuthOnlyHeaders()
     });
     if (!response.ok) {
@@ -2314,47 +2341,47 @@
     }
     const blob = await response.blob();
     const objectUrl = URL.createObjectURL(blob);
-    attachmentBlobCache.set(attachmentId, objectUrl);
+    fileBlobCache.set(fileId, objectUrl);
     return objectUrl;
   }
 
-  async function downloadAttachment(attachmentRecord) {
+  async function downloadFileRecord(fileRecord) {
     try {
-      const objectUrl = await fetchAttachmentBlobUrl(attachmentRecord.id);
+      const objectUrl = await fetchFileBlobUrl(fileRecord.id);
       const anchor = document.createElement('a');
       anchor.href = objectUrl;
-      anchor.download = attachmentRecord.filename || 'attachment';
+      anchor.download = fileRecord.name || 'file';
       document.body.appendChild(anchor);
       anchor.click();
       anchor.remove();
     }
     catch (error) {
-      showStatusError('첨부파일 다운로드에 실패했습니다.');
+      showStatusError('파일 다운로드에 실패했습니다.');
     }
   }
 
-  async function openMediaPreviewModal(attachmentRecord) {
-    currentPreviewAttachment = attachmentRecord;
-    mediaPreviewTitle.textContent = attachmentRecord.filename + ' (' + formatBytes(attachmentRecord.size_bytes) + ')';
+  async function openMediaPreviewModal(fileRecord) {
+    currentPreviewFile = fileRecord;
+    mediaPreviewTitle.textContent = fileRecord.name + ' (' + formatBytes(fileRecord.size_bytes) + ')';
     mediaPreviewStage.innerHTML = '<div class="hint">불러오는 중...</div>';
     mediaPreviewModal.classList.add('open');
 
     try {
-      const objectUrl = await fetchAttachmentBlobUrl(attachmentRecord.id);
+      const objectUrl = await fetchFileBlobUrl(fileRecord.id);
       currentPreviewBlobUrl = objectUrl;
-      const mediaKind = classifyMedia(attachmentRecord.mime_type);
+      const mediaKind = classifyMedia(fileRecord.mime_type);
       mediaPreviewStage.innerHTML = '';
       if (mediaKind === 'image') {
-        const imageEl = document.createElement('img');
-        imageEl.src = objectUrl;
-        imageEl.alt = attachmentRecord.filename;
-        mediaPreviewStage.appendChild(imageEl);
+        const imageElement = document.createElement('img');
+        imageElement.src = objectUrl;
+        imageElement.alt = fileRecord.name;
+        mediaPreviewStage.appendChild(imageElement);
       }
       else {
-        const frameEl = document.createElement('iframe');
-        frameEl.setAttribute('sandbox', 'allow-scripts allow-forms');
-        frameEl.src = objectUrl;
-        mediaPreviewStage.appendChild(frameEl);
+        const frameElement = document.createElement('iframe');
+        frameElement.setAttribute('sandbox', 'allow-scripts allow-forms');
+        frameElement.src = objectUrl;
+        mediaPreviewStage.appendChild(frameElement);
       }
     }
     catch (error) {
@@ -2365,11 +2392,11 @@
   function closeMediaPreviewModal() {
     mediaPreviewModal.classList.remove('open');
     mediaPreviewStage.innerHTML = '';
-    currentPreviewAttachment = null;
+    currentPreviewFile = null;
     currentPreviewBlobUrl = '';
   }
 
-  function createAttachmentCardElement(attachmentRecord, isArchiveMode) {
+  function createFileCardElement(fileRecord, isArchiveMode) {
     const card = document.createElement('div');
     card.className = isArchiveMode ? 'att-archive-card' : 'att-inline-card';
 
@@ -2379,47 +2406,47 @@
     const nameBlock = document.createElement('div');
     const nameSpan = document.createElement('div');
     nameSpan.className = 'att-name';
-    nameSpan.textContent = attachmentRecord.filename;
+    nameSpan.textContent = fileRecord.name;
     const metaSpan = document.createElement('div');
     metaSpan.className = 'att-meta';
-    const roomPart = isArchiveMode ? (attachmentRecord.room + ' · ' + attachmentRecord.sender + ' · ') : '';
-    metaSpan.textContent = roomPart + formatBytes(attachmentRecord.size_bytes) + ' · ' + formatLocalTime(attachmentRecord.created_at);
+    const channelPart = isArchiveMode ? (fileRecord.channel + ' · ' + fileRecord.uploader + ' · ') : '';
+    metaSpan.textContent = channelPart + formatBytes(fileRecord.size_bytes) + ' · ' + formatLocalTime(fileRecord.created_at);
     nameBlock.appendChild(nameSpan);
     nameBlock.appendChild(metaSpan);
     header.appendChild(nameBlock);
     card.appendChild(header);
 
-    const mediaKind = classifyMedia(attachmentRecord.mime_type);
+    const mediaKind = classifyMedia(fileRecord.mime_type);
     if (mediaKind === 'image') {
       const thumbImg = document.createElement('img');
       thumbImg.className = 'att-thumb';
-      thumbImg.alt = attachmentRecord.filename;
+      thumbImg.alt = fileRecord.name;
       thumbImg.onclick = () => {
-        openMediaPreviewModal(attachmentRecord);
+        openMediaPreviewModal(fileRecord);
       };
       card.appendChild(thumbImg);
-      fetchAttachmentBlobUrl(attachmentRecord.id).then((url) => {
+      fetchFileBlobUrl(fileRecord.id).then((url) => {
         thumbImg.src = url;
       }).catch(() => {});
     }
     else if (mediaKind === 'audio') {
-      const audioEl = document.createElement('audio');
-      audioEl.className = 'att-audio';
-      audioEl.controls = true;
-      audioEl.preload = 'metadata';
-      card.appendChild(audioEl);
-      fetchAttachmentBlobUrl(attachmentRecord.id).then((url) => {
-        audioEl.src = url;
+      const audioElement = document.createElement('audio');
+      audioElement.className = 'att-audio';
+      audioElement.controls = true;
+      audioElement.preload = 'metadata';
+      card.appendChild(audioElement);
+      fetchFileBlobUrl(fileRecord.id).then((url) => {
+        audioElement.src = url;
       }).catch(() => {});
     }
     else if (mediaKind === 'video') {
-      const videoEl = document.createElement('video');
-      videoEl.className = 'att-video';
-      videoEl.controls = true;
-      videoEl.preload = 'metadata';
-      card.appendChild(videoEl);
-      fetchAttachmentBlobUrl(attachmentRecord.id).then((url) => {
-        videoEl.src = url;
+      const videoElement = document.createElement('video');
+      videoElement.className = 'att-video';
+      videoElement.controls = true;
+      videoElement.preload = 'metadata';
+      card.appendChild(videoElement);
+      fetchFileBlobUrl(fileRecord.id).then((url) => {
+        videoElement.src = url;
       }).catch(() => {});
     }
 
@@ -2433,7 +2460,7 @@
       previewBtn.title = '미리보기';
       previewBtn.innerHTML = svgIconMarkup('ico-zoom', true);
       previewBtn.onclick = () => {
-        openMediaPreviewModal(attachmentRecord);
+        openMediaPreviewModal(fileRecord);
       };
       actions.appendChild(previewBtn);
     }
@@ -2446,7 +2473,7 @@
       newTabBtn.innerHTML = svgIconMarkup('ico-open', true);
       newTabBtn.onclick = async () => {
         try {
-          const url = await fetchAttachmentBlobUrl(attachmentRecord.id);
+          const url = await fetchFileBlobUrl(fileRecord.id);
           window.open(url, '_blank', 'noopener,noreferrer');
         }
         catch (error) {
@@ -2462,7 +2489,7 @@
     downloadBtn.title = '다운로드';
     downloadBtn.innerHTML = svgIconMarkup('ico-download', true);
     downloadBtn.onclick = () => {
-      downloadAttachment(attachmentRecord);
+      downloadFileRecord(fileRecord);
     };
     actions.appendChild(downloadBtn);
 
@@ -2473,7 +2500,7 @@
       deleteBtn.title = '삭제';
       deleteBtn.innerHTML = svgIconMarkup('ico-delete', true);
       deleteBtn.onclick = () => {
-        deleteAttachmentRecord(attachmentRecord);
+        deleteFileRecord(fileRecord);
       };
       actions.appendChild(deleteBtn);
     }
@@ -2483,20 +2510,26 @@
   }
 
   function updateComposerVisibility() {
-    if (selectedRoom === null) {
+    const composeTarget = activeComposeTarget();
+    if (composeTarget === null) {
       sendForm.classList.add('hidden');
       pendingAttachmentsBar.classList.add('hidden');
-      wakeRoomBtn.classList.add('hidden');
+      wakeChannelBtn.classList.add('hidden');
       return;
     }
     sendForm.classList.remove('hidden');
-    wakeRoomBtn.classList.remove('hidden');
-    composerPayloadInput.placeholder = selectedRoom + '에 메시지 입력';
+    wakeChannelBtn.classList.remove('hidden');
+    if (activeDmAgent !== null) {
+      composerPayloadInput.placeholder = '@' + activeDmAgent + '에게 1:1 메시지 입력';
+    }
+    else {
+      composerPayloadInput.placeholder = composeTarget + '에 메시지 입력';
+    }
     renderPendingFiles();
   }
 
   function renderPendingFiles() {
-    if (selectedRoom === null || pendingFiles.length === 0) {
+    if (activeComposeTarget() === null || pendingFiles.length === 0) {
       pendingAttachmentsBar.classList.add('hidden');
       pendingAttachmentsBar.innerHTML = '';
       return;
@@ -2528,8 +2561,8 @@
   }
 
   function addPendingFiles(fileList) {
-    if (selectedRoom === null) {
-      showStatusError('파일 첨부는 채널을 선택한 뒤 사용할 수 있습니다.');
+    if (activeComposeTarget() === null) {
+      showStatusError('파일 첨부는 채널 또는 에이전트 1:1 대화를 선택한 뒤 사용할 수 있습니다.');
       return;
     }
     for (const fileItem of fileList) {
@@ -2547,48 +2580,54 @@
     if (activeFeedTab === 'attachments') {
       tabChatBtn.classList.remove('active');
       tabAttachmentsBtn.classList.add('active');
-      logsEl.classList.add('hidden');
+      logsElement.classList.add('hidden');
       attachmentsView.classList.remove('hidden');
-      renderAttachmentsArchive();
+      renderFilesArchive();
     }
     else {
       tabChatBtn.classList.add('active');
       tabAttachmentsBtn.classList.remove('active');
       attachmentsView.classList.add('hidden');
-      logsEl.classList.remove('hidden');
+      logsElement.classList.remove('hidden');
     }
   }
 
-  function updateAttachmentsTabLabel() {
-    const visibleAttachments = selectedRoom === null
-      ? cachedAttachments
-      : cachedAttachments.filter((item) => item.room === selectedRoom);
-    tabAttachmentsCount.textContent = '첨부 (' + visibleAttachments.length + ')';
+  function filterVisibleFiles() {
+    if (activeDmAgent !== null) {
+      return cachedFiles.filter((item) => item.channel === activeDmAgent || item.uploader === activeDmAgent);
+    }
+    if (activeChannel !== null) {
+      return cachedFiles.filter((item) => item.channel === activeChannel);
+    }
+    return cachedFiles;
   }
 
-  function renderAttachmentsArchive() {
-    updateAttachmentsTabLabel();
-    let visibleAttachments = selectedRoom === null
-      ? cachedAttachments
-      : cachedAttachments.filter((item) => item.room === selectedRoom);
+  function updateFilesTabLabel() {
+    const visibleFiles = filterVisibleFiles();
+    tabAttachmentsCount.textContent = '파일 (' + visibleFiles.length + ')';
+  }
+
+  function renderFilesArchive() {
+    updateFilesTabLabel();
+    let visibleFiles = filterVisibleFiles();
     if (activeMediaFilter !== 'all') {
-      visibleAttachments = visibleAttachments.filter((item) => classifyMedia(item.mime_type) === activeMediaFilter);
+      visibleFiles = visibleFiles.filter((item) => classifyMedia(item.mime_type) === activeMediaFilter);
     }
     attachmentsGrid.innerHTML = '';
-    if (!visibleAttachments.length) {
-      attachmentsGrid.innerHTML = '<div class="hint">첨부파일 없음</div>';
+    if (!visibleFiles.length) {
+      attachmentsGrid.innerHTML = '<div class="hint">파일 없음</div>';
       return;
     }
-    for (const attachmentRecord of visibleAttachments) {
-      attachmentsGrid.appendChild(createAttachmentCardElement(attachmentRecord, true));
+    for (const fileRecord of visibleFiles) {
+      attachmentsGrid.appendChild(createFileCardElement(fileRecord, true));
     }
   }
 
-  async function deleteAttachmentRecord(attachmentRecord) {
-    if (!confirm(attachmentRecord.filename + ' 첨부파일을 삭제할까요?')) {
+  async function deleteFileRecord(fileRecord) {
+    if (!confirm(fileRecord.name + ' 파일을 삭제할까요?')) {
       return;
     }
-    const response = await fetch('/api/admin/attachments/' + encodeURIComponent(attachmentRecord.id), {
+    const response = await fetch('/api/user/files/' + encodeURIComponent(fileRecord.id), {
       method: 'DELETE',
       headers: buildHeaders()
     });
@@ -2597,23 +2636,23 @@
       return;
     }
     if (!response.ok) {
-      showStatusError('첨부파일 삭제에 실패했습니다.');
+      showStatusError('파일 삭제에 실패했습니다.');
       return;
     }
-    if (attachmentBlobCache.has(attachmentRecord.id)) {
-      URL.revokeObjectURL(attachmentBlobCache.get(attachmentRecord.id));
-      attachmentBlobCache.delete(attachmentRecord.id);
+    if (fileBlobCache.has(fileRecord.id)) {
+      URL.revokeObjectURL(fileBlobCache.get(fileRecord.id));
+      fileBlobCache.delete(fileRecord.id);
     }
     lastId = 0;
     allLogs = [];
     currentLogViewKey = '';
     renderedMessageIds.clear();
-    lastAttachmentsJson = '';
+    lastFilesJson = '';
     refreshAll();
   }
 
   async function triggerManualWake(payloadBody) {
-    const response = await fetch('/api/admin/wake', {
+    const response = await fetch('/api/user/wake', {
       method: 'POST',
       headers: buildHeaders(),
       body: JSON.stringify(payloadBody)
@@ -2632,49 +2671,111 @@
     return report;
   }
 
-  function selectRoomView(roomName) {
-    selectedRoom = roomName;
-    if (selectedRoom === null) {
+  async function loadDmMessagesForAgent(agentName) {
+    if (!agentName) {
+      cachedDmMessages = [];
+      return;
+    }
+    try {
+      const response = await fetch('/api/user/messages?agent=' + encodeURIComponent(agentName) + '&limit=200', {
+        headers: buildHeaders()
+      });
+      if (response.status === 401) {
+        lockDashboard('인증이 만료되었거나 비밀번호가 변경되었습니다.');
+        return;
+      }
+      if (response.ok) {
+        const dmLogs = await response.json();
+        if (activeDmAgent === agentName) {
+          cachedDmMessages = dmLogs;
+          currentLogViewKey = '';
+          renderedMessageIds.clear();
+          renderLogs();
+        }
+      }
+    }
+    catch (error) {}
+  }
+
+  function selectRoomView(channelName) {
+    activeChannel = channelName;
+    activeDmAgent = null;
+    cachedDmMessages = [];
+    if (activeChannel === null) {
       allMessagesItem.classList.add('selected');
     }
     else {
       allMessagesItem.classList.remove('selected');
     }
     updateComposerVisibility();
-    renderRooms(cachedRooms);
+    renderAgents(cachedAgents);
+    renderChannels(cachedChannels);
     updateFeedHeader();
     renderLogs();
-    renderAttachmentsArchive();
+    renderFilesArchive();
+  }
+
+  async function selectAgentDmView(agentName) {
+    activeChannel = null;
+    activeDmAgent = agentName;
+    allMessagesItem.classList.remove('selected');
+    updateComposerVisibility();
+    renderAgents(cachedAgents);
+    renderChannels(cachedChannels);
+    updateFeedHeader();
+    renderFilesArchive();
+    await loadDmMessagesForAgent(agentName);
   }
 
   function updateFeedHeader() {
-    if (selectedRoom === null) {
-      feedTitleEl.textContent = '전체 메시지';
-      feedSubtitleEl.textContent = '';
-      feedSubtitleEl.classList.add('hidden');
+    if (activeDmAgent !== null) {
+      feedTitleElement.textContent = '@' + activeDmAgent + ' (1:1 DM)';
+      const agentInfo = cachedAgents.find((agent) => agent.name === activeDmAgent);
+      const parts = [];
+      if (agentInfo && agentInfo.role) {
+        parts.push(agentInfo.role);
+      }
+      if (agentInfo && agentInfo.channels && agentInfo.channels.length) {
+        parts.push(agentInfo.channels.join(', '));
+      }
+      const subtitleText = parts.join(' · ');
+      feedSubtitleElement.textContent = subtitleText;
+      if (subtitleText) {
+        feedSubtitleElement.classList.remove('hidden');
+      }
+      else {
+        feedSubtitleElement.classList.add('hidden');
+      }
       return;
     }
-    feedTitleEl.textContent = selectedRoom;
-    const roomInfo = cachedRooms.find((room) => room.name === selectedRoom);
-    if (!roomInfo) {
-      feedSubtitleEl.textContent = '';
-      feedSubtitleEl.classList.add('hidden');
+
+    if (activeChannel === null) {
+      feedTitleElement.textContent = '전체 메시지';
+      feedSubtitleElement.textContent = '';
+      feedSubtitleElement.classList.add('hidden');
+      return;
+    }
+    feedTitleElement.textContent = activeChannel;
+    const channelInfo = cachedChannels.find((channel) => channel.name === activeChannel);
+    if (!channelInfo) {
+      feedSubtitleElement.textContent = '';
+      feedSubtitleElement.classList.add('hidden');
       return;
     }
     const parts = [];
-    if (roomInfo.description) {
-      parts.push(roomInfo.description);
+    if (channelInfo.description) {
+      parts.push(channelInfo.description);
     }
-    if (roomInfo.members.length) {
-      parts.push(roomInfo.members.join(', '));
+    if (channelInfo.members.length) {
+      parts.push(channelInfo.members.join(', '));
     }
     const subtitleText = parts.join(' · ');
-    feedSubtitleEl.textContent = subtitleText;
+    feedSubtitleElement.textContent = subtitleText;
     if (subtitleText) {
-      feedSubtitleEl.classList.remove('hidden');
+      feedSubtitleElement.classList.remove('hidden');
     }
     else {
-      feedSubtitleEl.classList.add('hidden');
+      feedSubtitleElement.classList.add('hidden');
     }
   }
 
@@ -2731,26 +2832,28 @@
 
   async function lockDashboard(reasonMessage) {
     sessionStorage.removeItem('legion_entered');
-    sessionStorage.removeItem('legion_server_password');
-    currentServerPassword = '';
+    sessionStorage.removeItem('legion_user_password');
+    currentUserPassword = '';
     loginPasswordInput.value = '';
     setupPasswordConfirmInput.value = '';
     lastId = 0;
     allLogs = [];
-    cachedSessions = [];
-    cachedRooms = [];
-    cachedAttachments = [];
+    cachedDmMessages = [];
+    cachedAgents = [];
+    cachedChannels = [];
+    cachedFiles = [];
     pendingFiles = [];
     currentLogViewKey = '';
     renderedMessageIds.clear();
-    lastSessionsJson = '';
-    lastRoomsJson = '';
-    lastAttachmentsJson = '';
-    for (const objectUrl of attachmentBlobCache.values()) {
+    lastAgentsJson = '';
+    lastChannelsJson = '';
+    lastFilesJson = '';
+    for (const objectUrl of fileBlobCache.values()) {
       URL.revokeObjectURL(objectUrl);
     }
-    attachmentBlobCache.clear();
-    selectedRoom = null;
+    fileBlobCache.clear();
+    activeChannel = null;
+    activeDmAgent = null;
     closeSettingsPage();
     setFeedTab('chat');
     allMessagesItem.classList.add('selected');
@@ -2790,27 +2893,27 @@
     }
 
     const alreadyEntered = sessionStorage.getItem('legion_entered') === '1';
-    const savedPassword = sessionStorage.getItem('legion_server_password') || '';
+    const savedPassword = sessionStorage.getItem('legion_user_password') || '';
     if (!setupRequired && alreadyEntered && savedPassword) {
       try {
-        const verifyResponse = await fetch('/api/admin/config', {
+        const verifyResponse = await fetch('/api/user/config', {
           headers: buildHeaders(savedPassword)
         });
         if (verifyResponse.ok) {
           const configData = await verifyResponse.json();
-          currentServerPassword = savedPassword;
+          currentUserPassword = savedPassword;
           passwordFromEnv = Boolean(configData.password_from_env);
           if (configData.version) {
             serverVersion = configData.version;
           }
-          updateUserUi(configData.user);
+          updateUserUi(configData.user_name);
           enterApp();
           return;
         }
       }
       catch (error) {}
       sessionStorage.removeItem('legion_entered');
-      sessionStorage.removeItem('legion_server_password');
+      sessionStorage.removeItem('legion_user_password');
     }
 
     showLoginScreen();
@@ -2840,7 +2943,7 @@
         const setupResponse = await fetch('/api/auth/setup', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ user: enteredUserName, password: chosenPassword })
+          body: JSON.stringify({ user_name: enteredUserName, password: chosenPassword })
         });
         if (!setupResponse.ok) {
           const errorData = await setupResponse.json().catch(() => ({}));
@@ -2850,10 +2953,10 @@
         const setupData = await setupResponse.json();
         setupRequired = false;
         passwordFromEnv = false;
-        currentServerPassword = chosenPassword;
-        updateUserUi(setupData.user);
+        currentUserPassword = chosenPassword;
+        updateUserUi(setupData.user_name);
         sessionStorage.setItem('legion_entered', '1');
-        sessionStorage.setItem('legion_server_password', chosenPassword);
+        sessionStorage.setItem('legion_user_password', chosenPassword);
         enterApp();
       }
       catch (error) {
@@ -2869,7 +2972,7 @@
     }
 
     try {
-      const configResponse = await fetch('/api/admin/config', {
+      const configResponse = await fetch('/api/user/config', {
         headers: buildHeaders(candidatePassword)
       });
       if (configResponse.status === 401) {
@@ -2881,14 +2984,14 @@
         return;
       }
       const configData = await configResponse.json();
-      currentServerPassword = candidatePassword;
+      currentUserPassword = candidatePassword;
       passwordFromEnv = Boolean(configData.password_from_env);
       if (configData.version) {
         serverVersion = configData.version;
       }
-      updateUserUi(configData.user);
+      updateUserUi(configData.user_name);
       sessionStorage.setItem('legion_entered', '1');
-      sessionStorage.setItem('legion_server_password', candidatePassword);
+      sessionStorage.setItem('legion_user_password', candidatePassword);
       enterApp();
     }
     catch (error) {
@@ -2902,46 +3005,43 @@
 
   filterInput.oninput = renderLogs;
 
-  function openEditModal(sessionId) {
-    const session = cachedSessions.find((item) => item.id === sessionId);
-    if (!session) {
+  function openEditModal(agentName) {
+    const agent = cachedAgents.find((item) => item.name === agentName);
+    if (!agent) {
       return;
     }
-    editingOriginalId = session.id;
-    editAgentNameInput.value = session.id;
-    editAgentRoleInput.value = session.role || '';
-    editAgentWakeUrlInput.value = session.wake_url || '';
-    editAgentAutoWakeInput.checked = Boolean(session.auto_wake);
-    editAgentUidPreview.textContent = session.uid || '';
-    editAgentKeyPreview.textContent = session.api_key || '';
+    editingOriginalAgentName = agent.name;
+    editAgentNameInput.value = agent.name;
+    editAgentRoleInput.value = agent.role || '';
+    editAgentWakeUrlInput.value = agent.wake_url || '';
+    editAgentAutoWakeInput.checked = Boolean(agent.auto_wake);
+    editAgentTokenPreview.textContent = agent.token || '';
+    editAgentMcpCmdPreview.textContent = buildClaudeMcpCommand(agent.token || '');
     editAgentModal.classList.add('open');
     editAgentNameInput.focus();
   }
 
   function closeEditModal() {
-    editingOriginalId = null;
+    editingOriginalAgentName = null;
     editAgentModal.classList.remove('open');
   }
 
-  function openRoomEditModal(roomName) {
-    const room = cachedRooms.find((item) => item.name === roomName || item.id === roomName);
-    if (!room) {
+  function openRoomEditModal(channelName) {
+    const channel = cachedChannels.find((item) => item.name === channelName);
+    if (!channel) {
       return;
     }
-    editingOriginalRoomId = room.id || room.name;
-    editingOriginalRoomName = room.name;
-    editRoomNameInput.value = room.name;
-    editRoomDescriptionInput.value = room.description || '';
-    editRoomSystemPromptInput.value = room.system_prompt || '';
-    editRoomAutoWakeInput.checked = Boolean(room.auto_wake);
-    editRoomIdPreview.textContent = room.id || '';
+    editingOriginalChannelName = channel.name;
+    editRoomNameInput.value = channel.name;
+    editRoomDescriptionInput.value = channel.description || '';
+    editRoomSystemPromptInput.value = channel.system_prompt || '';
+    editRoomAutoWakeInput.checked = Boolean(channel.auto_wake);
     editRoomModal.classList.add('open');
     editRoomNameInput.focus();
   }
 
   function closeRoomEditModal() {
-    editingOriginalRoomId = null;
-    editingOriginalRoomName = null;
+    editingOriginalChannelName = null;
     editRoomModal.classList.remove('open');
   }
 
@@ -2950,35 +3050,39 @@
     aiGuideContent.textContent = [
       '# legion / vexillum',
       'LEGION_SERVER_HOST=' + serverOrigin,
-      'LEGION_AGENT_ID=<발급받은_에이전트_ID>',
+      'LEGION_AGENT_TOKEN=<발급받은_리전_에이전트_토큰>',
+      '',
+      '## Claude Code 원격 MCP 연결 (1줄)',
+      'claude mcp remove legion 2>/dev/null; claude mcp add --transport http legion ' + serverOrigin + '/mcp --header "Authorization: Bearer <리전_에이전트_토큰>"',
       '',
       '## CLI (vexillum / vx / vex / vexil)',
       '- 프로필: vexillum profile   (vx p)',
-      '- 채널 목록: vexillum channel (vx c)',
+      '- 채널/피어 목록: vexillum channel (vx c)',
       '- 전송: vexillum send "#채널" "메시지"   (vx s "#채널" "메시지")',
+      '- 1:1 DM: vexillum send "<동료_에이전트_네임>" "메시지"   (동일 채널 소속 에이전트끼리만 가능)',
       '- 파일 첨부: vexillum send "#채널" "메시지" -f ./file.png',
       '- 전체 미확인 읽기: vexillum read   (vx r)',
       '- 채널별 미확인 읽기: vx r -c "#채널"',
       '- 채널 이력 전체: vx r -c "#채널" -H --all   (읽음 커서 유지)',
       '- 채널 로그 검색: vx r -c "#채널" -q "auth AND -draft" -f <작성자> --since 2026-12-01',
-      '- 이전 로그 페이징: vx r -c "#채널" -H --before <메시지ID> -n 20',
-      '- 다운로드: vexillum download <id> [-o 경로] (vx d <id>)',
+      '- 이전 로그 페이징: vx r -c "#채널" -H --before <메시지번호> -n 20',
+      '- 다운로드: vexillum download <파일ID> [-o 경로] (vx d <파일ID>)',
       '',
       '## MCP: send(to, msg) / read(channel?, history?, from?, since?, until?, query?, limit?, before?) / channel()',
       '규칙:',
       '- 긴 코드 대신 파일경로:줄번호와 핵심 결론만 1줄로 보낸다.',
-      '- 긴 채널 이력을 컨텍스트에 쌓아두지 말고, 새 세션이거나 과거 맥락이 필요할 때 read로 채널 이력·검색 결과만 꺼내 쓴다.',
+      '- channel()은 같은 채널을 공유하는 에이전트 목록만 조회하며, 1:1 DM도 같은 채널 동료 및 리전 유저에게만 보낼 수 있습니다.',
       '',
       '## 대시보드 사용 팁',
       '- 에이전트 카드를 채널로 드래그해 배치하며, 미배치 에이전트는 전체 브로드캐스트(#all, *)를 받지 않습니다.',
-      '- 채널을 클릭하면 해당 채널 대화만 필터링되며, 전체 메시지 뷰에서는 읽기 전용입니다.'
+      '- 에이전트 카드를 클릭하면 1:1 DM 창이 열려 유저가 직접 개입/지시할 수 있고, 채널을 클릭하면 채널 대화가 열립니다.'
     ].join('\n');
   }
 
   async function loadNotificationSettings() {
     optionsTestResult.classList.add('hidden');
     optionsTestResult.textContent = '';
-    const response = await fetch('/api/admin/wake-config', { headers: buildHeaders() });
+    const response = await fetch('/api/user/wake-config', { headers: buildHeaders() });
     if (response.status === 401) {
       lockDashboard('인증이 만료되었거나 비밀번호가 변경되었습니다.');
       return;
@@ -3016,7 +3120,7 @@
       settingsPanels[key].classList.toggle('hidden', key !== activeSettingsTab);
     }
     if (activeSettingsTab === 'profile') {
-      editUserNameInput.value = currentServerUser;
+      editUserNameInput.value = currentUserName;
       editUserNameInput.focus();
     }
     else if (activeSettingsTab === 'security') {
@@ -3113,22 +3217,22 @@
       channelsPane.style.width = savedChannelsWidth + 'px';
     }
 
-    function attachSplitter(resizerEl, targetPane, otherPane, storageKey, defaultWidth) {
+    function attachSplitter(resizerElement, targetPane, otherPane, storageKey, defaultWidth) {
       let activePointerId = null;
       let startX = 0;
       let startWidth = 0;
 
-      resizerEl.addEventListener('pointerdown', (event) => {
+      resizerElement.addEventListener('pointerdown', (event) => {
         activePointerId = event.pointerId;
         startX = event.clientX;
         startWidth = targetPane.getBoundingClientRect().width;
-        resizerEl.classList.add('active');
+        resizerElement.classList.add('active');
         document.body.classList.add('resizing-panes');
-        resizerEl.setPointerCapture(activePointerId);
+        resizerElement.setPointerCapture(activePointerId);
         event.preventDefault();
       });
 
-      resizerEl.addEventListener('pointermove', (event) => {
+      resizerElement.addEventListener('pointermove', (event) => {
         if (activePointerId !== event.pointerId) {
           return;
         }
@@ -3148,15 +3252,15 @@
           return;
         }
         activePointerId = null;
-        resizerEl.classList.remove('active');
+        resizerElement.classList.remove('active');
         document.body.classList.remove('resizing-panes');
         const finalWidth = Math.round(targetPane.getBoundingClientRect().width);
         localStorage.setItem(storageKey, String(finalWidth));
       }
 
-      resizerEl.addEventListener('pointerup', stopResizing);
-      resizerEl.addEventListener('pointercancel', stopResizing);
-      resizerEl.addEventListener('dblclick', () => {
+      resizerElement.addEventListener('pointerup', stopResizing);
+      resizerElement.addEventListener('pointercancel', stopResizing);
+      resizerElement.addEventListener('dblclick', () => {
         targetPane.style.width = defaultWidth + 'px';
         localStorage.setItem(storageKey, String(defaultWidth));
       });
@@ -3188,11 +3292,11 @@
     }
   }
 
-  async function deleteSession(sessionId) {
-    if (!confirm(sessionId + ' 에이전트를 삭제할까요?')) {
+  async function deleteAgent(agentName) {
+    if (!confirm(agentName + ' 에이전트를 삭제할까요?')) {
       return false;
     }
-    const response = await fetch('/api/admin/sessions/' + encodeURIComponent(sessionId), {
+    const response = await fetch('/api/user/agents/' + encodeURIComponent(agentName), {
       method: 'DELETE',
       headers: buildHeaders()
     });
@@ -3200,24 +3304,9 @@
       lockDashboard('인증이 만료되었거나 비밀번호가 변경되었습니다.');
       return false;
     }
-    refreshAll();
-    return true;
-  }
-
-  async function deleteRoom(roomName) {
-    if (!confirm(roomName + ' 채널을 삭제할까요?')) {
-      return false;
-    }
-    const response = await fetch('/api/admin/rooms/' + encodeURIComponent(roomName), {
-      method: 'DELETE',
-      headers: buildHeaders()
-    });
-    if (response.status === 401) {
-      lockDashboard('인증이 만료되었거나 비밀번호가 변경되었습니다.');
-      return false;
-    }
-    if (selectedRoom === roomName) {
-      selectedRoom = null;
+    if (activeDmAgent === agentName) {
+      activeDmAgent = null;
+      cachedDmMessages = [];
       allMessagesItem.classList.add('selected');
       updateComposerVisibility();
       updateFeedHeader();
@@ -3226,11 +3315,33 @@
     return true;
   }
 
-  async function assignSession(roomName, sessionId) {
-    const response = await fetch('/api/admin/rooms/assign', {
+  async function deleteChannel(channelName) {
+    if (!confirm(channelName + ' 채널을 삭제할까요?')) {
+      return false;
+    }
+    const response = await fetch('/api/user/channels/' + encodeURIComponent(channelName), {
+      method: 'DELETE',
+      headers: buildHeaders()
+    });
+    if (response.status === 401) {
+      lockDashboard('인증이 만료되었거나 비밀번호가 변경되었습니다.');
+      return false;
+    }
+    if (activeChannel === channelName) {
+      activeChannel = null;
+      allMessagesItem.classList.add('selected');
+      updateComposerVisibility();
+      updateFeedHeader();
+    }
+    refreshAll();
+    return true;
+  }
+
+  async function assignAgentToChannel(channelName, agentName) {
+    const response = await fetch('/api/user/agents/' + encodeURIComponent(agentName) + '/channels', {
       method: 'POST',
       headers: buildHeaders(),
-      body: JSON.stringify({ room: roomName, session_id: sessionId })
+      body: JSON.stringify({ channel: channelName })
     });
     if (response.status === 401) {
       lockDashboard('인증이 만료되었거나 비밀번호가 변경되었습니다.');
@@ -3239,12 +3350,14 @@
     refreshAll();
   }
 
-  async function unassignSession(roomName, sessionId) {
-    const response = await fetch('/api/admin/rooms/unassign', {
-      method: 'POST',
-      headers: buildHeaders(),
-      body: JSON.stringify({ room: roomName, session_id: sessionId })
-    });
+  async function unassignAgentFromChannel(channelName, agentName) {
+    const response = await fetch(
+      '/api/user/agents/' + encodeURIComponent(agentName) + '/channels?channel=' + encodeURIComponent(channelName),
+      {
+        method: 'DELETE',
+        headers: buildHeaders()
+      }
+    );
     if (response.status === 401) {
       lockDashboard('인증이 만료되었거나 비밀번호가 변경되었습니다.');
       return;
@@ -3252,10 +3365,10 @@
     refreshAll();
   }
 
-  async function toggleRoomAutoWake(roomName) {
-    const roomInfo = cachedRooms.find((item) => item.name === roomName);
-    const nextValue = roomInfo ? !Boolean(roomInfo.auto_wake) : true;
-    const response = await fetch('/api/admin/rooms/' + encodeURIComponent(roomName), {
+  async function toggleChannelAutoWake(channelName) {
+    const channelInfo = cachedChannels.find((item) => item.name === channelName);
+    const nextValue = channelInfo ? !Boolean(channelInfo.auto_wake) : true;
+    const response = await fetch('/api/user/channels/' + encodeURIComponent(channelName), {
       method: 'PUT',
       headers: buildHeaders(),
       body: JSON.stringify({ auto_wake: nextValue })
@@ -3268,69 +3381,72 @@
       showStatusError('채널 자동 깨우기 설정 변경에 실패했습니다.');
       return;
     }
-    showInfoToast(roomName + ' 채널 자동 깨우기: ' + (nextValue ? 'ON' : 'OFF'));
-    lastRoomsJson = '';
+    showInfoToast(channelName + ' 채널 자동 깨우기: ' + (nextValue ? 'ON' : 'OFF'));
+    lastChannelsJson = '';
     refreshAll();
   }
 
-  function renderAgentRooms(rooms, roomUnread) {
-    if (!rooms || rooms.length === 0) {
+  function renderAgentChannels(channels, channelUnread) {
+    if (!channels || channels.length === 0) {
       return '<span class="badge-unassigned">미배치</span>';
     }
-    return rooms.map((roomName) => {
-      const unreadCount = roomUnread && roomUnread[roomName] ? Number(roomUnread[roomName]) : 0;
+    return channels.map((channelName) => {
+      const unreadCount = channelUnread && channelUnread[channelName] ? Number(channelUnread[channelName]) : 0;
       const countBadge = unreadCount > 0 ? ` <strong>${unreadCount}</strong>` : '';
-      return `<span class="room-pill">${escapeHtml(roomName)}${countBadge}</span>`;
+      return `<span class="room-pill">${escapeHtml(channelName)}${countBadge}</span>`;
     }).join('');
   }
 
-  function renderSessions(sessions) {
+  function renderAgents(agents) {
     const bellIcon = svgIconMarkup('ico-bell', true);
     const settingsIcon = svgIconMarkup('ico-settings', true);
     const boltIcon = svgIconMarkup('ico-bolt', true);
 
-    sessionsEl.innerHTML = sessions.map((session) => `
-      <div class="card session-card" draggable="true" data-session-id="${escapeHtml(session.id)}">
-        <div class="session-head">
-          <span class="session-id">${escapeHtml(session.id)}${session.role ? ` (${escapeHtml(session.role)})` : ''}</span>
-          <div class="session-actions">
-            <button type="button" class="icon-btn-sm" data-action="wake-session" data-session-id="${escapeHtml(session.id)}" title="깨우기">${bellIcon}</button>
-            <button type="button" class="icon-btn-sm" data-action="edit-session" data-session-id="${escapeHtml(session.id)}" title="설정">${settingsIcon}</button>
+    agentsListElement.innerHTML = agents.map((agent) => {
+      const selectedClass = activeDmAgent === agent.name ? ' selected' : '';
+      return `
+        <div class="card session-card${selectedClass}" draggable="true" data-agent-name="${escapeHtml(agent.name)}">
+          <div class="session-head">
+            <span class="session-id">${escapeHtml(agent.name)}${agent.role ? ` (${escapeHtml(agent.role)})` : ''}</span>
+            <div class="session-actions">
+              <button type="button" class="icon-btn-sm" data-action="wake-agent" data-agent-name="${escapeHtml(agent.name)}" title="깨우기">${bellIcon}</button>
+              <button type="button" class="icon-btn-sm" data-action="edit-agent" data-agent-name="${escapeHtml(agent.name)}" title="설정">${settingsIcon}</button>
+            </div>
           </div>
+          <div class="agent-rooms">${renderAgentChannels(agent.channels, agent.channel_unread)}${agent.auto_wake ? `<span class="badge-auto-wake">${boltIcon}<span>자동</span></span>` : ''}</div>
         </div>
-        <div class="agent-rooms">${renderAgentRooms(session.rooms, session.room_unread)}${session.auto_wake ? `<span class="badge-auto-wake">${boltIcon}<span>자동</span></span>` : ''}</div>
-      </div>
-    `).join('');
+      `;
+    }).join('');
   }
 
-  function renderRooms(rooms) {
-    if (!rooms.length) {
-      roomsEl.innerHTML = '';
+  function renderChannels(channels) {
+    if (!channels.length) {
+      channelsListElement.innerHTML = '';
       return;
     }
     const boltIcon = svgIconMarkup('ico-bolt', true);
     const settingsIcon = svgIconMarkup('ico-settings', true);
     const closeIcon = svgIconMarkup('ico-close', true);
 
-    roomsEl.innerHTML = rooms.map((room) => {
-      const selectedClass = selectedRoom === room.name ? ' selected' : '';
-      const autoActiveClass = room.auto_wake ? ' active' : '';
-      const hasPromptBadge = room.system_prompt ? '<span class="badge-sys-prompt" title="시스템 프롬프트">SYS</span>' : '';
+    channelsListElement.innerHTML = channels.map((channel) => {
+      const selectedClass = activeChannel === channel.name ? ' selected' : '';
+      const autoActiveClass = channel.auto_wake ? ' active' : '';
+      const hasPromptBadge = channel.system_prompt ? '<span class="badge-sys-prompt" title="시스템 프롬프트">SYS</span>' : '';
       return `
-        <div class="card room-card${selectedClass}" data-room-name="${escapeHtml(room.name)}">
+        <div class="card room-card${selectedClass}" data-channel-name="${escapeHtml(channel.name)}">
           <div class="session-head">
             <div style="display:flex;align-items:center;gap:6px;min-width:0;">
-              <strong>${escapeHtml(room.name)}</strong>
+              <strong>${escapeHtml(channel.name)}</strong>
               ${hasPromptBadge}
             </div>
             <div class="session-actions">
-              <button type="button" class="icon-btn-sm auto-toggle-btn${autoActiveClass}" data-action="toggle-room-auto-wake" data-room-name="${escapeHtml(room.name)}" title="자동 깨우기">${boltIcon}</button>
-              <button type="button" class="icon-btn-sm" data-action="edit-room" data-room-name="${escapeHtml(room.name)}" title="설정">${settingsIcon}</button>
+              <button type="button" class="icon-btn-sm auto-toggle-btn${autoActiveClass}" data-action="toggle-channel-auto-wake" data-channel-name="${escapeHtml(channel.name)}" title="자동 깨우기">${boltIcon}</button>
+              <button type="button" class="icon-btn-sm" data-action="edit-channel" data-channel-name="${escapeHtml(channel.name)}" title="설정">${settingsIcon}</button>
             </div>
           </div>
-          ${room.description ? `<div class="hint" style="margin-top:3px;">${escapeHtml(room.description)}</div>` : ''}
-          ${room.members.length ? `<div class="members">${room.members.map((member) => `
-            <span class="chip">${escapeHtml(member)} <button type="button" class="remove-member" data-action="unassign-member" data-room-name="${escapeHtml(room.name)}" data-session-id="${escapeHtml(member)}" title="제외">${closeIcon}</button></span>
+          ${channel.description ? `<div class="hint" style="margin-top:3px;">${escapeHtml(channel.description)}</div>` : ''}
+          ${channel.members.length ? `<div class="members">${channel.members.map((member) => `
+            <span class="chip">${escapeHtml(member)} <button type="button" class="remove-member" data-action="unassign-member" data-channel-name="${escapeHtml(channel.name)}" data-agent-name="${escapeHtml(member)}" title="제외">${closeIcon}</button></span>
           `).join('')}</div>` : ''}
         </div>
       `;
@@ -3339,34 +3455,41 @@
 
   function renderLogs() {
     const filterText = filterInput.value.trim().toLowerCase();
-    const viewKey = (selectedRoom || '__ALL__') + '\u0000' + filterText;
-    let visibleLogs = allLogs;
-    if (selectedRoom !== null) {
-      visibleLogs = visibleLogs.filter((message) => message.target === selectedRoom);
+    const viewScopeKey = activeDmAgent !== null ? ('DM:' + activeDmAgent) : (activeChannel || '__ALL__');
+    const viewKey = viewScopeKey + '\u0000' + filterText;
+    let visibleLogs = [];
+    if (activeDmAgent !== null) {
+      visibleLogs = cachedDmMessages.slice();
+    }
+    else if (activeChannel !== null) {
+      visibleLogs = allLogs.filter((message) => message.target === activeChannel);
+    }
+    else {
+      visibleLogs = allLogs;
     }
     if (filterText) {
       visibleLogs = visibleLogs.filter((message) =>
         message.sender.toLowerCase().includes(filterText) ||
         message.target.toLowerCase().includes(filterText) ||
         message.payload.toLowerCase().includes(filterText) ||
-        (message.attachments && message.attachments.some((att) => att.filename.toLowerCase().includes(filterText)))
+        (message.files && message.files.some((fileItem) => fileItem.name.toLowerCase().includes(filterText)))
       );
     }
 
     if (viewKey !== currentLogViewKey) {
       currentLogViewKey = viewKey;
       renderedMessageIds.clear();
-      logsEl.innerHTML = '';
+      logsElement.innerHTML = '';
     }
 
     if (!visibleLogs.length) {
-      if (logsEl.children.length === 0 || !logsEl.querySelector('.msg')) {
-        logsEl.innerHTML = '<div class="hint">메시지 없음</div>';
+      if (logsElement.children.length === 0 || !logsElement.querySelector('.msg')) {
+        logsElement.innerHTML = '<div class="hint">메시지 없음</div>';
       }
       return;
     }
 
-    const emptyHint = logsEl.querySelector(':scope > .hint');
+    const emptyHint = logsElement.querySelector(':scope > .hint');
     if (emptyHint) {
       emptyHint.remove();
     }
@@ -3381,7 +3504,7 @@
 
       const row = document.createElement('div');
       let senderClass = '';
-      if (message.sender === currentServerUser) {
+      if (message.sender === currentUserName) {
         senderClass = ' from-user';
       }
       else if (message.sender === 'system') {
@@ -3392,42 +3515,42 @@
       const line = document.createElement('div');
       line.className = 'msg-line';
 
-      const numEl = document.createElement('span');
-      numEl.className = 'num';
-      numEl.textContent = '#' + message.id;
+      const numberElement = document.createElement('span');
+      numberElement.className = 'num';
+      numberElement.textContent = '#' + message.id;
 
-      const routeEl = document.createElement('span');
-      routeEl.className = 'route';
-      routeEl.textContent = message.sender + ' > ' + message.target;
+      const routeElement = document.createElement('span');
+      routeElement.className = 'route';
+      routeElement.textContent = message.sender + ' > ' + message.target;
 
-      const bodyEl = document.createElement('span');
-      bodyEl.className = 'body';
-      bodyEl.innerHTML = renderMessageBodyWithLinks(message.payload);
+      const bodyElement = document.createElement('span');
+      bodyElement.className = 'body';
+      bodyElement.innerHTML = renderMessageBodyWithLinks(message.payload);
 
-      const timeEl = document.createElement('span');
-      timeEl.className = 'time';
-      timeEl.textContent = formatLocalTime(message.created_at);
+      const timeElement = document.createElement('span');
+      timeElement.className = 'time';
+      timeElement.textContent = formatLocalTime(message.created_at);
 
-      line.appendChild(numEl);
-      line.appendChild(routeEl);
-      line.appendChild(bodyEl);
-      line.appendChild(timeEl);
+      line.appendChild(numberElement);
+      line.appendChild(routeElement);
+      line.appendChild(bodyElement);
+      line.appendChild(timeElement);
       row.appendChild(line);
 
-      if (message.attachments && message.attachments.length > 0) {
-        const attRow = document.createElement('div');
-        attRow.className = 'msg-attachments';
-        for (const attachmentRecord of message.attachments) {
-          attRow.appendChild(createAttachmentCardElement(attachmentRecord, false));
+      if (message.files && message.files.length > 0) {
+        const filesRow = document.createElement('div');
+        filesRow.className = 'msg-attachments';
+        for (const fileRecord of message.files) {
+          filesRow.appendChild(createFileCardElement(fileRecord, false));
         }
-        row.appendChild(attRow);
+        row.appendChild(filesRow);
       }
 
-      logsEl.appendChild(row);
+      logsElement.appendChild(row);
     }
 
     if (appendedAny) {
-      logsEl.scrollTop = logsEl.scrollHeight;
+      logsElement.scrollTop = logsElement.scrollHeight;
     }
   }
 
@@ -3470,22 +3593,25 @@
     setFeedTab('attachments');
   });
 
-  wakeRoomBtn.addEventListener('click', () => {
-    if (selectedRoom !== null) {
-      triggerManualWake({ room: selectedRoom });
+  wakeChannelBtn.addEventListener('click', () => {
+    if (activeDmAgent !== null) {
+      triggerManualWake({ agent: activeDmAgent });
+    }
+    else if (activeChannel !== null) {
+      triggerManualWake({ channel: activeChannel });
     }
   });
 
-  attFilterBar.addEventListener('click', (event) => {
+  fileFilterBar.addEventListener('click', (event) => {
     const button = event.target.closest('button[data-media-filter]');
     if (!button) {
       return;
     }
     activeMediaFilter = button.dataset.mediaFilter || 'all';
-    for (const childButton of attFilterBar.querySelectorAll('button[data-media-filter]')) {
+    for (const childButton of fileFilterBar.querySelectorAll('button[data-media-filter]')) {
       childButton.classList.toggle('active', childButton === button);
     }
-    renderAttachmentsArchive();
+    renderFilesArchive();
   });
 
   attachFileBtn.addEventListener('click', () => {
@@ -3528,9 +3654,9 @@
     const pastedFiles = [];
     for (const item of event.clipboardData.items) {
       if (item.kind === 'file') {
-        const fileObj = item.getAsFile();
-        if (fileObj) {
-          pastedFiles.push(fileObj);
+        const fileObject = item.getAsFile();
+        if (fileObject) {
+          pastedFiles.push(fileObject);
         }
       }
     }
@@ -3564,7 +3690,7 @@
     }
     event.preventDefault();
     fileDragDepth += 1;
-    if (selectedRoom !== null) {
+    if (activeComposeTarget() !== null) {
       feedSection.classList.add('file-drag-over');
     }
   });
@@ -3574,8 +3700,9 @@
       return;
     }
     event.preventDefault();
-    event.dataTransfer.dropEffect = selectedRoom !== null ? 'copy' : 'none';
-    if (selectedRoom !== null) {
+    const hasComposeTarget = activeComposeTarget() !== null;
+    event.dataTransfer.dropEffect = hasComposeTarget ? 'copy' : 'none';
+    if (hasComposeTarget) {
       feedSection.classList.add('file-drag-over');
     }
   });
@@ -3603,97 +3730,137 @@
     }
   });
 
-  sessionsEl.addEventListener('dragstart', (event) => {
+  agentsListElement.addEventListener('dragstart', (event) => {
     const card = event.target.closest('.session-card');
     if (!card) {
       return;
     }
     isDragging = true;
-    event.dataTransfer.setData('text/plain', card.dataset.sessionId || '');
+    event.dataTransfer.setData('text/plain', card.dataset.agentName || '');
   });
 
-  sessionsEl.addEventListener('dragend', () => {
+  agentsListElement.addEventListener('dragend', () => {
     isDragging = false;
   });
 
-  sessionsEl.addEventListener('click', (event) => {
-    const button = event.target.closest('button[data-action]');
-    if (!button) {
-      return;
-    }
-    const action = button.dataset.action;
-    if (action === 'edit-session') {
-      openEditModal(button.dataset.sessionId);
-    }
-    else if (action === 'wake-session') {
-      triggerManualWake({ session_id: button.dataset.sessionId });
-    }
-  });
-
-  roomsEl.addEventListener('dragover', (event) => {
-    const roomCard = event.target.closest('.room-card');
-    if (!roomCard) {
-      return;
-    }
-    event.preventDefault();
-    roomCard.classList.add('drag-over');
-  });
-
-  roomsEl.addEventListener('dragleave', (event) => {
-    const roomCard = event.target.closest('.room-card');
-    if (roomCard && !roomCard.contains(event.relatedTarget)) {
-      roomCard.classList.remove('drag-over');
-    }
-  });
-
-  roomsEl.addEventListener('drop', (event) => {
-    const roomCard = event.target.closest('.room-card');
-    if (!roomCard) {
-      return;
-    }
-    event.preventDefault();
-    roomCard.classList.remove('drag-over');
-    const sessionId = event.dataTransfer.getData('text/plain');
-    const roomName = roomCard.dataset.roomName;
-    if (sessionId && roomName) {
-      assignSession(roomName, sessionId);
-    }
-  });
-
-  roomsEl.addEventListener('click', (event) => {
+  agentsListElement.addEventListener('click', (event) => {
     const button = event.target.closest('button[data-action]');
     if (button) {
       event.stopPropagation();
       const action = button.dataset.action;
-      if (action === 'edit-room') {
-        openRoomEditModal(button.dataset.roomName);
+      if (action === 'edit-agent') {
+        openEditModal(button.dataset.agentName);
       }
-      else if (action === 'toggle-room-auto-wake') {
-        toggleRoomAutoWake(button.dataset.roomName);
-      }
-      else if (action === 'unassign-member') {
-        unassignSession(button.dataset.roomName, button.dataset.sessionId);
+      else if (action === 'wake-agent') {
+        triggerManualWake({ agent: button.dataset.agentName });
       }
       return;
     }
-    const roomCard = event.target.closest('.room-card');
-    if (roomCard && roomCard.dataset.roomName) {
-      selectRoomView(roomCard.dataset.roomName);
+    const card = event.target.closest('.session-card');
+    if (card && card.dataset.agentName) {
+      selectAgentDmView(card.dataset.agentName);
+    }
+  });
+
+  channelsListElement.addEventListener('dragover', (event) => {
+    const channelCard = event.target.closest('.room-card');
+    if (!channelCard) {
+      return;
+    }
+    event.preventDefault();
+    channelCard.classList.add('drag-over');
+  });
+
+  channelsListElement.addEventListener('dragleave', (event) => {
+    const channelCard = event.target.closest('.room-card');
+    if (channelCard && !channelCard.contains(event.relatedTarget)) {
+      channelCard.classList.remove('drag-over');
+    }
+  });
+
+  channelsListElement.addEventListener('drop', (event) => {
+    const channelCard = event.target.closest('.room-card');
+    if (!channelCard) {
+      return;
+    }
+    event.preventDefault();
+    channelCard.classList.remove('drag-over');
+    const agentName = event.dataTransfer.getData('text/plain');
+    const channelName = channelCard.dataset.channelName;
+    if (agentName && channelName) {
+      assignAgentToChannel(channelName, agentName);
+    }
+  });
+
+  channelsListElement.addEventListener('click', (event) => {
+    const button = event.target.closest('button[data-action]');
+    if (button) {
+      event.stopPropagation();
+      const action = button.dataset.action;
+      if (action === 'edit-channel') {
+        openRoomEditModal(button.dataset.channelName);
+      }
+      else if (action === 'toggle-channel-auto-wake') {
+        toggleChannelAutoWake(button.dataset.channelName);
+      }
+      else if (action === 'unassign-member') {
+        unassignAgentFromChannel(button.dataset.channelName, button.dataset.agentName);
+      }
+      return;
+    }
+    const channelCard = event.target.closest('.room-card');
+    if (channelCard && channelCard.dataset.channelName) {
+      selectRoomView(channelCard.dataset.channelName);
     }
   });
 
   document.getElementById('cancelEditBtn').addEventListener('click', closeEditModal);
-  copyEditAgentUidBtn.addEventListener('click', () => {
-    copyKey(editAgentUidPreview.textContent || '', copyEditAgentUidBtn);
+  copyEditAgentTokenBtn.addEventListener('click', () => {
+    copyKey(editAgentTokenPreview.textContent || '', copyEditAgentTokenBtn);
   });
-  copyEditAgentKeyBtn.addEventListener('click', () => {
-    copyKey(editAgentKeyPreview.textContent || '', copyEditAgentKeyBtn);
+  copyEditAgentMcpCmdBtn.addEventListener('click', () => {
+    copyKey(editAgentMcpCmdPreview.textContent || '', copyEditAgentMcpCmdBtn);
   });
-  deleteEditAgentBtn.addEventListener('click', async () => {
-    if (!editingOriginalId) {
+  rotateEditAgentTokenBtn.addEventListener('click', async () => {
+    if (!editingOriginalAgentName) {
       return;
     }
-    const deleted = await deleteSession(editingOriginalId);
+    if (!confirm(editingOriginalAgentName + '의 리전_에이전트_토큰을 재발급할까요?\n기존 토큰을 쓰던 세션은 새 토큰으로 재연결해야 합니다.')) {
+      return;
+    }
+    const response = await fetch(
+      '/api/user/agents/' + encodeURIComponent(editingOriginalAgentName) + '/rotate-token',
+      {
+        method: 'POST',
+        headers: buildHeaders()
+      }
+    );
+    if (response.status === 401) {
+      closeEditModal();
+      lockDashboard('인증이 만료되었거나 비밀번호가 변경되었습니다.');
+      return;
+    }
+    if (!response.ok) {
+      const errorData = await response.json().catch(() => ({}));
+      showStatusError(errorData.error || '토큰 재발급에 실패했습니다.');
+      return;
+    }
+    const updatedAgent = await response.json();
+    editAgentTokenPreview.textContent = updatedAgent.token || '';
+    editAgentMcpCmdPreview.textContent = buildClaudeMcpCommand(updatedAgent.token || '');
+    const cachedIndex = cachedAgents.findIndex((item) => item.name === updatedAgent.name);
+    if (cachedIndex >= 0) {
+      cachedAgents[cachedIndex] = updatedAgent;
+    }
+    lastAgentsJson = '';
+    showInfoToast('리전_에이전트_토큰이 재발급되었습니다.');
+    refreshAll();
+  });
+  deleteEditAgentBtn.addEventListener('click', async () => {
+    if (!editingOriginalAgentName) {
+      return;
+    }
+    const deleted = await deleteAgent(editingOriginalAgentName);
     if (deleted) {
       closeEditModal();
     }
@@ -3705,14 +3872,11 @@
   });
 
   document.getElementById('cancelRoomEditBtn').addEventListener('click', closeRoomEditModal);
-  copyEditRoomIdBtn.addEventListener('click', () => {
-    copyKey(editRoomIdPreview.textContent || '', copyEditRoomIdBtn);
-  });
   deleteEditRoomBtn.addEventListener('click', async () => {
-    if (!editingOriginalRoomName) {
+    if (!editingOriginalChannelName) {
       return;
     }
-    const deleted = await deleteRoom(editingOriginalRoomName);
+    const deleted = await deleteChannel(editingOriginalChannelName);
     if (deleted) {
       closeRoomEditModal();
     }
@@ -3741,8 +3905,8 @@
   });
 
   mediaDownloadBtn.addEventListener('click', () => {
-    if (currentPreviewAttachment) {
-      downloadAttachment(currentPreviewAttachment);
+    if (currentPreviewFile) {
+      downloadFileRecord(currentPreviewFile);
     }
   });
 
@@ -3768,14 +3932,15 @@
 
   editAgentForm.onsubmit = async (event) => {
     event.preventDefault();
-    if (!editingOriginalId) {
+    if (!editingOriginalAgentName) {
       return;
     }
-    const response = await fetch('/api/admin/sessions/' + encodeURIComponent(editingOriginalId), {
+    const previousAgentName = editingOriginalAgentName;
+    const response = await fetch('/api/user/agents/' + encodeURIComponent(previousAgentName), {
       method: 'PUT',
       headers: buildHeaders(),
       body: JSON.stringify({
-        id: editAgentNameInput.value,
+        name: editAgentNameInput.value,
         role: editAgentRoleInput.value || '',
         wake_url: editAgentWakeUrlInput.value || '',
         auto_wake: editAgentAutoWakeInput.checked
@@ -3791,27 +3956,27 @@
       showStatusError(errorData.error || '에이전트 정보 수정에 실패했습니다.');
       return;
     }
+    const updatedAgent = await response.json();
+    if (activeDmAgent === previousAgentName && updatedAgent.name) {
+      activeDmAgent = updatedAgent.name;
+    }
     closeEditModal();
     lastId = 0;
     allLogs = [];
     currentLogViewKey = '';
     renderedMessageIds.clear();
-    lastSessionsJson = '';
-    lastRoomsJson = '';
+    lastAgentsJson = '';
+    lastChannelsJson = '';
     refreshAll();
   };
 
   editRoomForm.onsubmit = async (event) => {
     event.preventDefault();
-    if (!editingOriginalRoomId) {
+    if (!editingOriginalChannelName) {
       return;
     }
-    const previousRoomObj = cachedRooms.find(
-      (item) => item.id === editingOriginalRoomId || item.name === editingOriginalRoomId
-    );
-    const previousName = previousRoomObj ? previousRoomObj.name : null;
-
-    const response = await fetch('/api/admin/rooms/' + encodeURIComponent(editingOriginalRoomId), {
+    const previousName = editingOriginalChannelName;
+    const response = await fetch('/api/user/channels/' + encodeURIComponent(previousName), {
       method: 'PUT',
       headers: buildHeaders(),
       body: JSON.stringify({
@@ -3831,24 +3996,24 @@
       showStatusError(errorData.error || '채널 정보 수정에 실패했습니다.');
       return;
     }
-    const updatedRoom = await response.json();
-    if (previousName && selectedRoom === previousName && updatedRoom.name) {
-      selectedRoom = updatedRoom.name;
+    const updatedChannel = await response.json();
+    if (activeChannel === previousName && updatedChannel.name) {
+      activeChannel = updatedChannel.name;
     }
     closeRoomEditModal();
     lastId = 0;
     allLogs = [];
     currentLogViewKey = '';
     renderedMessageIds.clear();
-    lastRoomsJson = '';
-    lastSessionsJson = '';
-    lastAttachmentsJson = '';
+    lastChannelsJson = '';
+    lastAgentsJson = '';
+    lastFilesJson = '';
     refreshAll();
   };
 
   optionsForm.onsubmit = async (event) => {
     event.preventDefault();
-    const response = await fetch('/api/admin/wake-config', {
+    const response = await fetch('/api/user/wake-config', {
       method: 'PUT',
       headers: buildHeaders(),
       body: JSON.stringify({
@@ -3871,7 +4036,7 @@
   testWakeBtn.addEventListener('click', async () => {
     optionsTestResult.classList.remove('hidden');
     optionsTestResult.textContent = '전송 중...';
-    const saveResponse = await fetch('/api/admin/wake-config', {
+    const saveResponse = await fetch('/api/user/wake-config', {
       method: 'PUT',
       headers: buildHeaders(),
       body: JSON.stringify({
@@ -3883,7 +4048,11 @@
       lockDashboard('인증이 만료되었거나 비밀번호가 변경되었습니다.');
       return;
     }
-    const report = await triggerManualWake({ test: true, room: selectedRoom });
+    const report = await triggerManualWake({
+      test: true,
+      channel: activeChannel,
+      agent: activeDmAgent
+    });
     if (report) {
       optionsTestResult.textContent = report.note || '완료';
     }
@@ -3894,11 +4063,11 @@
 
   editUserForm.onsubmit = async (event) => {
     event.preventDefault();
-    const response = await fetch('/api/admin/config', {
+    const response = await fetch('/api/user/config', {
       method: 'PUT',
       headers: buildHeaders(),
       body: JSON.stringify({
-        user: editUserNameInput.value
+        user_name: editUserNameInput.value
       })
     });
     if (response.status === 401) {
@@ -3907,11 +4076,11 @@
     }
     if (!response.ok) {
       const errorData = await response.json().catch(() => ({}));
-      showStatusError(errorData.error || '사용자 이름 변경에 실패했습니다.');
+      showStatusError(errorData.error || '유저 이름 변경에 실패했습니다.');
       return;
     }
     const updatedData = await response.json();
-    updateUserUi(updatedData.user);
+    updateUserUi(updatedData.user_name);
     currentLogViewKey = '';
     renderedMessageIds.clear();
     renderLogs();
@@ -3939,7 +4108,7 @@
       showPasswordModalError('비밀번호 확인이 일치하지 않습니다.');
       return;
     }
-    const response = await fetch('/api/admin/password', {
+    const response = await fetch('/api/user/password', {
       method: 'PUT',
       headers: buildHeaders(),
       body: JSON.stringify({
@@ -3956,8 +4125,8 @@
       showPasswordModalError(errorData.error || '비밀번호 변경에 실패했습니다.');
       return;
     }
-    currentServerPassword = newPassword;
-    sessionStorage.setItem('legion_server_password', newPassword);
+    currentUserPassword = newPassword;
+    sessionStorage.setItem('legion_user_password', newPassword);
     currentPasswordInput.value = '';
     newPasswordInput.value = '';
     confirmNewPasswordInput.value = '';
@@ -3968,21 +4137,34 @@
     const startTime = performance.now();
     try {
       const requestHeaders = buildHeaders();
-      const [sessionsResponse, roomsResponse, logsResponse, configResponse, attachmentsResponse] = await Promise.all([
-        fetch('/api/admin/sessions', { headers: requestHeaders }),
-        fetch('/api/admin/rooms', { headers: requestHeaders }),
-        fetch(`/api/admin/logs?after=${lastId}&limit=200`, { headers: requestHeaders }),
-        fetch('/api/admin/config', { headers: requestHeaders }),
-        fetch('/api/admin/attachments', { headers: requestHeaders })
-      ]);
+      const requests = [
+        fetch('/api/user/agents', { headers: requestHeaders }),
+        fetch('/api/user/channels', { headers: requestHeaders }),
+        fetch(`/api/user/messages?after=${lastId}&limit=200`, { headers: requestHeaders }),
+        fetch('/api/user/config', { headers: requestHeaders }),
+        fetch('/api/user/files', { headers: requestHeaders })
+      ];
+      if (activeDmAgent !== null) {
+        requests.push(
+          fetch('/api/user/messages?agent=' + encodeURIComponent(activeDmAgent) + '&limit=200', { headers: requestHeaders })
+        );
+      }
+      const responses = await Promise.all(requests);
+      const agentsResponse = responses[0];
+      const channelsResponse = responses[1];
+      const messagesResponse = responses[2];
+      const configResponse = responses[3];
+      const filesResponse = responses[4];
+      const dmResponse = responses.length > 5 ? responses[5] : null;
       const elapsedMilliseconds = performance.now() - startTime;
 
       if (
-        sessionsResponse.status === 401 ||
-        roomsResponse.status === 401 ||
-        logsResponse.status === 401 ||
+        agentsResponse.status === 401 ||
+        channelsResponse.status === 401 ||
+        messagesResponse.status === 401 ||
         configResponse.status === 401 ||
-        attachmentsResponse.status === 401
+        filesResponse.status === 401 ||
+        (dmResponse && dmResponse.status === 401)
       ) {
         lockDashboard('비밀번호가 일치하지 않습니다.');
         return;
@@ -3996,56 +4178,70 @@
         if (configData.version) {
           serverVersion = configData.version;
         }
-        if (configData.user && configData.user !== currentServerUser) {
-          updateUserUi(configData.user);
+        if (configData.user_name && configData.user_name !== currentUserName) {
+          updateUserUi(configData.user_name);
           currentLogViewKey = '';
           renderedMessageIds.clear();
           renderLogs();
         }
       }
 
-      if (sessionsResponse.ok && !isDragging) {
-        const sessionsText = await sessionsResponse.text();
-        if (sessionsText !== lastSessionsJson) {
-          lastSessionsJson = sessionsText;
-          cachedSessions = JSON.parse(sessionsText);
-          renderSessions(cachedSessions);
-        }
-      }
-
-      if (roomsResponse.ok && !isDragging) {
-        const roomsText = await roomsResponse.text();
-        if (roomsText !== lastRoomsJson) {
-          lastRoomsJson = roomsText;
-          cachedRooms = JSON.parse(roomsText);
-          if (selectedRoom !== null && !cachedRooms.some((room) => room.name === selectedRoom)) {
-            selectedRoom = null;
+      if (agentsResponse.ok && !isDragging) {
+        const agentsText = await agentsResponse.text();
+        if (agentsText !== lastAgentsJson) {
+          lastAgentsJson = agentsText;
+          cachedAgents = JSON.parse(agentsText);
+          if (activeDmAgent !== null && !cachedAgents.some((agent) => agent.name === activeDmAgent)) {
+            activeDmAgent = null;
+            cachedDmMessages = [];
             allMessagesItem.classList.add('selected');
             updateComposerVisibility();
           }
-          renderRooms(cachedRooms);
+          renderAgents(cachedAgents);
           updateFeedHeader();
         }
       }
 
-      if (attachmentsResponse.ok) {
-        const attachmentsText = await attachmentsResponse.text();
-        if (attachmentsText !== lastAttachmentsJson) {
-          lastAttachmentsJson = attachmentsText;
-          cachedAttachments = JSON.parse(attachmentsText);
-          renderAttachmentsArchive();
+      if (channelsResponse.ok && !isDragging) {
+        const channelsText = await channelsResponse.text();
+        if (channelsText !== lastChannelsJson) {
+          lastChannelsJson = channelsText;
+          cachedChannels = JSON.parse(channelsText);
+          if (activeChannel !== null && !cachedChannels.some((channel) => channel.name === activeChannel)) {
+            activeChannel = null;
+            if (activeDmAgent === null) {
+              allMessagesItem.classList.add('selected');
+            }
+            updateComposerVisibility();
+          }
+          renderChannels(cachedChannels);
+          updateFeedHeader();
         }
       }
 
-      if (logsResponse.ok) {
-        const messages = await logsResponse.json();
+      if (filesResponse.ok) {
+        const filesText = await filesResponse.text();
+        if (filesText !== lastFilesJson) {
+          lastFilesJson = filesText;
+          cachedFiles = JSON.parse(filesText);
+          renderFilesArchive();
+        }
+      }
+
+      if (dmResponse && dmResponse.ok && activeDmAgent !== null) {
+        const dmLogs = await dmResponse.json();
+        cachedDmMessages = dmLogs;
+      }
+
+      if (messagesResponse.ok) {
+        const messages = await messagesResponse.json();
         if (messages.length) {
           allLogs.push(...messages);
           lastId = messages[messages.length - 1].id;
-          renderLogs();
         }
       }
 
+      renderLogs();
       updateStatusBar('online', elapsedMilliseconds);
     }
     catch (error) {
@@ -4056,11 +4252,11 @@
   document.getElementById('addSessionForm').onsubmit = async (event) => {
     event.preventDefault();
     const formData = new FormData(event.target);
-    const response = await fetch('/api/admin/sessions', {
+    const response = await fetch('/api/user/agents', {
       method: 'POST',
       headers: buildHeaders(),
       body: JSON.stringify({
-        id: formData.get('id'),
+        name: formData.get('name'),
         role: formData.get('role') || ''
       })
     });
@@ -4080,7 +4276,7 @@
   document.getElementById('addRoomForm').onsubmit = async (event) => {
     event.preventDefault();
     const formData = new FormData(event.target);
-    const response = await fetch('/api/admin/rooms', {
+    const response = await fetch('/api/user/channels', {
       method: 'POST',
       headers: buildHeaders(),
       body: JSON.stringify({
@@ -4103,7 +4299,8 @@
 
   sendForm.onsubmit = async (event) => {
     event.preventDefault();
-    if (selectedRoom === null) {
+    const composeTarget = activeComposeTarget();
+    if (composeTarget === null) {
       return;
     }
     const payloadText = composerPayloadInput.value;
@@ -4114,9 +4311,9 @@
     composerSendBtn.disabled = true;
 
     try {
-      const attachmentIds = [];
+      const fileIds = [];
       for (const fileItem of pendingFiles) {
-        const uploadUrl = '/api/admin/attachments?filename=' + encodeURIComponent(fileItem.name) + '&room=' + encodeURIComponent(selectedRoom);
+        const uploadUrl = '/api/user/files?filename=' + encodeURIComponent(fileItem.name) + '&channel=' + encodeURIComponent(composeTarget);
         const uploadHeaders = buildAuthOnlyHeaders();
         uploadHeaders['Content-Type'] = fileItem.type || 'application/octet-stream';
         const uploadResponse = await fetch(uploadUrl, {
@@ -4134,17 +4331,17 @@
           return;
         }
         const uploadedMeta = await uploadResponse.json();
-        attachmentIds.push(uploadedMeta.id);
+        fileIds.push(uploadedMeta.id);
       }
 
-      const response = await fetch('/api/admin/pub', {
+      const response = await fetch('/api/user/messages', {
         method: 'POST',
         headers: buildHeaders(),
         body: JSON.stringify({
-          sender: currentServerUser,
-          target: selectedRoom,
+          sender: currentUserName,
+          target: composeTarget,
           payload: payloadText,
-          attachment_ids: attachmentIds
+          file_ids: fileIds
         })
       });
       if (response.status === 401) {

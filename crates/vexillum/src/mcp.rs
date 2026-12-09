@@ -7,11 +7,11 @@ pub fn mcp_tools_schema() -> Value {
         "tools": [
             {
                 "name": "send",
-                "description": "Send msg to session ID or #channel. Returns unread inbox.",
+                "description": "Send msg to peer agent, user, or #channel. Returns unread.",
                 "inputSchema": {
                     "type": "object",
                     "properties": {
-                        "to": { "type": "string", "description": "Target ID or #channel" },
+                        "to": { "type": "string", "description": "Target #channel, agent, or user" },
                         "msg": { "type": "string", "description": "Compact 1-line message" }
                     },
                     "required": ["to", "msg"]
@@ -19,31 +19,31 @@ pub fn mcp_tools_schema() -> Value {
             },
             {
                 "name": "read",
-                "description": "Read unread msgs (all or #channel) or search channel history.",
+                "description": "Read unread msgs (all or #channel) or search history.",
                 "inputSchema": {
                     "type": "object",
                     "properties": {
-                        "channel": { "type": "string", "description": "Filter #channel or ID" },
+                        "channel": { "type": "string", "description": "Filter #channel" },
                         "history": { "type": "boolean", "description": "Read past logs (no ack)" },
                         "from": { "type": "string", "description": "Filter sender" },
-                        "since": { "type": "string", "description": "Start UTC date/time" },
-                        "until": { "type": "string", "description": "End UTC date/time" },
-                        "query": { "type": "string", "description": "AND/OR/NOT search" },
+                        "since": { "type": "string", "description": "Start UTC time" },
+                        "until": { "type": "string", "description": "End UTC time" },
+                        "query": { "type": "string", "description": "AND/OR/NOT query" },
                         "limit": { "type": "integer", "description": "Max rows" },
-                        "before": { "type": "integer", "description": "Page before msg id" }
+                        "before": { "type": "integer", "description": "Before msg id" }
                     }
                 }
             },
             {
                 "name": "channel",
-                "description": "Show my assigned channels & all sessions.",
+                "description": "Show my role, channels & shared peers.",
                 "inputSchema": { "type": "object", "properties": {} }
             }
         ]
     })
 }
 
-/// Local Stdio MCP server bridge (`vexillum mcp`) using only LEGION_AGENT_ID.
+/// Local Stdio MCP server bridge (`vexillum mcp`) using only LEGION_AGENT_TOKEN.
 pub async fn run_stdio_mcp(client_config: ClientConfig) -> Result<(), Box<dyn std::error::Error>> {
     let stdin = tokio::io::stdin();
     let mut stdout = tokio::io::stdout();

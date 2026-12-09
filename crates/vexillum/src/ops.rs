@@ -141,8 +141,8 @@ pub fn current_asset_name(binary_prefix: &str) -> Result<String, String> {
     ))
 }
 
-fn mask_agent_id(raw_id: &str) -> String {
-    let trimmed = raw_id.trim();
+fn mask_agent_token(raw_token: &str) -> String {
+    let trimmed = raw_token.trim();
     if trimmed.is_empty() {
         return "(not set)".to_string();
     }
@@ -156,7 +156,7 @@ pub async fn run_client_status(client_config: &ClientConfig) -> Result<(), Box<d
     println!("vexillum v{}", env!("CARGO_PKG_VERSION"));
     let base_url = client_config.host.trim_end_matches('/');
     println!("host: {}", base_url);
-    println!("agent_id: {}", mask_agent_id(&client_config.key));
+    println!("agent_token: {}", mask_agent_token(&client_config.token));
 
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(3))
@@ -167,9 +167,9 @@ pub async fn run_client_status(client_config: &ClientConfig) -> Result<(), Box<d
         Ok(response) if response.status().is_success() => {
             let elapsed_ms = started.elapsed().as_millis();
             println!("health: OK ({}ms)", elapsed_ms);
-            if !client_config.key.trim().is_empty() {
+            if !client_config.token.trim().is_empty() {
                 let me_url = format!("{}/api/me", base_url);
-                match client.get(&me_url).bearer_auth(&client_config.key).send().await {
+                match client.get(&me_url).bearer_auth(&client_config.token).send().await {
                     Ok(me_response) => {
                         let status = me_response.status();
                         let body = me_response.text().await.unwrap_or_default();
@@ -186,7 +186,7 @@ pub async fn run_client_status(client_config: &ClientConfig) -> Result<(), Box<d
                 }
             }
             else {
-                println!("auth: SKIPPED (LEGION_AGENT_ID not set)");
+                println!("auth: SKIPPED (LEGION_AGENT_TOKEN not set)");
             }
         }
         Ok(response) => {

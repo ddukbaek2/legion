@@ -27,7 +27,7 @@ Options:
   -Service         Install binaries and register/start LegionServer logon task
   -ClientOnly      Install vexillum.exe only
   -ServerOnly      Install legion.exe only
-  -Version <tag>   Specific release tag (e.g. v0.2.0), default: latest
+  -Version <tag>   Specific release tag (e.g. v0.3.0), default: latest
   -BinDir <dir>    Binary install path (default: %LOCALAPPDATA%\legion\bin)
   -DataDir <dir>   Server data path for -Service (default: %USERPROFILE%\legion\data)
   -Bind <addr>     Bind address for -Service (default: 0.0.0.0:12910)
