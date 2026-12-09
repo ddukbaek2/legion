@@ -24,13 +24,13 @@ struct ServerCli {
     #[arg(long = "key-file", env = "LEGION_KEY_FILE")]
     key_file: Option<String>,
 
-    /// Optional server password override (if set, overrides DB password)
-    #[arg(long = "server-password", env = "LEGION_SERVER_PASSWORD")]
-    server_password: Option<String>,
+    /// Optional user password override (if set, overrides DB password)
+    #[arg(long = "user-password", env = "LEGION_USER_PASSWORD")]
+    user_password: Option<String>,
 
-    /// Dashboard user ID (default: human)
-    #[arg(long = "server-user", env = "LEGION_SERVER_USER")]
-    server_user: Option<String>,
+    /// Dashboard user name (default: human)
+    #[arg(long = "user-name", env = "LEGION_USER_NAME")]
+    user_name: Option<String>,
 
     /// Generate a new random temporary dashboard password and print it to stdout
     #[arg(long = "reset-password", default_value_t = false)]
@@ -65,8 +65,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         &parsed_arguments.bind,
         &parsed_arguments.data_dir,
         parsed_arguments.key_file.as_deref(),
-        parsed_arguments.server_password,
-        parsed_arguments.server_user,
+        parsed_arguments.user_password,
+        parsed_arguments.user_name,
         parsed_arguments.reset_password,
     )
     .await?;

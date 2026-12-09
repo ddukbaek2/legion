@@ -20,14 +20,14 @@ pub struct StoredMessage {
     pub id: i64,
     pub sender: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub sender_uid: Option<String>,
+    pub sender_id: Option<String>,
     pub target: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub target_uid: Option<String>,
+    pub target_id: Option<String>,
     pub payload: String,
     pub created_at: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub attachment_ids: Vec<String>,
+    pub file_ids: Vec<String>,
 }
 
 #[derive(Debug, Clone)]

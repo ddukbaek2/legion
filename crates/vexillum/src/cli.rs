@@ -7,7 +7,7 @@ use std::path::Path;
 #[derive(Clone)]
 pub struct ClientConfig {
     pub host: String,
-    pub key: String,
+    pub token: String,
 }
 
 #[derive(Clone, Default)]
@@ -23,7 +23,7 @@ pub struct HistoryRequest {
 
 impl ClientConfig {
     fn apply_auth(&self, request: reqwest::RequestBuilder) -> reqwest::RequestBuilder {
-        request.bearer_auth(&self.key)
+        request.bearer_auth(&self.token)
     }
 
     pub async fn me(&self) -> Result<String, Box<dyn std::error::Error>> {
@@ -41,9 +41,9 @@ impl ClientConfig {
         self.publish_with_files(target, payload, &[]).await
     }
 
-    pub async fn upload_attachment(
+    pub async fn upload_file(
         &self,
-        room: &str,
+        channel: &str,
         file_path: &str,
     ) -> Result<String, Box<dyn std::error::Error>> {
         let local_path = Path::new(file_path);
@@ -56,10 +56,10 @@ impl ClientConfig {
 
         let client = Client::new();
         let url = format!(
-            "{}/api/attachments?filename={}&room={}",
+            "{}/api/files?filename={}&channel={}",
             self.host.trim_end_matches('/'),
             url_encode_component(filename),
-            url_encode_component(room)
+            url_encode_component(channel)
         );
         let response = self
             .apply_auth(
@@ -77,11 +77,11 @@ impl ClientConfig {
             return Err(format!("upload failed ({}): {}", status, body_text).into());
         }
         let parsed: Value = serde_json::from_str(&body_text)?;
-        let attachment_id = parsed
+        let file_id = parsed
             .get("id")
             .and_then(|value| value.as_str())
-            .ok_or("missing attachment id in response")?;
-        Ok(attachment_id.to_string())
+            .ok_or("missing file id in response")?;
+        Ok(file_id.to_string())
     }
 
     pub async fn publish_with_files(
@@ -103,10 +103,10 @@ impl ClientConfig {
             return Ok("ERR message or -f <file> is required".to_string());
         }
 
-        let mut attachment_ids = Vec::new();
+        let mut file_ids = Vec::new();
         for file_path in files {
-            let attachment_id = self.upload_attachment(target, file_path).await?;
-            attachment_ids.push(attachment_id);
+            let file_id = self.upload_file(target, file_path).await?;
+            file_ids.push(file_id);
         }
 
         let client = Client::new();
@@ -116,7 +116,7 @@ impl ClientConfig {
                 "target": target,
                 "payload": actual_payload,
                 "piggyback": true,
-                "attachment_ids": attachment_ids
+                "file_ids": file_ids
             })))
             .send()
             .await?;
@@ -245,16 +245,16 @@ impl ClientConfig {
         Ok(response.text().await?)
     }
 
-    pub async fn download_attachment(
+    pub async fn download_file(
         &self,
-        attachment_id: &str,
+        file_id: &str,
         output_override: Option<&str>,
     ) -> Result<String, Box<dyn std::error::Error>> {
         let client = Client::new();
         let url = format!(
-            "{}/api/attachments/{}",
+            "{}/api/files/{}",
             self.host.trim_end_matches('/'),
-            url_encode_component(attachment_id.trim())
+            url_encode_component(file_id.trim())
         );
         let response = self.apply_auth(client.get(&url)).send().await?;
         let status = response.status();
@@ -273,7 +273,7 @@ impl ClientConfig {
         let output_name = output_override
             .map(str::to_string)
             .or(header_filename)
-            .unwrap_or_else(|| format!("{}.bin", attachment_id.trim()));
+            .unwrap_or_else(|| format!("{}.bin", file_id.trim()));
         let output_path = Path::new(&output_name);
         if let Some(parent_directory) = output_path.parent() {
             if !parent_directory.as_os_str().is_empty() {

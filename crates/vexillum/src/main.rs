@@ -22,9 +22,9 @@ struct ClientCli {
     )]
     host: String,
 
-    /// Agent ID issued from the legion dashboard
-    #[arg(long = "agent-id", alias = "key", env = "LEGION_AGENT_ID", default_value = "")]
-    agent_id: String,
+    /// Agent token issued from the legion dashboard
+    #[arg(long = "agent-token", env = "LEGION_AGENT_TOKEN", default_value = "")]
+    agent_token: String,
 
     #[command(subcommand)]
     command: ClientCommands,
@@ -32,7 +32,7 @@ struct ClientCli {
 
 #[derive(Subcommand)]
 enum ClientCommands {
-    /// Run local Stdio MCP bridge (requires LEGION_AGENT_ID)
+    /// Run local Stdio MCP bridge (requires LEGION_AGENT_TOKEN)
     #[command(visible_alias = "m")]
     Mcp,
     /// Show my agent identity and assigned channels
@@ -48,10 +48,10 @@ enum ClientCommands {
         #[arg(short = 'f', long = "file")]
         files: Vec<String>,
     },
-    /// Download an encrypted attachment by ID
+    /// Download an encrypted file by ID
     #[command(visible_alias = "d")]
     Download {
-        attachment_id: String,
+        file_id: String,
         /// Optional local output file path
         #[arg(short = 'o', long = "out")]
         out: Option<String>,
@@ -62,10 +62,10 @@ enum ClientCommands {
         /// Read channel history instead of unread delta
         #[arg(short = 'H', long = "history", default_value_t = false)]
         history: bool,
-        /// Filter to #channel or channel ID
+        /// Filter to #channel
         #[arg(short = 'c', long = "channel")]
         channel: Option<String>,
-        /// Filter by sender ID (history mode)
+        /// Filter by sender name (history mode)
         #[arg(short = 'f', long = "from")]
         from: Option<String>,
         /// Start time (YYYY-MM-DD, YYYY-MM-DD HH:MM:SS, or RFC3339 UTC)
@@ -87,7 +87,7 @@ enum ClientCommands {
         #[arg(long = "all", default_value_t = false)]
         all: bool,
     },
-    /// List my channels, user, and all agents
+    /// List my role, channels, user, and peers in shared channels
     #[command(visible_alias = "c")]
     Channel,
     /// Print shell alias snippets for vx, vex, and vexil
@@ -140,7 +140,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let parsed_arguments = ClientCli::parse();
     let client_config = ClientConfig {
         host: parsed_arguments.host,
-        key: parsed_arguments.agent_id,
+        token: parsed_arguments.agent_token,
     };
 
     match parsed_arguments.command {
@@ -162,11 +162,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                     .await?
             );
         }
-        ClientCommands::Download { attachment_id, out } => {
+        ClientCommands::Download { file_id, out } => {
             println!(
                 "{}",
                 client_config
-                    .download_attachment(&attachment_id, out.as_deref())
+                    .download_file(&file_id, out.as_deref())
                     .await?
             );
         }

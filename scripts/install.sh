@@ -31,7 +31,7 @@ Options:
   --service, --server   Install binaries and register/start background service
   --client-only         Install vexillum client binary only
   --server-only         Install legion server binary only
-  --version <tag>       Install specific release tag (e.g. v0.2.0), default: latest
+  --version <tag>       Install specific release tag (e.g. v0.3.0), default: latest
   --bin-dir <dir>       Target directory for binaries (default: ~/.local/bin)
   --data-dir <dir>      Data directory for --service (default: ~/legion/data)
   --bind <addr:port>    Bind address for --service (default: 0.0.0.0:12910)
