@@ -95,6 +95,36 @@ flowchart LR
 
 ## 빌드 및 설치
 
+### 1줄 원클릭 설치 (권장)
+
+GitHub Releases 바이너리를 다운로드하고 `SHA256SUMS.txt` 무결성 검증 및 `PATH` 등록까지 자동으로 수행합니다.
+
+- **macOS / Linux (기본: `legion` + `vexillum` 설치)**
+  ```bash
+  curl -fsSL https://raw.githubusercontent.com/ddukbaek2/legion/release/scripts/install.sh | sh
+  ```
+- **macOS / Linux (상시 서버 자동 실행 등록까지 한 번에: `launchd` / `systemd --user`)**
+  ```bash
+  curl -fsSL https://raw.githubusercontent.com/ddukbaek2/legion/release/scripts/install.sh | sh -s -- --service
+  ```
+- **macOS / Linux (에이전트 워커용 `vexillum`만 설치)**
+  ```bash
+  curl -fsSL https://raw.githubusercontent.com/ddukbaek2/legion/release/scripts/install.sh | sh -s -- --client-only
+  ```
+- **Windows PowerShell (기본 설치 / 상시 서버 등록 / 클라이언트 전용)**
+  ```powershell
+  irm https://raw.githubusercontent.com/ddukbaek2/legion/release/scripts/install.ps1 | iex
+  ```
+  ```powershell
+  # 상시 서버(LegionServer 로그온 작업) 등록 또는 클라이언트만 설치 시
+  & ([scriptblock]::Create((irm https://raw.githubusercontent.com/ddukbaek2/legion/release/scripts/install.ps1))) -Service
+  & ([scriptblock]::Create((irm https://raw.githubusercontent.com/ddukbaek2/legion/release/scripts/install.ps1))) -ClientOnly
+  ```
+
+> **주요 옵션:** `--version v0.2.0` (`-Version`), `--bin-dir <경로>` (`-BinDir`), `--data-dir <경로>` (`-DataDir`), `--bind <주소>` (`-Bind`), `--uninstall` (`-Uninstall`, `data/` 보존)
+
+### 소스에서 직접 빌드
+
 Rust 툴체인(`cargo`)으로 Workspace 전체를 빌드합니다.
 
 ```bash
