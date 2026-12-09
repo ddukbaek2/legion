@@ -1,7 +1,7 @@
 use crate::segment::{SegmentStore, StoredMessage, DEFAULT_SEGMENT_MAX_BYTES};
 use aes_gcm::aead::{Aead, AeadCore, KeyInit, OsRng};
 use aes_gcm::{Aes256Gcm, Key, Nonce};
-use chrono::{DateTime, NaiveDate, NaiveDateTime, TimeZone, Utc};
+use chrono::{DateTime, Local, NaiveDate, NaiveDateTime, TimeZone, Utc};
 use rusqlite::ffi;
 use rusqlite::serialize::OwnedData;
 use rusqlite::{params, Connection, DatabaseName};
@@ -2351,6 +2351,16 @@ pub fn format_session_line(session: &SessionInfo) -> String {
     }
 }
 
+fn format_wire_timestamp(created_at: &str) -> String {
+    if let Ok(parsed) = DateTime::parse_from_rfc3339(created_at) {
+        return parsed
+            .with_timezone(&Local)
+            .format("%Y-%m-%d %H:%M:%S")
+            .to_string();
+    }
+    created_at.trim().to_string()
+}
+
 pub fn format_wire_lines(messages: &[MessageRecord]) -> String {
     if messages.is_empty() {
         return "EMPTY".to_string();
@@ -2358,9 +2368,13 @@ pub fn format_wire_lines(messages: &[MessageRecord]) -> String {
     messages
         .iter()
         .map(|message| {
+            let timestamp = format_wire_timestamp(&message.created_at);
             let escaped = message.payload.replace('\r', "").replace('\n', "\\n");
             if message.attachments.is_empty() {
-                format!("#{} {}>{}:{}", message.id, message.sender, message.target, escaped)
+                format!(
+                    "#{} [{}] {}>{}:{}",
+                    message.id, timestamp, message.sender, message.target, escaped
+                )
             }
             else {
                 let attachment_tags: Vec<String> = message
@@ -2371,14 +2385,14 @@ pub fn format_wire_lines(messages: &[MessageRecord]) -> String {
                 let joined_tags = attachment_tags.join(",");
                 if escaped.is_empty() {
                     format!(
-                        "#{} {}>{} [att:{}]",
-                        message.id, message.sender, message.target, joined_tags
+                        "#{} [{}] {}>{} [att:{}]",
+                        message.id, timestamp, message.sender, message.target, joined_tags
                     )
                 }
                 else {
                     format!(
-                        "#{} {}>{}:{} [att:{}]",
-                        message.id, message.sender, message.target, escaped, joined_tags
+                        "#{} [{}] {}>{}:{} [att:{}]",
+                        message.id, timestamp, message.sender, message.target, escaped, joined_tags
                     )
                 }
             }
@@ -2431,9 +2445,54 @@ pub fn format_who_line(sessions: &[SessionInfo]) -> String {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::segment::{read_segment_file, SEGMENT_MAGIC};
+
+    fn is_valid_timestamp_bracket(segment: &str) -> bool {
+        let bytes = segment.as_bytes();
+        if bytes.len() != 21 || bytes[0] != b'[' || bytes[20] != b']' {
+            return false;
+        }
+        let inner = &bytes[1..20];
+        let digit_positions = [0usize, 1, 2, 3, 5, 6, 8, 9, 11, 12, 14, 15, 17, 18];
+        for position in digit_positions {
+            if !inner[position].is_ascii_digit() {
+                return false;
+            }
+        }
+        inner[4] == b'-'
+            && inner[7] == b'-'
+            && inner[10] == b' '
+            && inner[13] == b':'
+            && inner[16] == b':'
+    }
+
+    pub(crate) fn strip_wire_timestamps(wire: &str) -> String {
+        if wire == "EMPTY" {
+            return wire.to_string();
+        }
+        wire.lines()
+            .map(|line| {
+                if !line.starts_with('#') {
+                    return line.to_string();
+                }
+                let Some(space_index) = line.find(' ') else {
+                    return line.to_string();
+                };
+                let prefix = &line[..space_index];
+                let remainder = &line[space_index + 1..];
+                assert!(
+                    remainder.len() >= 22 && is_valid_timestamp_bracket(&remainder[..21]),
+                    "expected [YYYY-MM-DD HH:MM:SS] timestamp in wire line: {}",
+                    line
+                );
+                assert_eq!(&remainder[21..22], " ");
+                format!("{} {}", prefix, &remainder[22..])
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
 
     fn is_32_char_lower_hex(value: &str) -> bool {
         value.len() == 32
@@ -2552,7 +2611,7 @@ mod tests {
         let consumed = store.fetch_unread("gemini_plan", true).unwrap();
         assert_eq!(consumed.len(), 3);
         assert_eq!(
-            format_wire_lines(&consumed),
+            strip_wire_timestamps(&format_wire_lines(&consumed)),
             "#2 human>#all:msg1\n#3 human>#all:msg2\n#4 human>#all:msg3"
         );
 
@@ -2748,7 +2807,7 @@ mod tests {
                 .unwrap();
             assert_eq!(message.attachments.len(), 1);
             assert_eq!(
-                format_wire_lines(&[message]),
+                strip_wire_timestamps(&format_wire_lines(&[message])),
                 format!("#2 human>#ui:check image [att:{}:preview.png]", created_id)
             );
 

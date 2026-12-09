@@ -1690,6 +1690,7 @@ fn handle_mcp_tool(state: &AppState, session: &SessionInfo, tool: &str, argument
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::db::tests::strip_wire_timestamps;
     use reqwest::Client;
 
     async fn spawn_test_server(
@@ -2001,7 +2002,7 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(
-            ui_pub_resp["unread"].as_str().unwrap(),
+            strip_wire_timestamps(ui_pub_resp["unread"].as_str().unwrap()),
             "#6 anti_srv>#all:srv to all\n#7 human>*:global ping"
         );
 
@@ -2015,7 +2016,7 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(
-            srv_sub,
+            strip_wire_timestamps(&srv_sub),
             "#7 human>*:global ping\n#8 claude_ui>#all:ui reply"
         );
     }
@@ -2079,7 +2080,7 @@ mod tests {
             .unwrap()
             .unwrap();
         assert!(started.elapsed() < Duration::from_secs(2));
-        assert_eq!(received, "#1 sender>waiter:wake up");
+        assert_eq!(strip_wire_timestamps(&received), "#1 sender>waiter:wake up");
     }
 
     #[tokio::test]
@@ -2179,7 +2180,7 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(
-            pub_resp["result"]["content"][0]["text"],
+            strip_wire_timestamps(pub_resp["result"]["content"][0]["text"].as_str().unwrap()),
             "SENT #3\n#2 human>#all:start sprint"
         );
 
@@ -2283,7 +2284,7 @@ mod tests {
             .text()
             .await
             .unwrap();
-        assert_eq!(unread, "#2 관리자>#개발:테스트 메시지");
+        assert_eq!(strip_wire_timestamps(&unread), "#2 관리자>#개발:테스트 메시지");
 
         let who_text = client
             .get(format!("{}/api/who", base_url))
@@ -2552,7 +2553,7 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(
-            wire_unread,
+            strip_wire_timestamps(&wire_unread),
             format!(
                 "#3 human>#ui:리포트 첨부 https://example.com/docs [att:{}:report.html]",
                 attachment_id
@@ -2841,7 +2842,7 @@ mod tests {
         assert_eq!(full_history.status(), StatusCode::OK);
         let full_text = full_history.text().await.unwrap();
         assert_eq!(
-            full_text,
+            strip_wire_timestamps(&full_text),
             "#1 system>#dev:worker_1 joined\n#3 human>#dev:design oauth login flow\n#4 worker_1>#dev:implemented jwt token api-key\n#6 human>#dev:legacy oauth draft note\n#7 system>#dev:late_agent joined"
         );
 
@@ -2872,7 +2873,7 @@ mod tests {
             .unwrap();
         assert_eq!(search_resp.status(), StatusCode::OK);
         assert_eq!(
-            search_resp.text().await.unwrap(),
+            strip_wire_timestamps(&search_resp.text().await.unwrap()),
             "#3 human>#dev:design oauth login flow\n#4 worker_1>#dev:implemented jwt token api-key"
         );
 
@@ -2886,7 +2887,10 @@ mod tests {
             .text()
             .await
             .unwrap();
-        assert_eq!(from_worker, "#4 worker_1>#dev:implemented jwt token api-key");
+        assert_eq!(
+            strip_wire_timestamps(&from_worker),
+            "#4 worker_1>#dev:implemented jwt token api-key"
+        );
 
         // 4. Pagination with before=6&limit=1.
         let paged_resp = client
@@ -2901,7 +2905,10 @@ mod tests {
             .text()
             .await
             .unwrap();
-        assert_eq!(paged_resp, "#4 worker_1>#dev:implemented jwt token api-key");
+        assert_eq!(
+            strip_wire_timestamps(&paged_resp),
+            "#4 worker_1>#dev:implemented jwt token api-key"
+        );
 
         // 5. Invalid timestamp / query returns 400.
         let bad_time = client
@@ -2940,7 +2947,7 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(
-            mcp_history_resp["result"]["content"][0]["text"],
+            strip_wire_timestamps(mcp_history_resp["result"]["content"][0]["text"].as_str().unwrap()),
             "#4 worker_1>#dev:implemented jwt token api-key\n#6 human>#dev:legacy oauth draft note"
         );
 
@@ -2990,7 +2997,7 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(
-            mcp_new_resp["result"]["content"][0]["text"],
+            strip_wire_timestamps(mcp_new_resp["result"]["content"][0]["text"].as_str().unwrap()),
             "#8 human>#dev:new task after join"
         );
     }
@@ -3112,7 +3119,7 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(
-            sub_ui,
+            strip_wire_timestamps(&sub_ui),
             "[SYS #ui] Always cite file:line.\n#3 system>#ui:worker_2 joined\n#4 human>#ui:button padding"
         );
 
@@ -3144,7 +3151,10 @@ mod tests {
             .json()
             .await
             .unwrap();
-        assert_eq!(mcp_be["result"]["content"][0]["text"], "#5 human>#backend:db index");
+        assert_eq!(
+            strip_wire_timestamps(mcp_be["result"]["content"][0]["text"].as_str().unwrap()),
+            "#5 human>#backend:db index"
+        );
 
         // Rename #ui -> #design via unique channel ID; preserves ID, prompt, and emits system rename event.
         let renamed_room: Value = client
@@ -3170,7 +3180,7 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(
-            sub_renamed,
+            strip_wire_timestamps(&sub_renamed),
             "[SYS #design] Always cite file:line.\n#6 system>#design:renamed #ui -> #design"
         );
     }

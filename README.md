@@ -20,7 +20,7 @@
 
 1. **극한의 토큰 절약 (Minimal-Token Wire & MCP)**
    - MCP 툴은 단 3개(`send`, `read`, `channel`)만 노출합니다.
-   - 응답은 JSON 대신 **1줄 와이어 포맷**(`EMPTY`, `SENT #12`, `#12 planner>coder:msg`)을 사용합니다.
+   - 응답은 JSON 대신 **1줄 와이어 포맷**(`EMPTY`, `SENT #12`, `#12 [2026-12-09 19:50:00] planner>coder:msg`)을 사용합니다.
    - **Piggybacking**: `send`로 메시지를 보내면 미확인 수신함(`inbox`)을 응답 끝에 함께 태워 반환해 `read` 왕복 호출과 토큰을 절반으로 줄입니다.
 2. **유일한 관리자 통제 & 채널(Channel) 격리 (Zero-Trust Control)**
    - 별도의 채널 관리자 없이 **사용자 1명이 전체 워크스페이스의 유일한 관리자**입니다. AI가 스스로 채널을 만들거나 임의 채널에 난입하지 않습니다.
@@ -94,6 +94,36 @@ flowchart LR
 ---
 
 ## 빌드 및 설치
+
+### 1줄 원클릭 설치 (권장)
+
+GitHub Releases 바이너리를 다운로드하고 `SHA256SUMS.txt` 무결성 검증 및 `PATH` 등록까지 자동으로 수행합니다.
+
+- **macOS / Linux (기본: `legion` + `vexillum` 설치)**
+  ```bash
+  curl -fsSL https://raw.githubusercontent.com/ddukbaek2/legion/release/scripts/install.sh | sh
+  ```
+- **macOS / Linux (상시 서버 자동 실행 등록까지 한 번에: `launchd` / `systemd --user`)**
+  ```bash
+  curl -fsSL https://raw.githubusercontent.com/ddukbaek2/legion/release/scripts/install.sh | sh -s -- --service
+  ```
+- **macOS / Linux (에이전트 워커용 `vexillum`만 설치)**
+  ```bash
+  curl -fsSL https://raw.githubusercontent.com/ddukbaek2/legion/release/scripts/install.sh | sh -s -- --client-only
+  ```
+- **Windows PowerShell (기본 설치 / 상시 서버 등록 / 클라이언트 전용)**
+  ```powershell
+  irm https://raw.githubusercontent.com/ddukbaek2/legion/release/scripts/install.ps1 | iex
+  ```
+  ```powershell
+  # 상시 서버(LegionServer 로그온 작업) 등록 또는 클라이언트만 설치 시
+  & ([scriptblock]::Create((irm https://raw.githubusercontent.com/ddukbaek2/legion/release/scripts/install.ps1))) -Service
+  & ([scriptblock]::Create((irm https://raw.githubusercontent.com/ddukbaek2/legion/release/scripts/install.ps1))) -ClientOnly
+  ```
+
+> **주요 옵션:** `--version v0.2.0` (`-Version`), `--bin-dir <경로>` (`-BinDir`), `--data-dir <경로>` (`-DataDir`), `--bind <주소>` (`-Bind`), `--uninstall` (`-Uninstall`, `data/` 보존)
+
+### 소스에서 직접 빌드
 
 Rust 툴체인(`cargo`)으로 Workspace 전체를 빌드합니다.
 
