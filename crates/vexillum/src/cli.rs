@@ -3,6 +3,7 @@ use serde_json::{json, Value};
 use std::fs;
 use std::io::{self, Read};
 use std::path::Path;
+use std::time::Duration;
 
 #[derive(Clone)]
 pub struct ClientConfig {
@@ -282,6 +283,67 @@ impl ClientConfig {
         }
         fs::write(output_path, &bytes)?;
         Ok(format!("SAVED {} ({} bytes)", output_name, bytes.len()))
+    }
+
+    pub async fn wait_wake(
+        &self,
+        timeout_secs: u64,
+    ) -> Result<Option<Value>, Box<dyn std::error::Error + Send + Sync>> {
+        let clamped_timeout = timeout_secs.clamp(0, 60);
+        let client = Client::builder()
+            .timeout(Duration::from_secs(clamped_timeout + 10))
+            .build()?;
+        let url = format!(
+            "{}/api/wake/wait?timeout={}",
+            self.host.trim_end_matches('/'),
+            clamped_timeout
+        );
+        let response = self.apply_auth(client.get(&url)).send().await?;
+        let status = response.status();
+        if status == reqwest::StatusCode::NO_CONTENT {
+            return Ok(None);
+        }
+        if !status.is_success() {
+            let error_body = response.text().await.unwrap_or_default();
+            return Err(format!("wake wait failed ({}): {}", status, error_body).into());
+        }
+        let parsed: Value = response.json().await?;
+        Ok(Some(parsed))
+    }
+
+    pub async fn fetch_file_bytes(
+        &self,
+        file_id: &str,
+    ) -> Result<(String, String, Vec<u8>), Box<dyn std::error::Error + Send + Sync>> {
+        let trimmed_id = file_id.trim();
+        let client = Client::new();
+        let url = format!(
+            "{}/api/files/{}",
+            self.host.trim_end_matches('/'),
+            url_encode_component(trimmed_id)
+        );
+        let response = self.apply_auth(client.get(&url)).send().await?;
+        let status = response.status();
+        let header_filename = response
+            .headers()
+            .get("content-disposition")
+            .and_then(|value| value.to_str().ok())
+            .and_then(extract_filename_from_disposition);
+        let mime_type = response
+            .headers()
+            .get("content-type")
+            .and_then(|value| value.to_str().ok())
+            .unwrap_or("application/octet-stream")
+            .to_string();
+
+        if !status.is_success() {
+            let error_body = response.text().await.unwrap_or_default();
+            return Err(format!("ERR {} {}", status, error_body).into());
+        }
+
+        let filename = header_filename.unwrap_or_else(|| format!("{}.bin", trimmed_id));
+        let bytes = response.bytes().await?.to_vec();
+        Ok((filename, mime_type, bytes))
     }
 }
 
