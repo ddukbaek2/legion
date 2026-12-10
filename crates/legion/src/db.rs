@@ -75,6 +75,24 @@ impl From<std::io::Error> for StoreError {
 
 pub type StoreResult<T> = Result<T, StoreError>;
 
+pub fn wake_mode_from_int(value: i64) -> String {
+    match value {
+        1 => "all".to_string(),
+        2 => "user_only".to_string(),
+        _ => "off".to_string(),
+    }
+}
+
+pub fn parse_wake_mode_int(mode: &str) -> Option<i64> {
+    let normalized = mode.trim().to_ascii_lowercase();
+    match normalized.as_str() {
+        "off" | "none" | "0" => Some(0),
+        "all" | "on" | "1" => Some(1),
+        "user_only" | "user" | "human" | "2" => Some(2),
+        _ => None,
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AgentInfo {
     #[serde(default, skip_serializing)]
@@ -91,6 +109,8 @@ pub struct AgentInfo {
     pub wake_url: String,
     #[serde(default)]
     pub auto_wake: bool,
+    #[serde(default)]
+    pub wake_mode: String,
     #[serde(default)]
     pub wake_connected: bool,
 }
@@ -128,6 +148,8 @@ pub struct ChannelInfo {
     pub members: Vec<String>,
     #[serde(default)]
     pub auto_wake: bool,
+    #[serde(default)]
+    pub wake_mode: String,
     #[serde(default)]
     pub system_prompt: String,
     #[serde(default)]
@@ -340,6 +362,7 @@ impl Store {
         self.update_agent_with_wake(current_name, new_raw_name, new_role, None, None)
     }
 
+    #[cfg(test)]
     pub fn update_agent_with_wake(
         &self,
         current_name: &str,
@@ -347,6 +370,31 @@ impl Store {
         new_role: &str,
         new_wake_url: Option<&str>,
         new_auto_wake: Option<bool>,
+    ) -> StoreResult<AgentInfo> {
+        let mode_int = new_auto_wake.map(|enabled| {
+            if enabled {
+                1
+            }
+            else {
+                0
+            }
+        });
+        self.update_agent_with_wake_mode(
+            current_name,
+            new_raw_name,
+            new_role,
+            new_wake_url,
+            mode_int,
+        )
+    }
+
+    pub fn update_agent_with_wake_mode(
+        &self,
+        current_name: &str,
+        new_raw_name: &str,
+        new_role: &str,
+        new_wake_url: Option<&str>,
+        new_wake_mode: Option<i64>,
     ) -> StoreResult<AgentInfo> {
         let trimmed_current_name = current_name.trim();
         let trimmed_new_name = new_raw_name.trim();
@@ -377,13 +425,8 @@ impl Store {
             Some(url_value) => url_value.trim().to_string(),
             None => existing.wake_url.clone(),
         };
-        let resolved_auto_wake = new_auto_wake.unwrap_or(existing.auto_wake);
-        let auto_wake_int: i64 = if resolved_auto_wake {
-            1
-        }
-        else {
-            0
-        };
+        let existing_mode_int = parse_wake_mode_int(&existing.wake_mode).unwrap_or(0);
+        let auto_wake_int: i64 = new_wake_mode.unwrap_or(existing_mode_int).clamp(0, 2);
 
         if trimmed_new_name == trimmed_current_name {
             let now = Utc::now().to_rfc3339();
@@ -561,6 +604,7 @@ impl Store {
             last_seen,
             wake_url,
             auto_wake: auto_wake_int != 0,
+            wake_mode: wake_mode_from_int(auto_wake_int),
             wake_connected: false,
         })
     }
@@ -655,6 +699,7 @@ impl Store {
                 last_seen,
                 wake_url,
                 auto_wake: auto_wake_int != 0,
+                wake_mode: wake_mode_from_int(auto_wake_int),
                 wake_connected: false,
             });
         }
@@ -747,7 +792,7 @@ impl Store {
         let channel_id = generate_channel_id();
         let now = Utc::now().to_rfc3339();
         connection.execute(
-            "INSERT INTO channels (id, name, description, created_at) VALUES (?1, ?2, ?3, ?4)
+            "INSERT INTO channels (id, name, description, auto_wake, created_at) VALUES (?1, ?2, ?3, 1, ?4)
              ON CONFLICT(name) DO UPDATE SET description = excluded.description",
             params![channel_id, name, description.trim(), now],
         )?;
@@ -761,6 +806,31 @@ impl Store {
         new_name: Option<&str>,
         description: Option<&str>,
         auto_wake: Option<bool>,
+        system_prompt: Option<&str>,
+    ) -> StoreResult<ChannelInfo> {
+        let mode_int = auto_wake.map(|enabled| {
+            if enabled {
+                1
+            }
+            else {
+                0
+            }
+        });
+        self.update_channel_with_wake_mode(
+            id_or_name,
+            new_name,
+            description,
+            mode_int,
+            system_prompt,
+        )
+    }
+
+    pub fn update_channel_with_wake_mode(
+        &self,
+        id_or_name: &str,
+        new_name: Option<&str>,
+        description: Option<&str>,
+        wake_mode: Option<i64>,
         system_prompt: Option<&str>,
     ) -> StoreResult<ChannelInfo> {
         let mut connection = self.connection.lock().unwrap();
@@ -793,13 +863,8 @@ impl Store {
             Some(value) => value.trim().to_string(),
             None => existing.description.clone(),
         };
-        let resolved_auto_wake = auto_wake.unwrap_or(existing.auto_wake);
-        let auto_wake_int: i64 = if resolved_auto_wake {
-            1
-        }
-        else {
-            0
-        };
+        let existing_mode_int = parse_wake_mode_int(&existing.wake_mode).unwrap_or(1);
+        let auto_wake_int: i64 = wake_mode.unwrap_or(existing_mode_int).clamp(0, 2);
         let resolved_prompt = match system_prompt {
             Some(value) => value.trim().to_string(),
             None => existing.system_prompt.clone(),
@@ -927,6 +992,7 @@ impl Store {
             description,
             members: members?,
             auto_wake: auto_wake_int != 0,
+            wake_mode: wake_mode_from_int(auto_wake_int),
             system_prompt,
             created_at,
         })
@@ -3049,9 +3115,14 @@ pub(crate) mod tests {
         assert_eq!(loaded_config.webhook_token, "tok_123");
 
         let created_channel = store.create_channel("#dev", "Dev channel").unwrap();
-        assert!(!created_channel.auto_wake);
+        assert!(created_channel.auto_wake);
+        assert_eq!(created_channel.wake_mode, "all");
+        let disabled_channel = store.update_channel("#dev", None, None, Some(false), None).unwrap();
+        assert!(!disabled_channel.auto_wake);
+        assert_eq!(disabled_channel.wake_mode, "off");
         let updated_channel = store.update_channel("#dev", None, None, Some(true), None).unwrap();
         assert!(updated_channel.auto_wake);
+        assert_eq!(updated_channel.wake_mode, "all");
 
         let created_agent = store.create_agent("claude_ui", "UI").unwrap();
         assert!(!created_agent.auto_wake);
@@ -3556,5 +3627,32 @@ pub(crate) mod tests {
         let (loaded, bytes) = store.get_file_with_bytes(&file.id).unwrap();
         assert_eq!(loaded.channel, "new_agent");
         assert_eq!(bytes, b"pngdata");
+    }
+
+    #[test]
+    fn test_wake_mode_three_states_persistence() {
+        let store = Store::open_memory().unwrap();
+        let channel = store.create_channel("#general", "General").unwrap();
+        assert!(channel.auto_wake);
+        assert_eq!(channel.wake_mode, "all");
+
+        let agent = store.create_agent("worker", "Dev").unwrap();
+        assert!(!agent.auto_wake);
+        assert_eq!(agent.wake_mode, "off");
+
+        let user_only_channel = store
+            .update_channel_with_wake_mode("#general", None, None, Some(2), None)
+            .unwrap();
+        assert!(user_only_channel.auto_wake);
+        assert_eq!(user_only_channel.wake_mode, "user_only");
+
+        let user_only_agent = store
+            .update_agent_with_wake_mode("worker", "worker", "Dev", None, Some(2))
+            .unwrap();
+        assert!(user_only_agent.auto_wake);
+        assert_eq!(user_only_agent.wake_mode, "user_only");
+
+        let resolved_agent = store.resolve_by_token(&agent.token).unwrap().unwrap();
+        assert_eq!(resolved_agent.wake_mode, "user_only");
     }
 }

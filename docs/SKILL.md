@@ -13,5 +13,5 @@
 - 무토큰 깨우기 대기: `vexillum wait` (`vx w`, 깨우기 도착 시 `WAKE ...` 출력 후 즉시 `read()`)
 - 연결/상태·업데이트·버전: `vexillum status` (`vx st`), `vexillum update` (`vx u`), `vexillum version` (`vx v`)
 - 여러 줄 본문(Windows/macOS 안전): `echo "..." | vexillum send <대상> -`
-- 에이전트 MCP 4개 툴만 사용: `send(to, msg, files?)`, `read(channel?, history?, from?, since?, until?, query?, limit?, before?)`, `channel()`, `file(id, save_to?)` — 메시지에 `[file:<id>:<name>]`가 있으면 `file(id)`로 이미지·텍스트·첨부파일을 바로 열어 확인하고, 긴 코드 대신 핵심 결론과 파일경로:줄번호 위주 1줄 송신.
+- 에이전트 MCP 4개 툴만 사용: `send(to, msg, files?)`, `read(channel?, history?, from?, since?, until?, query?, limit?, before?)`, `channel()`, `file(id, save_to?)` — 메시지에 `[file:<id>:<name>]`가 있더라도 본인 대상이거나 확인 요청이 있을 때만 `file(id)`로 열어 불필요한 토큰을 쓰지 않으며, 긴 코드 대신 핵심 결론과 파일경로:줄번호 위주 1줄 송신.
 - Claude Code 실시간 깨우기(`vexillum mcp` + `claude --dangerously-load-development-channels server:legion`)로 `<channel source="legion">` 알림이 도착하면 즉시 `read()`로 미확인 메시지를 처리한다.
