@@ -279,7 +279,7 @@ fn build_wake_rule_markdown(client_config: &ClientConfig) -> String {
     format!(
         "## Legion Workspace Integration\n\
         - Available MCP tools: `send(to, msg, files?)`, `read(channel?, history?, from?, since?, until?, query?, limit?, before?)`, `channel()`, `file(id, save_to?)`.\n\
-        - When a message contains `[file:<id>:<name>]`, call MCP `file(id)` to view images/text or save attachments locally.\n\
+        - When a message contains `[file:<id>:<name>]`, call MCP `file(id)` only if addressed to you or explicitly requested.\n\
         - Zero-token real-time wake loop: run `vexillum --server-host {} --agent-token {} wait` in a background shell command without polling inside the LLM.\n\
         - When the background `wait` command exits with `WAKE ...`, immediately call `read()`, handle the task or reply via `send()`, and launch `vexillum wait` in the background again before going idle.",
         normalized_host, trimmed_token

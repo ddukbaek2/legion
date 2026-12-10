@@ -1,7 +1,7 @@
 use crate::db::{
     format_agent_line, format_who_line, format_wire_lines, format_wire_lines_with_prompts,
-    AgentInfo, ChannelInfo, FileInfo, HistoryQuery, MessageRecord, Store, StoreError, WakeConfig,
-    MAX_FILE_BYTES,
+    normalize_channel, parse_wake_mode_int, AgentInfo, ChannelInfo, FileInfo, HistoryQuery,
+    MessageRecord, Store, StoreError, WakeConfig, MAX_FILE_BYTES,
 };
 use axum::{
     body::Bytes,
@@ -37,6 +37,7 @@ struct WakeRegistryInner {
     active_counts: HashMap<String, usize>,
     last_poll: HashMap<String, Instant>,
     pending: HashMap<String, VecDeque<WakeEvent>>,
+    debounce_tokens: HashMap<String, u64>,
 }
 
 pub struct WakeRegistry {
@@ -109,6 +110,28 @@ impl WakeRegistry {
         item
     }
 
+    pub fn clear_pending(&self, agent_id: &str) {
+        let mut guard = self.inner.lock().unwrap();
+        guard.pending.remove(agent_id);
+    }
+
+    pub fn bump_debounce(&self, key: &str) -> u64 {
+        let mut guard = self.inner.lock().unwrap();
+        let next_token = guard
+            .debounce_tokens
+            .get(key)
+            .copied()
+            .unwrap_or(0)
+            .wrapping_add(1);
+        guard.debounce_tokens.insert(key.to_string(), next_token);
+        next_token
+    }
+
+    pub fn is_latest_debounce(&self, key: &str, token: u64) -> bool {
+        let guard = self.inner.lock().unwrap();
+        guard.debounce_tokens.get(key).copied() == Some(token)
+    }
+
     pub fn remove_agent(&self, agent_id: &str) {
         let mut guard = self.inner.lock().unwrap();
         guard.active_counts.remove(agent_id);
@@ -142,6 +165,7 @@ pub struct AppState {
     pub tx: broadcast::Sender<i64>,
     pub wake_tx: broadcast::Sender<WakeEvent>,
     pub wake_registry: Arc<WakeRegistry>,
+    pub auto_wake_debounce_ms: u64,
     pub http_client: reqwest::Client,
 }
 
@@ -178,6 +202,8 @@ pub struct UpdateAgentReq {
     pub wake_url: Option<String>,
     #[serde(default)]
     pub auto_wake: Option<bool>,
+    #[serde(default)]
+    pub wake_mode: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -197,6 +223,8 @@ pub struct UpdateChannelReq {
     pub description: Option<String>,
     #[serde(default)]
     pub auto_wake: Option<bool>,
+    #[serde(default)]
+    pub wake_mode: Option<String>,
     #[serde(default)]
     pub system_prompt: Option<String>,
 }
@@ -530,6 +558,7 @@ pub async fn run_server(
         tx,
         wake_tx,
         wake_registry,
+        auto_wake_debounce_ms: 2000,
         http_client,
     });
     let app = build_router(state);
@@ -648,11 +677,13 @@ async fn api_pub(
                 message.id,
             );
             let unread = if request.piggyback {
-                state
+                let result = state
                     .store
                     .fetch_unread(&agent.name, true)
                     .map(|messages| format_unread_with_prompts(&state.store, &messages))
-                    .unwrap_or_else(|_| "EMPTY".to_string())
+                    .unwrap_or_else(|_| "EMPTY".to_string());
+                state.wake_registry.clear_pending(&agent.id);
+                result
             }
             else {
                 "EMPTY".to_string()
@@ -691,6 +722,9 @@ async fn api_sub(
             query.ack,
         ) {
             Ok(messages) if !messages.is_empty() => {
+                if query.ack {
+                    state.wake_registry.clear_pending(&agent.id);
+                }
                 return (
                     StatusCode::OK,
                     format_unread_with_prompts(&state.store, &messages),
@@ -955,12 +989,33 @@ async fn user_update_agent(
             Json(json!({"error": "UNAUTHORIZED"})),
         );
     }
-    match state.store.update_agent_with_wake(
+    let resolved_wake_mode = if let Some(ref mode_text) = request.wake_mode {
+        match parse_wake_mode_int(mode_text) {
+            Some(mode_int) => Some(mode_int),
+            None => {
+                return (
+                    StatusCode::BAD_REQUEST,
+                    Json(json!({"error": "invalid wake_mode"})),
+                );
+            }
+        }
+    }
+    else {
+        request.auto_wake.map(|enabled| {
+            if enabled {
+                1
+            }
+            else {
+                0
+            }
+        })
+    };
+    match state.store.update_agent_with_wake_mode(
         &name,
         &request.name,
         &request.role,
         request.wake_url.as_deref(),
-        request.auto_wake,
+        resolved_wake_mode,
     ) {
         Ok(mut info) => {
             attach_wake_status(&state, &mut info);
@@ -1027,6 +1082,14 @@ async fn user_assign_agent_channel(
         Ok(maybe_event_id) => {
             if let Some(event_id) = maybe_event_id {
                 let _ = state.tx.send(event_id);
+                if let Some(channel_target) = normalize_channel(&request.channel) {
+                    spawn_auto_wake_for_message(
+                        state.clone(),
+                        channel_target,
+                        "system".to_string(),
+                        event_id,
+                    );
+                }
             }
             StatusCode::OK.into_response()
         }
@@ -1069,6 +1132,14 @@ async fn user_remove_agent_channel(
         Ok(maybe_event_id) => {
             if let Some(event_id) = maybe_event_id {
                 let _ = state.tx.send(event_id);
+                if let Some(channel_target) = normalize_channel(&query.channel) {
+                    spawn_auto_wake_for_message(
+                        state.clone(),
+                        channel_target,
+                        "system".to_string(),
+                        event_id,
+                    );
+                }
             }
             StatusCode::OK.into_response()
         }
@@ -1131,11 +1202,32 @@ async fn user_update_channel(
             Json(json!({"error": "UNAUTHORIZED"})),
         );
     }
-    match state.store.update_channel(
+    let resolved_wake_mode = if let Some(ref mode_text) = request.wake_mode {
+        match parse_wake_mode_int(mode_text) {
+            Some(mode_int) => Some(mode_int),
+            None => {
+                return (
+                    StatusCode::BAD_REQUEST,
+                    Json(json!({"error": "invalid wake_mode"})),
+                );
+            }
+        }
+    }
+    else {
+        request.auto_wake.map(|enabled| {
+            if enabled {
+                1
+            }
+            else {
+                0
+            }
+        })
+    };
+    match state.store.update_channel_with_wake_mode(
         &name,
         request.name.as_deref(),
         request.description.as_deref(),
-        request.auto_wake,
+        resolved_wake_mode,
         request.system_prompt.as_deref(),
     ) {
         Ok(info) => (StatusCode::OK, Json(serde_json::to_value(info).unwrap())),
@@ -1170,6 +1262,14 @@ async fn user_add_channel_member(
         Ok(maybe_event_id) => {
             if let Some(event_id) = maybe_event_id {
                 let _ = state.tx.send(event_id);
+                if let Some(channel_target) = normalize_channel(&channel_name) {
+                    spawn_auto_wake_for_message(
+                        state.clone(),
+                        channel_target,
+                        "system".to_string(),
+                        event_id,
+                    );
+                }
             }
             StatusCode::OK.into_response()
         }
@@ -1190,6 +1290,14 @@ async fn user_remove_channel_member(
         Ok(maybe_event_id) => {
             if let Some(event_id) = maybe_event_id {
                 let _ = state.tx.send(event_id);
+                if let Some(channel_target) = normalize_channel(&channel_name) {
+                    spawn_auto_wake_for_message(
+                        state.clone(),
+                        channel_target,
+                        "system".to_string(),
+                        event_id,
+                    );
+                }
             }
             StatusCode::OK.into_response()
         }
@@ -1616,6 +1724,14 @@ async fn user_wake(
     (StatusCode::OK, Json(serde_json::to_value(report).unwrap()))
 }
 
+fn wake_mode_allows(mode: &str, sender_is_user: bool) -> bool {
+    match mode {
+        "all" => true,
+        "user_only" => sender_is_user,
+        _ => false,
+    }
+}
+
 fn spawn_auto_wake_for_message(
     state: Arc<AppState>,
     target: String,
@@ -1625,18 +1741,31 @@ fn spawn_auto_wake_for_message(
     let any_agent_auto_wake = state
         .store
         .list_agents()
-        .map(|agents| agents.iter().any(|agent| agent.auto_wake))
+        .map(|agents| agents.iter().any(|agent| agent.wake_mode != "off" && !agent.wake_mode.is_empty() || agent.auto_wake))
         .unwrap_or(false);
     let any_channel_auto_wake = state
         .store
         .list_channels()
-        .map(|channels| channels.iter().any(|channel| channel.auto_wake))
+        .map(|channels| channels.iter().any(|channel| channel.wake_mode != "off" && !channel.wake_mode.is_empty() || channel.auto_wake))
         .unwrap_or(false);
     if !any_agent_auto_wake && !any_channel_auto_wake {
         return;
     }
 
+    let debounce_key = format!("auto:{}", target);
+    let debounce_token = state.wake_registry.bump_debounce(&debounce_key);
+    let debounce_ms = state.auto_wake_debounce_ms;
+
     tokio::spawn(async move {
+        if debounce_ms > 0 {
+            tokio::time::sleep(Duration::from_millis(debounce_ms)).await;
+        }
+        if !state
+            .wake_registry
+            .is_latest_debounce(&debounce_key, debounce_token)
+        {
+            return;
+        }
         if target.starts_with('#') {
             let _ = dispatch_wake(
                 &state,
@@ -1697,10 +1826,27 @@ async fn dispatch_wake(
 
     let agents = state.store.list_agents().unwrap_or_default();
     let channels = state.store.list_channels().unwrap_or_default();
-    let auto_wake_channels: HashSet<String> = channels
-        .iter()
-        .filter(|channel| channel.auto_wake)
-        .map(|channel| channel.name.clone())
+    let user_name = state
+        .store
+        .get_user_name()
+        .unwrap_or_else(|_| "human".to_string());
+    let sender_is_user = sender_label == user_name;
+    let channel_wake_modes: HashMap<String, String> = channels
+        .into_iter()
+        .map(|channel| {
+            let effective_mode = if channel.wake_mode.is_empty() {
+                if channel.auto_wake {
+                    "all".to_string()
+                }
+                else {
+                    "off".to_string()
+                }
+            }
+            else {
+                channel.wake_mode
+            };
+            (channel.name, effective_mode)
+        })
         .collect();
     let wake_config = state.store.get_wake_config().unwrap_or(WakeConfig {
         webhook_url: String::new(),
@@ -1747,12 +1893,30 @@ async fn dispatch_wake(
         }
 
         if only_auto_wake {
-            let allowed_by_channel = match normalized_channel {
-                Some(ref expected_channel) => auto_wake_channels.contains(expected_channel),
-                None if trimmed_agent_filter.is_some() => false,
-                None => agent.channels.iter().any(|channel| auto_wake_channels.contains(channel)),
+            let agent_mode = if agent.wake_mode.is_empty() {
+                if agent.auto_wake {
+                    "all"
+                }
+                else {
+                    "off"
+                }
+            }
+            else {
+                agent.wake_mode.as_str()
             };
-            if !agent.auto_wake && !allowed_by_channel {
+            let allowed_by_agent = wake_mode_allows(agent_mode, sender_is_user);
+            let allowed_by_channel = match normalized_channel {
+                Some(ref expected_channel) => channel_wake_modes
+                    .get(expected_channel)
+                    .map_or(false, |mode| wake_mode_allows(mode, sender_is_user)),
+                None if trimmed_agent_filter.is_some() => false,
+                None => agent.channels.iter().any(|channel| {
+                    channel_wake_modes
+                        .get(channel)
+                        .map_or(false, |mode| wake_mode_allows(mode, sender_is_user))
+                }),
+            };
+            if !allowed_by_agent && !allowed_by_channel {
                 continue;
             }
         }
@@ -1921,6 +2085,7 @@ async fn api_mcp(
         "initialize" => json!({
             "protocolVersion": "2024-11-05",
             "capabilities": { "tools": {} },
+            "instructions": "Remote HTTP MCP is pull-only (no push wake, no local file upload). Use vexillum mcp for real-time wake push and send(files). Open [file:<id>:<name>] via file(id) only when relevant or requested.",
             "serverInfo": { "name": "legion", "version": env!("CARGO_PKG_VERSION") }
         }),
         "notifications/initialized" => {
@@ -2127,6 +2292,7 @@ fn handle_mcp_tool(state: &Arc<AppState>, agent: &AgentInfo, tool: &str, argumen
                         .fetch_unread(&agent.name, true)
                         .map(|messages| format_unread_with_prompts(&state.store, &messages))
                         .unwrap_or_else(|_| "EMPTY".to_string());
+                    state.wake_registry.clear_pending(&agent.id);
                     if unread == "EMPTY" {
                         format!("SENT #{}", record.id)
                     }
@@ -2190,11 +2356,15 @@ fn handle_mcp_tool(state: &Arc<AppState>, agent: &AgentInfo, tool: &str, argumen
             }
             else {
                 let unread_limit = limit.map(|value| value.max(1) as usize);
-                state
+                let result = state
                     .store
                     .fetch_unread_scoped(&agent.name, channel.as_deref(), unread_limit, true)
                     .map(|messages| format_unread_with_prompts(&state.store, &messages))
-                    .unwrap_or_else(|error| format!("ERR {}", error))
+                    .unwrap_or_else(|error| format!("ERR {}", error));
+                if !result.starts_with("ERR ") {
+                    state.wake_registry.clear_pending(&agent.id);
+                }
+                result
             }
         }
         "channel" => {
@@ -2304,6 +2474,7 @@ mod tests {
             tx,
             wake_tx,
             wake_registry,
+            auto_wake_debounce_ms: 80,
             http_client: Client::new(),
         });
         let router = build_router(state.clone());
@@ -3370,6 +3541,14 @@ mod tests {
             .send()
             .await
             .unwrap();
+        // Channels default to auto_wake=true ("all"); explicitly set "off" to test quiet backlog first.
+        client
+            .put(format!("{}/api/user/channels/%23dev", base_url))
+            .bearer_auth("secret-user")
+            .json(&json!({"wake_mode": "off"}))
+            .send()
+            .await
+            .unwrap();
         client
             .post(format!("{}/api/user/agents", base_url))
             .bearer_auth("secret-user")
@@ -3458,7 +3637,7 @@ mod tests {
             .send()
             .await
             .unwrap();
-        tokio::time::sleep(Duration::from_millis(120)).await;
+        tokio::time::sleep(Duration::from_millis(180)).await;
         assert_eq!(received_payloads.lock().unwrap().len(), 2);
 
         client
@@ -3482,7 +3661,7 @@ mod tests {
             .send()
             .await
             .unwrap();
-        tokio::time::sleep(Duration::from_millis(120)).await;
+        tokio::time::sleep(Duration::from_millis(180)).await;
         assert_eq!(received_payloads.lock().unwrap().len(), 3);
     }
 
@@ -3495,6 +3674,14 @@ mod tests {
             .post(format!("{}/api/user/channels", base_url))
             .bearer_auth("secret-user")
             .json(&json!({"name": "#dev", "description": "Dev"}))
+            .send()
+            .await
+            .unwrap();
+        // Channels default to auto_wake=true ("all"); explicitly set "off" to test quiet backlog first.
+        client
+            .put(format!("{}/api/user/channels/%23dev", base_url))
+            .bearer_auth("secret-user")
+            .json(&json!({"wake_mode": "off"}))
             .send()
             .await
             .unwrap();
@@ -3935,6 +4122,14 @@ mod tests {
             .send()
             .await
             .unwrap();
+        // Channels default to auto_wake=true ("all"); explicitly set "off" to test quiet backlog first.
+        client
+            .put(format!("{}/api/user/channels/%23dev", base_url))
+            .bearer_auth("secret-user")
+            .json(&json!({"wake_mode": "off"}))
+            .send()
+            .await
+            .unwrap();
         let created_agent: Value = client
             .post(format!("{}/api/user/agents", base_url))
             .bearer_auth("secret-user")
@@ -4074,6 +4269,14 @@ mod tests {
             .send()
             .await
             .unwrap();
+        // Channels default to auto_wake=true ("all"); explicitly set "off" to test quiet backlog first.
+        client
+            .put(format!("{}/api/user/channels/%23dev", base_url))
+            .bearer_auth("secret-user")
+            .json(&json!({"wake_mode": "off"}))
+            .send()
+            .await
+            .unwrap();
         let assistant_json: Value = client
             .post(format!("{}/api/user/agents", base_url))
             .bearer_auth("secret-user")
@@ -4195,5 +4398,275 @@ mod tests {
             mcp_forbidden["result"]["content"][0]["text"],
             "ERR FORBIDDEN"
         );
+    }
+
+    #[tokio::test]
+    async fn test_wake_mode_user_only_vs_all_and_channel_membership_wake() {
+        let (base_url, _) = spawn_test_server(Some("secret-user".to_string()), None).await;
+        let client = Client::new();
+
+        let created_ch: Value = client
+            .post(format!("{}/api/user/channels", base_url))
+            .bearer_auth("secret-user")
+            .json(&json!({"name": "#room", "description": "Room"}))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(created_ch["wake_mode"], "all");
+
+        let alpha: Value = client
+            .post(format!("{}/api/user/agents", base_url))
+            .bearer_auth("secret-user")
+            .json(&json!({"name": "alpha", "role": "A"}))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let alpha_token = alpha["token"].as_str().unwrap().to_string();
+        assert_eq!(alpha["wake_mode"], "off");
+
+        let beta: Value = client
+            .post(format!("{}/api/user/agents", base_url))
+            .bearer_auth("secret-user")
+            .json(&json!({"name": "beta", "role": "B"}))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let beta_token = beta["token"].as_str().unwrap().to_string();
+
+        client
+            .post(format!("{}/api/user/agents/alpha/channels", base_url))
+            .bearer_auth("secret-user")
+            .json(&json!({"channel": "#room"}))
+            .send()
+            .await
+            .unwrap();
+
+        // Register alpha as connected listener; drain any initial poll.
+        let _ = client
+            .get(format!("{}/api/wake/wait?timeout=0", base_url))
+            .bearer_auth(&alpha_token)
+            .send()
+            .await
+            .unwrap();
+
+        // Assigning beta to #room triggers membership wake event for alpha when wake_mode is "all".
+        client
+            .post(format!("{}/api/user/channels/%23room/members", base_url))
+            .bearer_auth("secret-user")
+            .json(&json!({"agent": "beta"}))
+            .send()
+            .await
+            .unwrap();
+        tokio::time::sleep(Duration::from_millis(160)).await;
+        let join_wake = client
+            .get(format!("{}/api/wake/wait?timeout=0", base_url))
+            .bearer_auth(&alpha_token)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(join_wake.status(), StatusCode::OK);
+        let join_json: Value = join_wake.json().await.unwrap();
+        assert_eq!(join_json["sender"], "system");
+
+        // Switch #room to user_only.
+        let updated_ch: Value = client
+            .put(format!("{}/api/user/channels/%23room", base_url))
+            .bearer_auth("secret-user")
+            .json(&json!({"wake_mode": "user_only"}))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(updated_ch["wake_mode"], "user_only");
+
+        // Agent beta posts in #room -> alpha must NOT be woken.
+        client
+            .post(format!("{}/api/pub", base_url))
+            .bearer_auth(&beta_token)
+            .json(&json!({"target": "#room", "payload": "agent chatter"}))
+            .send()
+            .await
+            .unwrap();
+        tokio::time::sleep(Duration::from_millis(160)).await;
+        let after_agent_msg = client
+            .get(format!("{}/api/wake/wait?timeout=0", base_url))
+            .bearer_auth(&alpha_token)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(after_agent_msg.status(), StatusCode::NO_CONTENT);
+
+        // User posts in #room -> alpha MUST be woken.
+        client
+            .post(format!("{}/api/user/messages", base_url))
+            .bearer_auth("secret-user")
+            .json(&json!({"target": "#room", "payload": "user directive"}))
+            .send()
+            .await
+            .unwrap();
+        tokio::time::sleep(Duration::from_millis(160)).await;
+        let after_user_msg = client
+            .get(format!("{}/api/wake/wait?timeout=0", base_url))
+            .bearer_auth(&alpha_token)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(after_user_msg.status(), StatusCode::OK);
+        let user_wake_json: Value = after_user_msg.json().await.unwrap();
+        assert_eq!(user_wake_json["sender"], "human");
+    }
+
+    #[tokio::test]
+    async fn test_stale_pending_wake_cleared_after_read() {
+        let (base_url, _) = spawn_test_server(Some("secret-user".to_string()), None).await;
+        let client = Client::new();
+
+        client
+            .post(format!("{}/api/user/channels", base_url))
+            .bearer_auth("secret-user")
+            .json(&json!({"name": "#dev", "description": "Dev"}))
+            .send()
+            .await
+            .unwrap();
+        let agent: Value = client
+            .post(format!("{}/api/user/agents", base_url))
+            .bearer_auth("secret-user")
+            .json(&json!({"name": "reader_bot", "role": "Dev"}))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let token = agent["token"].as_str().unwrap().to_string();
+        client
+            .post(format!("{}/api/user/agents/reader_bot/channels", base_url))
+            .bearer_auth("secret-user")
+            .json(&json!({"channel": "#dev"}))
+            .send()
+            .await
+            .unwrap();
+
+        let _ = client
+            .get(format!("{}/api/wake/wait?timeout=0", base_url))
+            .bearer_auth(&token)
+            .send()
+            .await
+            .unwrap();
+
+        client
+            .post(format!("{}/api/user/messages", base_url))
+            .bearer_auth("secret-user")
+            .json(&json!({"target": "#dev", "payload": "queued while offline"}))
+            .send()
+            .await
+            .unwrap();
+        tokio::time::sleep(Duration::from_millis(160)).await;
+
+        // Reading messages acks them and must clear stale queued wake events.
+        let sub_text = client
+            .get(format!("{}/api/sub?wait=0&ack=true", base_url))
+            .bearer_auth(&token)
+            .send()
+            .await
+            .unwrap()
+            .text()
+            .await
+            .unwrap();
+        assert!(sub_text.contains("queued while offline"));
+
+        let wait_after_read = client
+            .get(format!("{}/api/wake/wait?timeout=0", base_url))
+            .bearer_auth(&token)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(wait_after_read.status(), StatusCode::NO_CONTENT);
+    }
+
+    #[tokio::test]
+    async fn test_auto_wake_debounce_coalesces_burst() {
+        let received_count = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let count_clone = received_count.clone();
+        let hook_router = Router::new().route(
+            "/hook",
+            post(move || {
+                let target_counter = count_clone.clone();
+                async move {
+                    target_counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    StatusCode::OK
+                }
+            }),
+        );
+        let hook_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let hook_address = hook_listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            axum::serve(hook_listener, hook_router).await.unwrap();
+        });
+        let hook_url = format!("http://{}/hook", hook_address);
+
+        let (base_url, _) = spawn_test_server(Some("secret-user".to_string()), None).await;
+        let client = Client::new();
+
+        client
+            .post(format!("{}/api/user/channels", base_url))
+            .bearer_auth("secret-user")
+            .json(&json!({"name": "#burst", "description": "Burst"}))
+            .send()
+            .await
+            .unwrap();
+        client
+            .post(format!("{}/api/user/agents", base_url))
+            .bearer_auth("secret-user")
+            .json(&json!({"name": "worker_burst", "role": "Dev"}))
+            .send()
+            .await
+            .unwrap();
+        client
+            .post(format!("{}/api/user/agents/worker_burst/channels", base_url))
+            .bearer_auth("secret-user")
+            .json(&json!({"channel": "#burst"}))
+            .send()
+            .await
+            .unwrap();
+        tokio::time::sleep(Duration::from_millis(160)).await;
+
+        client
+            .put(format!("{}/api/user/wake-config", base_url))
+            .bearer_auth("secret-user")
+            .json(&json!({"webhook_url": hook_url, "webhook_token": ""}))
+            .send()
+            .await
+            .unwrap();
+
+        // Send 2 rapid messages within debounce window -> coalesced to 1 wake webhook call.
+        client
+            .post(format!("{}/api/user/messages", base_url))
+            .bearer_auth("secret-user")
+            .json(&json!({"target": "#burst", "payload": "line 1"}))
+            .send()
+            .await
+            .unwrap();
+        client
+            .post(format!("{}/api/user/messages", base_url))
+            .bearer_auth("secret-user")
+            .json(&json!({"target": "#burst", "payload": "line 2"}))
+            .send()
+            .await
+            .unwrap();
+
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert_eq!(received_count.load(std::sync::atomic::Ordering::SeqCst), 1);
     }
 }

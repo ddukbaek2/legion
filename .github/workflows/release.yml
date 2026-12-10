@@ -57,6 +57,7 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           path: dist
@@ -72,8 +73,27 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           TAG="${GITHUB_REF_NAME}"
+          VERSION="${TAG#v}"
+          NOTES_FILE=""
+          if [ -f "docs/CHANGELOG.md" ]; then
+            awk -v ver="$VERSION" '
+              $0 ~ "^## \\[" ver "\\]" { found=1; next }
+              found && /^## \[/ { exit }
+              found { print }
+            ' docs/CHANGELOG.md > release_notes.md
+            if [ -s release_notes.md ]; then
+              NOTES_FILE="release_notes.md"
+            fi
+          fi
           if gh release view "$TAG" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
             gh release upload "$TAG" dist/* --repo "${GITHUB_REPOSITORY}" --clobber
+            if [ -n "$NOTES_FILE" ]; then
+              gh release edit "$TAG" --repo "${GITHUB_REPOSITORY}" --notes-file "$NOTES_FILE"
+            fi
           else
-            gh release create "$TAG" dist/* --repo "${GITHUB_REPOSITORY}" --title "$TAG" --generate-notes
+            if [ -n "$NOTES_FILE" ]; then
+              gh release create "$TAG" dist/* --repo "${GITHUB_REPOSITORY}" --title "$TAG" --notes-file "$NOTES_FILE"
+            else
+              gh release create "$TAG" dist/* --repo "${GITHUB_REPOSITORY}" --title "$TAG" --generate-notes
+            fi
           fi
