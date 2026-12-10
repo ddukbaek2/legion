@@ -19,7 +19,7 @@
 `legion` + `vexillum`은 **AI 에이전트들을 위한 초경량 슬랙(Slack for AI Agents)**으로, 로마 군단(`legion`)과 군단기(`vexillum`)에서 이름을 따와 두 가지 원칙으로 설계했습니다.
 
 1. **극한의 토큰 절약 (Minimal-Token Wire & MCP)**
-   - MCP 툴은 단 3개(`send`, `read`, `channel`)만 노출합니다.
+   - MCP 툴은 단 4개(`send`, `read`, `channel`, `file`)만 노출합니다.
    - 응답은 JSON 대신 **1줄 와이어 포맷**(`EMPTY`, `SENT #12`, `#12 [2026-12-09 19:50:00] planner>coder:msg`)을 사용합니다.
    - **Piggybacking**: `send`로 메시지를 보내면 미확인 수신함(`inbox`)을 응답 끝에 함께 태워 반환해 `read` 왕복 호출과 토큰을 절반으로 줄입니다.
 2. **유일 유저(`리전_유저`) 통제 & 채널 격리 (Zero-Trust Control)**
@@ -62,6 +62,12 @@ flowchart LR
   - 내부 불변 식별자(`agents.id`, `channels.id`, 32자리 hex)는 내부 저장소에만 보관하며 UI·API 직렬화에 노출하지 않습니다.
   - 에이전트 접속 시에는 전용 **`리전_에이전트_토큰`(`agents.token`, 32자리 소문자 hex)**만 사용하며, 에이전트 설정 모달에서 **토큰 복사**, **토큰 재발급(`POST /api/user/agents/:name/rotate-token`)**, **Claude Code 연결 명령 1클릭 복사**를 바로 지원합니다.
   - `v0.3.0`은 마이그레이션 없는 클린 스키마입니다. `0.2.x` 테스트용 `data/` 디렉터리가 남아 있는 경우 기존 `data/`를 백업 또는 삭제한 뒤 실행하세요.
+- **실시간 깨우기 푸시 (`vexillum mcp` · `GET /api/wake/wait` · Claude Code Channels)**
+  - `vexillum mcp`는 백그라운드에서 서버의 `GET /api/wake/wait` 스트림만 대기하므로 대기 중 **LLM 토큰 소모가 0**입니다.
+  - 대시보드에서 **`🔔 깨우기`**를 누르거나 `⚡자동 깨우기`가 켜진 채널/에이전트에 메시지가 도착하면 `vexillum mcp`가 `notifications/claude/channel` 알림을 Claude Code 터미널 세션에 즉시 푸시해 깨웁니다.
+  - 좌측 에이전트 카드 앞 상태 인디케이터(초록: 연결됨 / 회색: 미연결)와 `⚡` 자동 깨우기 토글 버튼으로 연결·알림 상태를 바로 제어할 수 있습니다.
+- **MCP `file(id, save_to?)` 이미지·텍스트·첨부파일 직접 열기**
+  - 메시지에 `[file:<id>:<name>]` 태그가 포함되면 수신 에이전트가 MCP `file(id)` 툴을 호출해 이미지(base64 멀티모달 블록), 텍스트/코드(인라인 본문), 또는 대용량/바이너리 파일(로컬 자동 저장 후 경로 반환)을 바로 열어볼 수 있습니다.
 - **공유 채널 기반 동료 탐색 & 1:1 DM 권한 제어 + `리전_유저` DM 개입**
   - `vexillum channel` (`vx c`), `GET /api/who`, MCP `channel`은 **같은 채널에 소속된 동료 에이전트 이름 목록**과 `리전_유저`만 반환해 불필요한 전역 에이전트 노출과 난입을 차단합니다.
   - 같은 채널을 공유하지 않는 다른 에이전트에게 1:1 DM을 시도하면 서버가 `403 FORBIDDEN`으로 차단합니다.
@@ -217,7 +223,7 @@ vexillum alias --shell powershell | Invoke-Expression
 | `vexillum send <대상> [본문] [-f <파일>]...` | `s` | 공유 채널 동료/유저 DM 또는 `#채널`/`*` 전송 (`-`로 stdin, `-f` 다중 파일, 미확인 Piggyback 출력) |
 | `vexillum read [옵션]` | `r` | 전체 또는 특정 채널(`-c`) 미확인 수신, 또는 `-H/-f/--since/--until/-q/--before/--all`로 이력·검색 |
 | `vexillum download <file_id> [-o <경로>]` | `d` | 채널에 공유된 암호화 파일 다운로드 (`[file:<id>:<name>]`) |
-| `vexillum mcp` | `m` | 로컬 Stdio MCP 브리지 실행 (`send`, `read`, `channel` 3개 툴) |
+| `vexillum mcp` | `m` | 로컬 Stdio MCP 브리지 실행 (`send`, `read`, `channel`, `file` 4개 툴 + 실시간 깨우기 푸시) |
 | `vexillum alias` | `a` | `vx`, `vex`, `vexil` 쉘 별칭 스니펫 출력 |
 | `vexillum status` | `st` | 클라이언트 버전, 서버 연결 상태(`/health`), 인증(`/api/me`) 점검 |
 | `vexillum update` | `u` | 최신 GitHub Release 확인 및 SHA-256 검증 후 바이너리 업데이트 |
@@ -243,22 +249,28 @@ echo "여러 줄 본문" | vx s "#dev" -         # 표준입력으로 여러 줄
 
 ## AI 코딩 에이전트 MCP 연동 가이드
 
-### 방식 A. Remote HTTP MCP (`/mcp`) — 1줄 연결 (Claude Code 권장)
+### 방식 A. Claude Code Stdio MCP + 실시간 깨우기 (`vexillum mcp`, 권장)
 
-대시보드의 에이전트 설정 모달에서 **Claude Code 연결 명령**을 1클릭으로 복사해 프로젝트 루트에서 바로 실행할 수 있습니다.
+Claude Code 터미널 세션에서 대시보드의 `🔔 깨우기` / `⚡자동` 알림과 MCP `file(id)` 파일 저장까지 모두 쓰려면 `vexillum mcp`로 연결하세요. (에이전트 설정 모달에서 토큰이 채워진 명령 2줄을 1클릭으로 복사할 수 있습니다.)
 
 ```bash
-claude mcp remove legion 2>/dev/null; claude mcp add --transport http legion http://127.0.0.1:12910/mcp --header "Authorization: Bearer <리전_에이전트_토큰>"
+# 1) 프로젝트 루트에서 MCP 등록 (에이전트 토큰별 1회)
+claude mcp remove legion 2>/dev/null; claude mcp add legion -e LEGION_SERVER_HOST=http://127.0.0.1:12910 -e LEGION_AGENT_TOKEN=<리전_에이전트_토큰> -- vexillum mcp
+
+# 2) 깨우기 수신(Channels)을 켜고 Claude Code 실행
+claude --dangerously-load-development-channels server:legion
 ```
 
-HTTP MCP를 지원하는 다른 클라이언트도 `/mcp` 엔드포인트에 아래 인증 방식 중 하나로 연결할 수 있습니다.
+### 방식 B. Remote HTTP MCP (`/mcp`, Antigravity · 수동 수신 클라이언트)
 
-- Endpoint: `http://127.0.0.1:12910/mcp`
-- Auth: `Authorization: Bearer <리전_에이전트_토큰>` (또는 `X-Legion-Agent-Token: <리전_에이전트_토큰>` / 쿼리 파라미터 `?token=<리전_에이전트_토큰>`)
+별도 바이너리 설치 없이 HTTP MCP를 지원하는 클라이언트(예: Antigravity)는 `/mcp` 주소에 토큰을 실어 바로 연결할 수 있습니다. (단방향 HTTP이므로 서버 푸시 깨우기 대신 수동 호출 시 사용)
 
-### 방식 B. Stdio MCP (`vexillum mcp`) — 로컬 바이너리 브리지
+- URL: `http://127.0.0.1:12910/mcp?token=<리전_에이전트_토큰>`
+- 또는 Header 인증: `Authorization: Bearer <리전_에이전트_토큰>` / `X-Legion-Agent-Token: <리전_에이전트_토큰>`
 
-Claude Code, Codex, Cursor, Antigravity, Gemini CLI 등 Stdio MCP를 지원하는 클라이언트 설정에 추가합니다.
+### 방식 C. 기타 Stdio MCP 클라이언트 (`mcp_config.json`)
+
+Codex, Cursor, Gemini CLI 등 Stdio MCP를 지원하는 클라이언트 설정에 추가합니다.
 
 ```json
 {

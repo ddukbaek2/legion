@@ -91,6 +91,8 @@ pub struct AgentInfo {
     pub wake_url: String,
     #[serde(default)]
     pub auto_wake: bool,
+    #[serde(default)]
+    pub wake_connected: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -421,6 +423,10 @@ impl Store {
             "UPDATE files SET uploader = ?1 WHERE uploader = ?2",
             params![trimmed_new_name, trimmed_current_name],
         )?;
+        transaction.execute(
+            "UPDATE files SET channel = ?1 WHERE channel = ?2",
+            params![trimmed_new_name, trimmed_current_name],
+        )?;
         transaction.commit()?;
         self.persist_locked(&connection)?;
 
@@ -555,6 +561,7 @@ impl Store {
             last_seen,
             wake_url,
             auto_wake: auto_wake_int != 0,
+            wake_connected: false,
         })
     }
 
@@ -648,6 +655,7 @@ impl Store {
                 last_seen,
                 wake_url,
                 auto_wake: auto_wake_int != 0,
+                wake_connected: false,
             });
         }
         Ok(agents)
@@ -3529,5 +3537,24 @@ pub(crate) mod tests {
         assert_eq!(charlie_dms.len(), 2);
         assert_eq!(charlie_dms[0].payload, "human intervention DM");
         assert_eq!(charlie_dms[1].payload, "agent reply to human");
+    }
+
+    #[test]
+    fn test_update_agent_rename_updates_dm_file_channel() {
+        let store = Store::open_memory().unwrap();
+        store.create_agent("old_agent", "Assistant").unwrap();
+        let file = store
+            .create_file("human", "old_agent", "screen.png", Some("image/png"), b"pngdata")
+            .unwrap();
+        assert_eq!(file.channel, "old_agent");
+
+        let renamed = store
+            .update_agent_with_wake("old_agent", "new_agent", "Assistant", None, None)
+            .unwrap();
+        assert_eq!(renamed.name, "new_agent");
+
+        let (loaded, bytes) = store.get_file_with_bytes(&file.id).unwrap();
+        assert_eq!(loaded.channel, "new_agent");
+        assert_eq!(bytes, b"pngdata");
     }
 }
