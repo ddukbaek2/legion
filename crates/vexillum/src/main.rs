@@ -1,4 +1,5 @@
 mod cli;
+mod connect;
 mod mcp;
 mod ops;
 
@@ -109,6 +110,25 @@ enum ClientCommands {
     #[command(visible_alias = "h")]
     Help {
         command: Option<String>,
+    },
+    /// Wait silently (zero LLM tokens) until a wake signal arrives from legion
+    #[command(visible_alias = "w")]
+    Wait {
+        /// Maximum seconds to wait (0 = wait indefinitely until woken)
+        #[arg(long, default_value_t = 0)]
+        timeout: u64,
+    },
+    /// Configure MCP and wake integration for an AI coding provider
+    #[command(visible_alias = "cn")]
+    Connect {
+        /// Provider name: claude, antigravity, gemini, cursor, or codex
+        provider: String,
+        /// Write to global user config instead of current workspace
+        #[arg(long, default_value_t = false)]
+        global: bool,
+        /// Target workspace directory (defaults to current working directory)
+        #[arg(long)]
+        dir: Option<String>,
     },
 }
 
@@ -250,6 +270,22 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 root_command.print_help()?;
                 println!();
             }
+        }
+        ClientCommands::Wait { timeout } => {
+            println!(
+                "{}",
+                connect::run_wait_loop(&client_config, timeout).await?
+            );
+        }
+        ClientCommands::Connect {
+            provider,
+            global,
+            dir,
+        } => {
+            println!(
+                "{}",
+                connect::run_connect(&client_config, &provider, global, dir.as_deref())?
+            );
         }
     }
 

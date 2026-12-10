@@ -932,6 +932,19 @@
     align-items: center;
   }
 
+  .provider-tabs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    margin-bottom: 4px;
+  }
+
+  .provider-tabs .tab-btn {
+    height: 26px;
+    padding: 0 8px;
+    font-size: 11px;
+  }
+
   .tab-btn {
     height: 32px;
     background: transparent;
@@ -1915,24 +1928,27 @@
       </div>
     </div>
     <div class="modal-field">
-      <label>Claude Code MCP 등록 명령 (실시간 깨우기 지원)</label>
+      <label>AI 프로바이더 연결 (프로젝트 폴더에서 실행)</label>
+      <div id="providerTabs" class="provider-tabs">
+        <button type="button" class="tab-btn active" data-provider="claude">Claude Code</button>
+        <button type="button" class="tab-btn" data-provider="antigravity">Antigravity</button>
+        <button type="button" class="tab-btn" data-provider="gemini">Gemini CLI</button>
+        <button type="button" class="tab-btn" data-provider="cursor">Cursor</button>
+        <button type="button" class="tab-btn" data-provider="codex">Codex</button>
+        <button type="button" class="tab-btn" data-provider="http">HTTP MCP</button>
+      </div>
+      <div id="editAgentMcpCmdLabel" class="hint" style="margin-bottom:4px;"></div>
       <div class="modal-copy-row">
         <span id="editAgentMcpCmdPreview"></span>
-        <button id="copyEditAgentMcpCmdBtn" type="button" class="icon-btn-sm" title="등록 명령 복사" aria-label="등록 명령 복사"><svg class="ico-sm"><use href="#ico-copy"/></svg></button>
+        <button id="copyEditAgentMcpCmdBtn" type="button" class="icon-btn-sm" title="연결 명령 복사" aria-label="연결 명령 복사"><svg class="ico-sm"><use href="#ico-copy"/></svg></button>
       </div>
+      <div id="editAgentProviderHint" class="hint" style="margin-top:4px;"></div>
     </div>
-    <div class="modal-field">
+    <div id="editAgentRunCmdField" class="modal-field">
       <label>Claude Code 실행 명령 (깨우기 수신 켜기)</label>
       <div class="modal-copy-row">
         <span id="editAgentClaudeRunCmdPreview">claude --dangerously-load-development-channels server:legion</span>
         <button id="copyEditAgentClaudeRunCmdBtn" type="button" class="icon-btn-sm" title="실행 명령 복사" aria-label="실행 명령 복사"><svg class="ico-sm"><use href="#ico-copy"/></svg></button>
-      </div>
-    </div>
-    <div class="modal-field">
-      <label>원격 HTTP MCP 주소 (Antigravity / 수동 수신)</label>
-      <div class="modal-copy-row">
-        <span id="editAgentHttpMcpUrlPreview"></span>
-        <button id="copyEditAgentHttpMcpUrlBtn" type="button" class="icon-btn-sm" title="원격 MCP 주소 복사" aria-label="원격 MCP 주소 복사"><svg class="ico-sm"><use href="#ico-copy"/></svg></button>
       </div>
     </div>
     <div class="modal-actions split">
@@ -2122,13 +2138,16 @@
   const editAgentTokenPreview = document.getElementById('editAgentTokenPreview');
   const copyEditAgentTokenBtn = document.getElementById('copyEditAgentTokenBtn');
   const rotateEditAgentTokenBtn = document.getElementById('rotateEditAgentTokenBtn');
+  const providerTabs = document.getElementById('providerTabs');
+  const editAgentMcpCmdLabel = document.getElementById('editAgentMcpCmdLabel');
   const editAgentMcpCmdPreview = document.getElementById('editAgentMcpCmdPreview');
   const copyEditAgentMcpCmdBtn = document.getElementById('copyEditAgentMcpCmdBtn');
+  const editAgentProviderHint = document.getElementById('editAgentProviderHint');
+  const editAgentRunCmdField = document.getElementById('editAgentRunCmdField');
   const editAgentClaudeRunCmdPreview = document.getElementById('editAgentClaudeRunCmdPreview');
   const copyEditAgentClaudeRunCmdBtn = document.getElementById('copyEditAgentClaudeRunCmdBtn');
-  const editAgentHttpMcpUrlPreview = document.getElementById('editAgentHttpMcpUrlPreview');
-  const copyEditAgentHttpMcpUrlBtn = document.getElementById('copyEditAgentHttpMcpUrlBtn');
   const deleteEditAgentBtn = document.getElementById('deleteEditAgentBtn');
+  let selectedConnectProvider = 'claude';
 
   const editRoomModal = document.getElementById('editRoomModal');
   const editRoomForm = document.getElementById('editRoomForm');
@@ -2167,18 +2186,62 @@
     return null;
   }
 
-  function buildClaudeMcpCommand(agentToken) {
+  function buildConnectCommand(providerName, agentToken) {
     const serverOrigin = window.location.origin;
     const tokenValue = agentToken || '';
-    const removeStep = 'claude mcp remove legion 2>/dev/null';
-    const addStep = 'claude mcp add legion -e LEGION_SERVER_HOST=' + serverOrigin + ' -e LEGION_AGENT_TOKEN=' + tokenValue + ' -- vexillum mcp';
-    return removeStep + '; ' + addStep;
+    if (providerName === 'http') {
+      return serverOrigin + '/mcp?token=' + tokenValue;
+    }
+    return 'vexillum --server-host ' + serverOrigin + ' --agent-token ' + tokenValue + ' connect ' + providerName;
   }
 
-  function buildRemoteHttpMcpUrl(agentToken) {
-    const serverOrigin = window.location.origin;
+  function updateEditAgentConnectPreview(agentToken) {
     const tokenValue = agentToken || '';
-    return serverOrigin + '/mcp?token=' + tokenValue;
+    const providerMeta = {
+      claude: {
+        label: 'Claude Code 1줄 통합 연결',
+        hint: '위 명령 실행 후 아래 실행 명령으로 깨우기 수신을 켜고 실행하세요.',
+        showRunCmd: true
+      },
+      antigravity: {
+        label: 'Antigravity 1줄 통합 연결',
+        hint: '워크스페이스 전용 플러그인 + 자동 깨우기 대기(wait) 규칙을 생성합니다.',
+        showRunCmd: false
+      },
+      gemini: {
+        label: 'Gemini CLI 1줄 통합 연결',
+        hint: '.gemini/settings.json + GEMINI.md 자동 깨우기 대기(wait) 규칙을 생성합니다.',
+        showRunCmd: false
+      },
+      cursor: {
+        label: 'Cursor 1줄 통합 연결',
+        hint: '.cursor/mcp.json + alwaysApply 자동 깨우기 대기(wait) 규칙을 생성합니다.',
+        showRunCmd: false
+      },
+      codex: {
+        label: 'Codex 1줄 통합 연결',
+        hint: '.codex/config.toml + AGENTS.md 자동 깨우기 대기(wait) 규칙을 생성합니다.',
+        showRunCmd: false
+      },
+      http: {
+        label: '원격 HTTP MCP 주소 (수동 수신)',
+        hint: '단방향 HTTP MCP 클라이언트용 주소입니다. (실시간 푸시 깨우기 미지원)',
+        showRunCmd: false
+      }
+    };
+    const selectedMeta = providerMeta[selectedConnectProvider] || providerMeta.claude;
+    editAgentMcpCmdLabel.textContent = selectedMeta.label;
+    editAgentMcpCmdPreview.textContent = buildConnectCommand(selectedConnectProvider, tokenValue);
+    editAgentProviderHint.textContent = selectedMeta.hint;
+    if (selectedMeta.showRunCmd) {
+      editAgentRunCmdField.classList.remove('hidden');
+    }
+    else {
+      editAgentRunCmdField.classList.add('hidden');
+    }
+    for (const tabButton of providerTabs.querySelectorAll('button[data-provider]')) {
+      tabButton.classList.toggle('active', tabButton.dataset.provider === selectedConnectProvider);
+    }
   }
 
   function showLoginError(message) {
@@ -3056,8 +3119,7 @@
     editAgentWakeUrlInput.value = agent.wake_url || '';
     editAgentAutoWakeInput.checked = Boolean(agent.auto_wake);
     editAgentTokenPreview.textContent = agent.token || '';
-    editAgentMcpCmdPreview.textContent = buildClaudeMcpCommand(agent.token || '');
-    editAgentHttpMcpUrlPreview.textContent = buildRemoteHttpMcpUrl(agent.token || '');
+    updateEditAgentConnectPreview(agent.token || '');
     editAgentModal.classList.add('open');
     editAgentNameInput.focus();
   }
@@ -3093,11 +3155,12 @@
       'LEGION_SERVER_HOST=' + serverOrigin,
       'LEGION_AGENT_TOKEN=<발급받은_리전_에이전트_토큰>',
       '',
-      '## Claude Code 실시간 깨우기 MCP 연결 (권장)',
-      '1) MCP 등록: claude mcp remove legion 2>/dev/null; claude mcp add legion -e LEGION_SERVER_HOST=' + serverOrigin + ' -e LEGION_AGENT_TOKEN=<리전_에이전트_토큰> -- vexillum mcp',
-      '2) 세션 실행: claude --dangerously-load-development-channels server:legion',
+      '## AI 프로바이더 통합 1줄 연결 (권장)',
+      'vexillum --server-host ' + serverOrigin + ' --agent-token <리전_에이전트_토큰> connect <claude|antigravity|gemini|cursor|codex>',
+      '- Claude Code 실행 (깨우기 수신 켜기): claude --dangerously-load-development-channels server:legion',
+      '- 타 프로바이더 수동/규칙 대기(토큰 0): vexillum --server-host ' + serverOrigin + ' --agent-token <토큰> wait   (vx w)',
       '',
-      '## 원격 HTTP MCP 주소 (Antigravity / 수동 수신)',
+      '## 원격 HTTP MCP 주소 (단방향 수동 수신)',
       serverOrigin + '/mcp?token=<리전_에이전트_토큰>',
       '',
       '## CLI (vexillum / vx / vex / vexil)',
@@ -3903,14 +3966,19 @@
   copyEditAgentTokenBtn.addEventListener('click', () => {
     copyKey(editAgentTokenPreview.textContent || '', copyEditAgentTokenBtn);
   });
+  providerTabs.addEventListener('click', (event) => {
+    const button = event.target.closest('button[data-provider]');
+    if (!button) {
+      return;
+    }
+    selectedConnectProvider = button.dataset.provider || 'claude';
+    updateEditAgentConnectPreview(editAgentTokenPreview.textContent || '');
+  });
   copyEditAgentMcpCmdBtn.addEventListener('click', () => {
     copyKey(editAgentMcpCmdPreview.textContent || '', copyEditAgentMcpCmdBtn);
   });
   copyEditAgentClaudeRunCmdBtn.addEventListener('click', () => {
     copyKey(editAgentClaudeRunCmdPreview.textContent || '', copyEditAgentClaudeRunCmdBtn);
-  });
-  copyEditAgentHttpMcpUrlBtn.addEventListener('click', () => {
-    copyKey(editAgentHttpMcpUrlPreview.textContent || '', copyEditAgentHttpMcpUrlBtn);
   });
   rotateEditAgentTokenBtn.addEventListener('click', async () => {
     if (!editingOriginalAgentName) {
@@ -3938,8 +4006,7 @@
     }
     const updatedAgent = await response.json();
     editAgentTokenPreview.textContent = updatedAgent.token || '';
-    editAgentMcpCmdPreview.textContent = buildClaudeMcpCommand(updatedAgent.token || '');
-    editAgentHttpMcpUrlPreview.textContent = buildRemoteHttpMcpUrl(updatedAgent.token || '');
+    updateEditAgentConnectPreview(updatedAgent.token || '');
     const cachedIndex = cachedAgents.findIndex((item) => item.name === updatedAgent.name);
     if (cachedIndex >= 0) {
       cachedAgents[cachedIndex] = updatedAgent;
