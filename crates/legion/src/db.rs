@@ -18,6 +18,8 @@ const DB_MAGIC: &[u8; 6] = b"LGNDB1";
 const FILE_MAGIC: &[u8; 6] = b"LGNAT1";
 const NONCE_LEN: usize = 12;
 pub const MAX_FILE_BYTES: usize = 25 * 1024 * 1024;
+pub const MAX_AVATAR_BYTES: usize = 5 * 1024 * 1024;
+pub const CURRENT_SCHEMA_VERSION: &str = env!("CARGO_PKG_VERSION");
 pub const SYSTEM_SENDER: &str = "system";
 pub const DEFAULT_UNREAD_LIMIT: usize = 50;
 const STREAM_BROADCAST: &str = "_broadcast";
@@ -29,6 +31,7 @@ pub enum StoreError {
     Validation(String),
     Forbidden(String),
     NotFound(String),
+    SchemaMismatch(String),
     Crypto(String),
     Io(std::io::Error),
     Sqlite(rusqlite::Error),
@@ -44,6 +47,9 @@ impl fmt::Display for StoreError {
                 write!(formatter, "{}", message)
             }
             StoreError::NotFound(message) => {
+                write!(formatter, "{}", message)
+            }
+            StoreError::SchemaMismatch(message) => {
                 write!(formatter, "{}", message)
             }
             StoreError::Crypto(message) => {
@@ -79,6 +85,7 @@ pub fn wake_mode_from_int(value: i64) -> String {
     match value {
         1 => "all".to_string(),
         2 => "user_only".to_string(),
+        3 => "speakers".to_string(),
         _ => "off".to_string(),
     }
 }
@@ -89,6 +96,7 @@ pub fn parse_wake_mode_int(mode: &str) -> Option<i64> {
         "off" | "none" | "0" => Some(0),
         "all" | "on" | "1" => Some(1),
         "user_only" | "user" | "human" | "2" => Some(2),
+        "speakers" | "speaker" | "3" => Some(3),
         _ => None,
     }
 }
@@ -100,6 +108,32 @@ pub struct AgentInfo {
     pub name: String,
     pub token: String,
     pub role: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub ai_type: String,
+    #[serde(default)]
+    pub provider: String,
+    #[serde(default)]
+    pub model: String,
+    #[serde(default)]
+    pub effort: String,
+    #[serde(default)]
+    pub device_info: String,
+    #[serde(default)]
+    pub memo: String,
+    #[serde(default)]
+    pub has_avatar: bool,
+    #[serde(default)]
+    pub avatar_updated_at: String,
+    #[serde(default)]
+    pub created_at: String,
+    #[serde(default)]
+    pub sent_count: i64,
+    #[serde(default)]
+    pub last_recv_at: String,
+    #[serde(default)]
+    pub user_dm_unread: i64,
     pub channels: Vec<String>,
     #[serde(default)]
     pub channel_unread: HashMap<String, i64>,
@@ -113,6 +147,32 @@ pub struct AgentInfo {
     pub wake_mode: String,
     #[serde(default)]
     pub wake_connected: bool,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct AgentUpdateFields<'a> {
+    pub new_name: Option<&'a str>,
+    pub role: Option<&'a str>,
+    pub description: Option<&'a str>,
+    pub ai_type: Option<&'a str>,
+    pub provider: Option<&'a str>,
+    pub model: Option<&'a str>,
+    pub effort: Option<&'a str>,
+    pub device_info: Option<&'a str>,
+    pub memo: Option<&'a str>,
+    pub wake_url: Option<&'a str>,
+    pub wake_mode: Option<i64>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct ChannelUpdateFields<'a> {
+    pub new_name: Option<&'a str>,
+    pub description: Option<&'a str>,
+    pub wake_mode: Option<i64>,
+    pub system_prompt: Option<&'a str>,
+    pub speakers: Option<&'a [String]>,
+    pub max_messages: Option<i64>,
+    pub reset_message_limit: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -147,11 +207,21 @@ pub struct ChannelInfo {
     #[serde(default)]
     pub members: Vec<String>,
     #[serde(default)]
+    pub speakers: Vec<String>,
+    #[serde(default)]
     pub auto_wake: bool,
     #[serde(default)]
     pub wake_mode: String,
     #[serde(default)]
     pub system_prompt: String,
+    #[serde(default)]
+    pub max_messages: i64,
+    #[serde(default)]
+    pub current_messages: i64,
+    #[serde(default)]
+    pub total_messages: i64,
+    #[serde(default)]
+    pub limit_reached: bool,
     #[serde(default)]
     pub created_at: String,
 }
@@ -177,6 +247,7 @@ pub struct WakeConfig {
 struct PersistenceConfig {
     db_path: PathBuf,
     files_dir: PathBuf,
+    avatars_dir: PathBuf,
     key: [u8; 32],
 }
 
@@ -186,6 +257,7 @@ pub struct Store {
     segments: Arc<SegmentStore>,
     persistence: Option<PersistenceConfig>,
     memory_files: Arc<Mutex<HashMap<String, Vec<u8>>>>,
+    memory_avatars: Arc<Mutex<HashMap<String, (String, Vec<u8>)>>>,
 }
 
 impl Store {
@@ -199,6 +271,7 @@ impl Store {
             segments: Arc::new(SegmentStore::open_memory()),
             persistence: None,
             memory_files: Arc::new(Mutex::new(HashMap::new())),
+            memory_avatars: Arc::new(Mutex::new(HashMap::new())),
         })
     }
 
@@ -221,12 +294,14 @@ impl Store {
         };
         let db_file_path = data_path.join("legion.db");
         let files_dir = data_path.join("files");
+        let avatars_dir = data_path.join("avatars");
         let channels_dir = data_path.join("channels");
 
         let key = load_or_create_key(&key_file_path)?;
         let persistence = PersistenceConfig {
             db_path: db_file_path.clone(),
             files_dir,
+            avatars_dir,
             key,
         };
 
@@ -249,7 +324,7 @@ impl Store {
                 connection.deserialize(DatabaseName::Main, owned_data, false)?;
             }
             connection.execute_batch("PRAGMA foreign_keys = ON;")?;
-            Self::ensure_schema(&connection)?;
+            Self::verify_existing_schema(&connection, &data_path)?;
         }
         else {
             connection.execute_batch("PRAGMA foreign_keys = ON;")?;
@@ -257,7 +332,7 @@ impl Store {
             save_locked(&connection, &persistence)?;
         }
 
-        // Open channel segment logs only after the index DB key is verified above.
+        // Open channel segment logs only after the index DB key and schema version are verified.
         let segments = SegmentStore::open_disk(channels_dir, key, max_segment_bytes)?;
 
         Ok(Self {
@@ -265,7 +340,64 @@ impl Store {
             segments: Arc::new(segments),
             persistence: Some(persistence),
             memory_files: Arc::new(Mutex::new(HashMap::new())),
+            memory_avatars: Arc::new(Mutex::new(HashMap::new())),
         })
+    }
+
+    fn verify_existing_schema(connection: &Connection, data_path: &Path) -> StoreResult<()> {
+        let has_settings: bool = connection
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'settings'",
+                [],
+                |row| row.get::<_, i64>(0),
+            )
+            .map(|count| count > 0)?;
+
+        let found_version = if has_settings {
+            connection
+                .query_row(
+                    "SELECT value FROM settings WHERE key = 'schema_version'",
+                    [],
+                    |row| row.get::<_, String>(0),
+                )
+                .ok()
+        }
+        else {
+            None
+        };
+
+        let columns_present = if found_version.as_deref() == Some(CURRENT_SCHEMA_VERSION) {
+            let mut agent_stmt = connection.prepare("PRAGMA table_info(\"agents\")")?;
+            let agent_cols: Vec<String> = agent_stmt
+                .query_map([], |row| row.get(1))?
+                .collect::<rusqlite::Result<Vec<String>>>()?;
+            let mut channel_stmt = connection.prepare("PRAGMA table_info(\"channels\")")?;
+            let channel_cols: Vec<String> = channel_stmt
+                .query_map([], |row| row.get(1))?
+                .collect::<rusqlite::Result<Vec<String>>>()?;
+            let mut member_stmt = connection.prepare("PRAGMA table_info(\"channel_members\")")?;
+            let member_cols: Vec<String> = member_stmt
+                .query_map([], |row| row.get(1))?
+                .collect::<rusqlite::Result<Vec<String>>>()?;
+            agent_cols.iter().any(|c| c == "ai_type")
+                && channel_cols.iter().any(|c| c == "max_messages")
+                && member_cols.iter().any(|c| c == "can_wake")
+        }
+        else {
+            false
+        };
+
+        if !columns_present {
+            let detected_label = found_version.unwrap_or_else(|| "<=0.3.3 (unversioned)".to_string());
+            return Err(StoreError::SchemaMismatch(format!(
+                "DB 스키마 버전이 서버 버전(v{})과 일치하지 않습니다 (감지됨: {}). 서버를 시작하기 전에 마이그레이터를 실행하세요: recension --data-dir {}",
+                CURRENT_SCHEMA_VERSION,
+                detected_label,
+                data_path.display()
+            )));
+        }
+
+        Ok(())
     }
 
     fn ensure_schema(connection: &Connection) -> rusqlite::Result<()> {
@@ -275,6 +407,17 @@ impl Store {
                  name TEXT NOT NULL UNIQUE,
                  token TEXT NOT NULL UNIQUE,
                  role TEXT NOT NULL DEFAULT '',
+                 description TEXT NOT NULL DEFAULT '',
+                 ai_type TEXT NOT NULL DEFAULT '',
+                 provider TEXT NOT NULL DEFAULT '',
+                 model TEXT NOT NULL DEFAULT '',
+                 effort TEXT NOT NULL DEFAULT '',
+                 device_info TEXT NOT NULL DEFAULT '',
+                 memo TEXT NOT NULL DEFAULT '',
+                 avatar_updated_at TEXT NOT NULL DEFAULT '',
+                 created_at TEXT NOT NULL DEFAULT '',
+                 sent_count INTEGER NOT NULL DEFAULT 0,
+                 last_recv_at TEXT NOT NULL DEFAULT '',
                  last_read_id INTEGER NOT NULL DEFAULT 0,
                  last_seen TEXT NOT NULL,
                  wake_url TEXT NOT NULL DEFAULT '',
@@ -286,12 +429,15 @@ impl Store {
                  description TEXT NOT NULL DEFAULT '',
                  system_prompt TEXT NOT NULL DEFAULT '',
                  auto_wake INTEGER NOT NULL DEFAULT 0,
+                 max_messages INTEGER NOT NULL DEFAULT 0,
+                 limit_baseline_count INTEGER NOT NULL DEFAULT 0,
                  created_at TEXT NOT NULL
              );
              CREATE TABLE IF NOT EXISTS channel_members (
                  channel_id TEXT NOT NULL,
                  agent_id TEXT NOT NULL,
                  last_read_id INTEGER NOT NULL DEFAULT 0,
+                 can_wake INTEGER NOT NULL DEFAULT 0,
                  PRIMARY KEY (channel_id, agent_id),
                  FOREIGN KEY (channel_id) REFERENCES channels(id) ON DELETE CASCADE,
                  FOREIGN KEY (agent_id) REFERENCES agents(id) ON DELETE CASCADE
@@ -313,6 +459,10 @@ impl Store {
              CREATE INDEX IF NOT EXISTS idx_files_message_id ON files(message_id);
              CREATE INDEX IF NOT EXISTS idx_files_channel ON files(channel);",
         )?;
+        connection.execute(
+            "INSERT OR REPLACE INTO settings (key, value) VALUES ('schema_version', ?1)",
+            params![CURRENT_SCHEMA_VERSION],
+        )?;
         Ok(())
     }
 
@@ -323,7 +473,24 @@ impl Store {
         Ok(())
     }
 
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn create_agent(&self, raw_name: &str, role: &str) -> StoreResult<AgentInfo> {
+        self.create_agent_full(raw_name, role, None, None, None, None, None, None, None)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn create_agent_full(
+        &self,
+        raw_name: &str,
+        role: &str,
+        description: Option<&str>,
+        ai_type: Option<&str>,
+        provider: Option<&str>,
+        model: Option<&str>,
+        effort: Option<&str>,
+        device_info: Option<&str>,
+        memo: Option<&str>,
+    ) -> StoreResult<AgentInfo> {
         let trimmed_name = raw_name.trim();
         if trimmed_name.is_empty() {
             return Err(StoreError::Validation(
@@ -342,10 +509,27 @@ impl Store {
         let agent_token = generate_agent_token();
 
         connection.execute(
-            "INSERT INTO agents (id, name, token, role, last_read_id, last_seen)
-             VALUES (?1, ?2, ?3, ?4, 0, ?5)
+            "INSERT INTO agents (
+                 id, name, token, role, description, ai_type, provider, model, effort,
+                 device_info, memo, avatar_updated_at, created_at, sent_count, last_recv_at,
+                 last_read_id, last_seen
+             )
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, '', ?12, 0, '', 0, ?12)
              ON CONFLICT(name) DO UPDATE SET role = excluded.role, last_seen = excluded.last_seen",
-            params![agent_id, trimmed_name, agent_token, role.trim(), now],
+            params![
+                agent_id,
+                trimmed_name,
+                agent_token,
+                role.trim(),
+                description.unwrap_or("").trim(),
+                ai_type.unwrap_or("").trim(),
+                provider.unwrap_or("").trim(),
+                model.unwrap_or("").trim(),
+                effort.unwrap_or("").trim(),
+                device_info.unwrap_or("").trim(),
+                memo.unwrap_or("").trim(),
+                now
+            ],
         )?;
         self.persist_locked(&connection)?;
 
@@ -388,6 +572,7 @@ impl Store {
         )
     }
 
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn update_agent_with_wake_mode(
         &self,
         current_name: &str,
@@ -396,20 +581,24 @@ impl Store {
         new_wake_url: Option<&str>,
         new_wake_mode: Option<i64>,
     ) -> StoreResult<AgentInfo> {
-        let trimmed_current_name = current_name.trim();
-        let trimmed_new_name = new_raw_name.trim();
-        let trimmed_role = new_role.trim();
-        if trimmed_new_name.is_empty() {
-            return Err(StoreError::Validation(
-                "agent name cannot be empty".to_string(),
-            ));
-        }
-        if trimmed_new_name.eq_ignore_ascii_case(SYSTEM_SENDER) {
-            return Err(StoreError::Validation(
-                "agent name 'system' is reserved".to_string(),
-            ));
-        }
+        self.update_agent_full(
+            current_name,
+            AgentUpdateFields {
+                new_name: Some(new_raw_name),
+                role: Some(new_role),
+                wake_url: new_wake_url,
+                wake_mode: new_wake_mode,
+                ..AgentUpdateFields::default()
+            },
+        )
+    }
 
+    pub fn update_agent_full(
+        &self,
+        current_name: &str,
+        fields: AgentUpdateFields<'_>,
+    ) -> StoreResult<AgentInfo> {
+        let trimmed_current_name = current_name.trim();
         let mut connection = self.connection.lock().unwrap();
         let existing = match self.get_agent_locked(&connection, trimmed_current_name) {
             Ok(agent) => agent,
@@ -421,18 +610,79 @@ impl Store {
             }
         };
 
-        let resolved_wake_url = match new_wake_url {
-            Some(url_value) => url_value.trim().to_string(),
-            None => existing.wake_url.clone(),
+        let trimmed_new_name = match fields.new_name {
+            Some(raw) => {
+                let trimmed = raw.trim();
+                if trimmed.is_empty() {
+                    return Err(StoreError::Validation(
+                        "agent name cannot be empty".to_string(),
+                    ));
+                }
+                if trimmed.eq_ignore_ascii_case(SYSTEM_SENDER) {
+                    return Err(StoreError::Validation(
+                        "agent name 'system' is reserved".to_string(),
+                    ));
+                }
+                trimmed.to_string()
+            }
+            None => existing.name.clone(),
         };
+
+        let resolved_role = fields.role.map(|v| v.trim().to_string()).unwrap_or(existing.role);
+        let resolved_desc = fields
+            .description
+            .map(|v| v.trim().to_string())
+            .unwrap_or(existing.description);
+        let resolved_ai_type = fields
+            .ai_type
+            .map(|v| v.trim().to_string())
+            .unwrap_or(existing.ai_type);
+        let resolved_provider = fields
+            .provider
+            .map(|v| v.trim().to_string())
+            .unwrap_or(existing.provider);
+        let resolved_model = fields
+            .model
+            .map(|v| v.trim().to_string())
+            .unwrap_or(existing.model);
+        let resolved_effort = fields
+            .effort
+            .map(|v| v.trim().to_string())
+            .unwrap_or(existing.effort);
+        let resolved_device = fields
+            .device_info
+            .map(|v| v.trim().to_string())
+            .unwrap_or(existing.device_info);
+        let resolved_memo = fields.memo.map(|v| v.trim().to_string()).unwrap_or(existing.memo);
+        let resolved_wake_url = fields
+            .wake_url
+            .map(|v| v.trim().to_string())
+            .unwrap_or(existing.wake_url);
         let existing_mode_int = parse_wake_mode_int(&existing.wake_mode).unwrap_or(0);
-        let auto_wake_int: i64 = new_wake_mode.unwrap_or(existing_mode_int).clamp(0, 2);
+        let auto_wake_int: i64 = fields.wake_mode.unwrap_or(existing_mode_int).clamp(0, 3);
 
         if trimmed_new_name == trimmed_current_name {
             let now = Utc::now().to_rfc3339();
             connection.execute(
-                "UPDATE agents SET role = ?1, last_seen = ?2, wake_url = ?3, auto_wake = ?4 WHERE id = ?5",
-                params![trimmed_role, now, resolved_wake_url, auto_wake_int, existing.id],
+                "UPDATE agents
+                 SET role = ?1, description = ?2, ai_type = ?3, provider = ?4,
+                     model = ?5, effort = ?6, device_info = ?7, memo = ?8,
+                     last_seen = ?9, wake_url = ?10, auto_wake = ?11
+                 WHERE id = ?12",
+                params![
+                    resolved_role,
+                    resolved_desc,
+                    resolved_ai_type,
+                    resolved_provider,
+                    resolved_model,
+                    resolved_effort,
+                    resolved_device,
+                    resolved_memo,
+                    now,
+                    resolved_wake_url,
+                    auto_wake_int,
+                    existing.id
+                ],
             )?;
             self.persist_locked(&connection)?;
             return self.get_agent_locked(&connection, trimmed_current_name);
@@ -453,10 +703,21 @@ impl Store {
 
         let transaction = connection.transaction()?;
         transaction.execute(
-            "UPDATE agents SET name = ?1, role = ?2, wake_url = ?3, auto_wake = ?4 WHERE id = ?5",
+            "UPDATE agents
+             SET name = ?1, role = ?2, description = ?3, ai_type = ?4, provider = ?5,
+                 model = ?6, effort = ?7, device_info = ?8, memo = ?9,
+                 wake_url = ?10, auto_wake = ?11
+             WHERE id = ?12",
             params![
                 trimmed_new_name,
-                trimmed_role,
+                resolved_role,
+                resolved_desc,
+                resolved_ai_type,
+                resolved_provider,
+                resolved_model,
+                resolved_effort,
+                resolved_device,
+                resolved_memo,
                 resolved_wake_url,
                 auto_wake_int,
                 existing.id
@@ -473,7 +734,131 @@ impl Store {
         transaction.commit()?;
         self.persist_locked(&connection)?;
 
-        self.get_agent_locked(&connection, trimmed_new_name)
+        self.get_agent_locked(&connection, &trimmed_new_name)
+    }
+
+    pub fn save_agent_avatar(
+        &self,
+        agent_name: &str,
+        mime_type: &str,
+        bytes: &[u8],
+    ) -> StoreResult<AgentInfo> {
+        if bytes.is_empty() {
+            return Err(StoreError::Validation("avatar image cannot be empty".to_string()));
+        }
+        if bytes.len() > MAX_AVATAR_BYTES {
+            return Err(StoreError::Validation(
+                "avatar image exceeds 5 MB limit".to_string(),
+            ));
+        }
+        let cleaned_mime = mime_type
+            .split(';')
+            .next()
+            .unwrap_or("image/png")
+            .trim()
+            .to_ascii_lowercase();
+        let resolved_mime = if cleaned_mime.starts_with("image/") {
+            cleaned_mime
+        }
+        else {
+            "image/png".to_string()
+        };
+
+        let connection = self.connection.lock().unwrap();
+        let existing = match self.get_agent_locked(&connection, agent_name.trim()) {
+            Ok(agent) => agent,
+            Err(StoreError::Sqlite(rusqlite::Error::QueryReturnedNoRows)) => {
+                return Err(StoreError::NotFound("agent not found".to_string()));
+            }
+            Err(error) => return Err(error),
+        };
+
+        if let Some(persistence) = &self.persistence {
+            save_encrypted_file(&persistence.avatars_dir, &persistence.key, &existing.id, bytes)?;
+        }
+        else {
+            let mut memory_map = self.memory_avatars.lock().unwrap();
+            memory_map.insert(existing.id.clone(), (resolved_mime.clone(), bytes.to_vec()));
+        }
+
+        let now = Utc::now().to_rfc3339();
+        let mime_key = format!("avatar_mime:{}", existing.id);
+        connection.execute(
+            "INSERT INTO settings (key, value) VALUES (?1, ?2)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            params![mime_key, resolved_mime],
+        )?;
+        connection.execute(
+            "UPDATE agents SET avatar_updated_at = ?1 WHERE id = ?2",
+            params![now, existing.id],
+        )?;
+        self.persist_locked(&connection)?;
+        self.get_agent_locked(&connection, &existing.name)
+    }
+
+    pub fn get_agent_avatar(&self, agent_name: &str) -> StoreResult<(String, Vec<u8>)> {
+        let connection = self.connection.lock().unwrap();
+        let existing = match self.get_agent_locked(&connection, agent_name.trim()) {
+            Ok(agent) => agent,
+            Err(StoreError::Sqlite(rusqlite::Error::QueryReturnedNoRows)) => {
+                return Err(StoreError::NotFound("agent not found".to_string()));
+            }
+            Err(error) => return Err(error),
+        };
+        if !existing.has_avatar {
+            return Err(StoreError::NotFound("agent avatar not found".to_string()));
+        }
+        let mime_key = format!("avatar_mime:{}", existing.id);
+        let mime_type: String = connection
+            .query_row(
+                "SELECT value FROM settings WHERE key = ?1",
+                params![mime_key],
+                |row| row.get(0),
+            )
+            .unwrap_or_else(|_| "image/png".to_string());
+
+        let bytes = if let Some(persistence) = &self.persistence {
+            load_encrypted_file(&persistence.avatars_dir, &persistence.key, &existing.id)?
+        }
+        else {
+            let memory_map = self.memory_avatars.lock().unwrap();
+            memory_map
+                .get(&existing.id)
+                .map(|(_, data)| data.clone())
+                .ok_or_else(|| StoreError::NotFound("agent avatar payload missing".to_string()))?
+        };
+        Ok((mime_type, bytes))
+    }
+
+    pub fn delete_agent_avatar(&self, agent_name: &str) -> StoreResult<AgentInfo> {
+        let connection = self.connection.lock().unwrap();
+        let existing = match self.get_agent_locked(&connection, agent_name.trim()) {
+            Ok(agent) => agent,
+            Err(StoreError::Sqlite(rusqlite::Error::QueryReturnedNoRows)) => {
+                return Err(StoreError::NotFound("agent not found".to_string()));
+            }
+            Err(error) => return Err(error),
+        };
+        let mime_key = format!("avatar_mime:{}", existing.id);
+        connection.execute("DELETE FROM settings WHERE key = ?1", params![mime_key])?;
+        connection.execute(
+            "UPDATE agents SET avatar_updated_at = '' WHERE id = ?1",
+            params![existing.id],
+        )?;
+        self.persist_locked(&connection)?;
+
+        if let Some(persistence) = &self.persistence {
+            let avatar_path = persistence.avatars_dir.join(&existing.id);
+            if avatar_path.exists() {
+                let _ = fs::remove_file(avatar_path);
+            }
+        }
+        else {
+            let mut memory_map = self.memory_avatars.lock().unwrap();
+            memory_map.remove(&existing.id);
+        }
+
+        self.get_agent_locked(&connection, &existing.name)
     }
 
     pub fn rotate_agent_token(&self, agent_name: &str) -> StoreResult<AgentInfo> {
@@ -499,6 +884,7 @@ impl Store {
 
     pub fn delete_agent(&self, agent_name: &str) -> StoreResult<()> {
         let connection = self.connection.lock().unwrap();
+        let removed_id = self.agent_id_locked(&connection, agent_name.trim())?;
         let affected = connection.execute(
             "DELETE FROM agents WHERE name = ?1",
             params![agent_name.trim()],
@@ -506,7 +892,30 @@ impl Store {
         if affected == 0 {
             return Err(StoreError::NotFound("agent not found".to_string()));
         }
+        if let Some(ref agent_id) = removed_id {
+            let _ = connection.execute(
+                "DELETE FROM settings WHERE key IN (?1, ?2)",
+                params![
+                    format!("avatar_mime:{}", agent_id),
+                    format!("user_dm_read:{}", agent_id)
+                ],
+            );
+        }
         self.persist_locked(&connection)?;
+        drop(connection);
+
+        if let Some(agent_id) = removed_id {
+            if let Some(persistence) = &self.persistence {
+                let avatar_path = persistence.avatars_dir.join(&agent_id);
+                if avatar_path.exists() {
+                    let _ = fs::remove_file(avatar_path);
+                }
+            }
+            else {
+                let mut memory_map = self.memory_avatars.lock().unwrap();
+                memory_map.remove(&agent_id);
+            }
+        }
         Ok(())
     }
 
@@ -561,43 +970,153 @@ impl Store {
         Ok(found)
     }
 
+    fn get_user_name_locked(&self, connection: &Connection) -> String {
+        let stored: Option<String> = connection
+            .query_row(
+                "SELECT value FROM settings WHERE key = 'user_name'",
+                [],
+                |row| row.get(0),
+            )
+            .ok();
+        match stored {
+            Some(value) if !value.trim().is_empty() => value,
+            _ => "human".to_string(),
+        }
+    }
+
+    fn user_dm_unread_map_locked(&self, connection: &Connection) -> StoreResult<HashMap<String, i64>> {
+        let user_name = self.get_user_name_locked(connection);
+        let mut agent_name_by_id: HashMap<String, String> = HashMap::new();
+        {
+            let mut stmt = connection.prepare("SELECT id, name FROM agents")?;
+            let rows = stmt.query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)))?;
+            for row in rows {
+                let (id, name) = row?;
+                agent_name_by_id.insert(id, name);
+            }
+        }
+        let mut agent_id_by_name: HashMap<String, String> = HashMap::new();
+        for (id, name) in &agent_name_by_id {
+            agent_id_by_name.insert(name.clone(), id.clone());
+        }
+
+        let mut cursors: HashMap<String, i64> = HashMap::new();
+        {
+            let mut stmt = connection.prepare(
+                "SELECT key, value FROM settings WHERE key LIKE 'user_dm_read:%'",
+            )?;
+            let rows = stmt.query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)))?;
+            for row in rows {
+                let (key, val) = row?;
+                if let Some(agent_id) = key.strip_prefix("user_dm_read:") {
+                    if let Ok(parsed) = val.parse::<i64>() {
+                        cursors.insert(agent_id.to_string(), parsed);
+                    }
+                }
+            }
+        }
+
+        let dm_messages = self.segments.read_stream_all(STREAM_DM)?;
+        let mut counts: HashMap<String, i64> = HashMap::new();
+        for message in dm_messages {
+            if message.target_id.is_some() || !message.target.eq_ignore_ascii_case(&user_name) {
+                continue;
+            }
+            let sender_id = message
+                .sender_id
+                .as_deref()
+                .filter(|id| agent_name_by_id.contains_key(*id))
+                .map(str::to_string)
+                .or_else(|| agent_id_by_name.get(&message.sender).cloned());
+            if let Some(agent_id) = sender_id {
+                let cursor = cursors.get(&agent_id).copied().unwrap_or(0);
+                if message.id > cursor {
+                    *counts.entry(agent_id).or_insert(0) += 1;
+                }
+            }
+        }
+        Ok(counts)
+    }
+
     fn get_agent_locked(
         &self,
         connection: &Connection,
         agent_name: &str,
     ) -> StoreResult<AgentInfo> {
-        let (agent_id, resolved_name, token, role, last_read_id, last_seen, wake_url, auto_wake_int): (
-            String,
-            String,
-            String,
-            String,
-            i64,
-            String,
-            String,
-            i64,
-        ) = connection.query_row(
-            "SELECT id, name, token, role, last_read_id, last_seen, wake_url, auto_wake FROM agents WHERE name = ?1",
+        let row_data = connection.query_row(
+            "SELECT id, name, token, role, description, ai_type, provider, model, effort,
+                    device_info, memo, avatar_updated_at, created_at, sent_count, last_recv_at,
+                    last_read_id, last_seen, wake_url, auto_wake
+             FROM agents WHERE name = ?1",
             params![agent_name],
             |row| {
                 Ok((
-                    row.get(0)?,
-                    row.get(1)?,
-                    row.get(2)?,
-                    row.get(3)?,
-                    row.get(4)?,
-                    row.get(5)?,
-                    row.get(6)?,
-                    row.get(7)?,
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, String>(3)?,
+                    row.get::<_, String>(4)?,
+                    row.get::<_, String>(5)?,
+                    row.get::<_, String>(6)?,
+                    row.get::<_, String>(7)?,
+                    row.get::<_, String>(8)?,
+                    row.get::<_, String>(9)?,
+                    row.get::<_, String>(10)?,
+                    row.get::<_, String>(11)?,
+                    row.get::<_, String>(12)?,
+                    row.get::<_, i64>(13)?,
+                    row.get::<_, String>(14)?,
+                    row.get::<_, i64>(15)?,
+                    row.get::<_, String>(16)?,
+                    row.get::<_, String>(17)?,
+                    row.get::<_, i64>(18)?,
                 ))
             },
         )?;
+        let (
+            agent_id,
+            resolved_name,
+            token,
+            role,
+            description,
+            ai_type,
+            provider,
+            model,
+            effort,
+            device_info,
+            memo,
+            avatar_updated_at,
+            created_at,
+            sent_count,
+            last_recv_at,
+            last_read_id,
+            last_seen,
+            wake_url,
+            auto_wake_int,
+        ) = row_data;
         let channels = self.agent_channels_locked(connection, &agent_id)?;
         let channel_unread = self.channel_unread_map_locked(connection, &agent_id, &resolved_name)?;
+        let dm_unread_map = self.user_dm_unread_map_locked(connection)?;
+        let user_dm_unread = dm_unread_map.get(&agent_id).copied().unwrap_or(0);
+        let has_avatar = !avatar_updated_at.trim().is_empty();
         Ok(AgentInfo {
             id: agent_id,
             name: resolved_name,
             token,
             role,
+            description,
+            ai_type,
+            provider,
+            model,
+            effort,
+            device_info,
+            memo,
+            has_avatar,
+            avatar_updated_at,
+            created_at,
+            sent_count,
+            last_recv_at,
+            user_dm_unread,
             channels,
             channel_unread,
             last_read_id,
@@ -668,8 +1187,12 @@ impl Store {
     }
 
     fn list_agents_locked(&self, connection: &Connection) -> StoreResult<Vec<AgentInfo>> {
+        let dm_unread_map = self.user_dm_unread_map_locked(connection)?;
         let mut statement = connection.prepare(
-            "SELECT id, name, token, role, last_read_id, last_seen, wake_url, auto_wake FROM agents ORDER BY name ASC",
+            "SELECT id, name, token, role, description, ai_type, provider, model, effort,
+                    device_info, memo, avatar_updated_at, created_at, sent_count, last_recv_at,
+                    last_read_id, last_seen, wake_url, auto_wake
+             FROM agents ORDER BY name ASC",
         )?;
         let rows = statement.query_map([], |row| {
             Ok((
@@ -677,22 +1200,68 @@ impl Store {
                 row.get::<_, String>(1)?,
                 row.get::<_, String>(2)?,
                 row.get::<_, String>(3)?,
-                row.get::<_, i64>(4)?,
+                row.get::<_, String>(4)?,
                 row.get::<_, String>(5)?,
                 row.get::<_, String>(6)?,
-                row.get::<_, i64>(7)?,
+                row.get::<_, String>(7)?,
+                row.get::<_, String>(8)?,
+                row.get::<_, String>(9)?,
+                row.get::<_, String>(10)?,
+                row.get::<_, String>(11)?,
+                row.get::<_, String>(12)?,
+                row.get::<_, i64>(13)?,
+                row.get::<_, String>(14)?,
+                row.get::<_, i64>(15)?,
+                row.get::<_, String>(16)?,
+                row.get::<_, String>(17)?,
+                row.get::<_, i64>(18)?,
             ))
         })?;
         let mut agents = Vec::new();
         for row_result in rows {
-            let (id, name, token, role, last_read_id, last_seen, wake_url, auto_wake_int) = row_result?;
+            let (
+                id,
+                name,
+                token,
+                role,
+                description,
+                ai_type,
+                provider,
+                model,
+                effort,
+                device_info,
+                memo,
+                avatar_updated_at,
+                created_at,
+                sent_count,
+                last_recv_at,
+                last_read_id,
+                last_seen,
+                wake_url,
+                auto_wake_int,
+            ) = row_result?;
             let channels = self.agent_channels_locked(connection, &id)?;
             let channel_unread = self.channel_unread_map_locked(connection, &id, &name)?;
+            let user_dm_unread = dm_unread_map.get(&id).copied().unwrap_or(0);
+            let has_avatar = !avatar_updated_at.trim().is_empty();
             agents.push(AgentInfo {
                 id,
                 name,
                 token,
                 role,
+                description,
+                ai_type,
+                provider,
+                model,
+                effort,
+                device_info,
+                memo,
+                has_avatar,
+                avatar_updated_at,
+                created_at,
+                sent_count,
+                last_recv_at,
+                user_dm_unread,
                 channels,
                 channel_unread,
                 last_read_id,
@@ -833,6 +1402,23 @@ impl Store {
         wake_mode: Option<i64>,
         system_prompt: Option<&str>,
     ) -> StoreResult<ChannelInfo> {
+        self.update_channel_full(
+            id_or_name,
+            ChannelUpdateFields {
+                new_name,
+                description,
+                wake_mode,
+                system_prompt,
+                ..ChannelUpdateFields::default()
+            },
+        )
+    }
+
+    pub fn update_channel_full(
+        &self,
+        id_or_name: &str,
+        fields: ChannelUpdateFields<'_>,
+    ) -> StoreResult<ChannelInfo> {
         let mut connection = self.connection.lock().unwrap();
         let Some((_, current_name)) = self.resolve_channel_locked(&connection, id_or_name)? else {
             return Err(StoreError::NotFound("channel not found".to_string()));
@@ -847,7 +1433,7 @@ impl Store {
             }
         };
 
-        let target_name = match new_name {
+        let target_name = match fields.new_name {
             Some(raw_new) => {
                 let Some(normalized) = normalize_channel(raw_new) else {
                     return Err(StoreError::Validation(
@@ -859,15 +1445,32 @@ impl Store {
             None => existing.name.clone(),
         };
 
-        let resolved_description = match description {
+        let resolved_description = match fields.description {
             Some(value) => value.trim().to_string(),
             None => existing.description.clone(),
         };
         let existing_mode_int = parse_wake_mode_int(&existing.wake_mode).unwrap_or(1);
-        let auto_wake_int: i64 = wake_mode.unwrap_or(existing_mode_int).clamp(0, 2);
-        let resolved_prompt = match system_prompt {
+        let auto_wake_int: i64 = fields.wake_mode.unwrap_or(existing_mode_int).clamp(0, 3);
+        let resolved_prompt = match fields.system_prompt {
             Some(value) => value.trim().to_string(),
             None => existing.system_prompt.clone(),
+        };
+        let resolved_max_messages = fields
+            .max_messages
+            .unwrap_or(existing.max_messages)
+            .max(0);
+        let existing_baseline: i64 = connection
+            .query_row(
+                "SELECT limit_baseline_count FROM channels WHERE id = ?1",
+                params![existing.id],
+                |row| row.get(0),
+            )
+            .unwrap_or(0);
+        let resolved_baseline = if fields.reset_message_limit == Some(true) {
+            self.segments.stream_conversation_count(&existing.id)
+        }
+        else {
+            existing_baseline
         };
 
         if target_name != current_name {
@@ -886,12 +1489,17 @@ impl Store {
 
             let transaction = connection.transaction()?;
             transaction.execute(
-                "UPDATE channels SET name = ?1, description = ?2, auto_wake = ?3, system_prompt = ?4 WHERE id = ?5",
+                "UPDATE channels
+                 SET name = ?1, description = ?2, auto_wake = ?3, system_prompt = ?4,
+                     max_messages = ?5, limit_baseline_count = ?6
+                 WHERE id = ?7",
                 params![
                     target_name,
                     resolved_description,
                     auto_wake_int,
                     resolved_prompt,
+                    resolved_max_messages,
+                    resolved_baseline,
                     existing.id
                 ],
             )?;
@@ -918,13 +1526,128 @@ impl Store {
         }
         else {
             connection.execute(
-                "UPDATE channels SET description = ?1, auto_wake = ?2, system_prompt = ?3 WHERE id = ?4",
-                params![resolved_description, auto_wake_int, resolved_prompt, existing.id],
+                "UPDATE channels
+                 SET description = ?1, auto_wake = ?2, system_prompt = ?3,
+                     max_messages = ?4, limit_baseline_count = ?5
+                 WHERE id = ?6",
+                params![
+                    resolved_description,
+                    auto_wake_int,
+                    resolved_prompt,
+                    resolved_max_messages,
+                    resolved_baseline,
+                    existing.id
+                ],
             )?;
+        }
+
+        if let Some(speaker_names) = fields.speakers {
+            self.set_channel_speakers_locked(&connection, &existing.id, speaker_names)?;
         }
 
         self.persist_locked(&connection)?;
         Ok(self.get_channel_locked(&connection, &target_name)?)
+    }
+
+    fn set_channel_speakers_locked(
+        &self,
+        connection: &Connection,
+        channel_id: &str,
+        speaker_names: &[String],
+    ) -> StoreResult<()> {
+        connection.execute(
+            "UPDATE channel_members SET can_wake = 0 WHERE channel_id = ?1",
+            params![channel_id],
+        )?;
+        for raw_name in speaker_names {
+            let trimmed = raw_name.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            if let Some(agent_id) = self.agent_id_locked(connection, trimmed)? {
+                connection.execute(
+                    "UPDATE channel_members SET can_wake = 1 WHERE channel_id = ?1 AND agent_id = ?2",
+                    params![channel_id, agent_id],
+                )?;
+            }
+        }
+        Ok(())
+    }
+
+    pub fn set_channel_speakers(
+        &self,
+        channel_id_or_name: &str,
+        speaker_names: &[String],
+    ) -> StoreResult<ChannelInfo> {
+        let connection = self.connection.lock().unwrap();
+        let Some((channel_id, channel_name)) =
+            self.resolve_channel_locked(&connection, channel_id_or_name)?
+        else {
+            return Err(StoreError::NotFound("channel not found".to_string()));
+        };
+        self.set_channel_speakers_locked(&connection, &channel_id, speaker_names)?;
+        self.persist_locked(&connection)?;
+        Ok(self.get_channel_locked(&connection, &channel_name)?)
+    }
+
+    pub fn set_channel_member_speaker(
+        &self,
+        channel_id_or_name: &str,
+        agent_name: &str,
+        can_wake: bool,
+    ) -> StoreResult<ChannelInfo> {
+        let connection = self.connection.lock().unwrap();
+        let Some((channel_id, channel_name)) =
+            self.resolve_channel_locked(&connection, channel_id_or_name)?
+        else {
+            return Err(StoreError::NotFound("channel not found".to_string()));
+        };
+        let Some(agent_id) = self.agent_id_locked(&connection, agent_name.trim())? else {
+            return Err(StoreError::NotFound("agent not found".to_string()));
+        };
+        let flag = if can_wake { 1 } else { 0 };
+        let updated = connection.execute(
+            "UPDATE channel_members SET can_wake = ?1 WHERE channel_id = ?2 AND agent_id = ?3",
+            params![flag, channel_id, agent_id],
+        )?;
+        if updated == 0 {
+            return Err(StoreError::Validation(
+                "agent is not a member of this channel".to_string(),
+            ));
+        }
+        self.persist_locked(&connection)?;
+        Ok(self.get_channel_locked(&connection, &channel_name)?)
+    }
+
+    pub fn check_channel_agent_send_limit(
+        &self,
+        target: &str,
+    ) -> StoreResult<Option<(String, i64, i64)>> {
+        let connection = self.connection.lock().unwrap();
+        let Some((channel_id, channel_name)) = self.resolve_channel_locked(&connection, target.trim())? else {
+            return Ok(None);
+        };
+        let (max_messages, baseline): (i64, i64) = connection.query_row(
+            "SELECT max_messages, limit_baseline_count FROM channels WHERE id = ?1",
+            params![channel_id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )?;
+        if max_messages <= 0 {
+            return Ok(None);
+        }
+        let total = self.segments.stream_conversation_count(&channel_id);
+        let current = (total - baseline).max(0);
+        if current >= max_messages {
+            return Ok(Some((channel_name, current, max_messages)));
+        }
+        Ok(None)
+    }
+
+    pub fn is_channel_limit_reached(&self, channel_name: &str) -> bool {
+        self.check_channel_agent_send_limit(channel_name)
+            .ok()
+            .flatten()
+            .is_some()
     }
 
     pub fn delete_channel(&self, id_or_name: &str) -> StoreResult<()> {
@@ -965,35 +1688,67 @@ impl Store {
     }
 
     fn get_channel_locked(&self, connection: &Connection, name: &str) -> rusqlite::Result<ChannelInfo> {
-        let (channel_id, channel_name, description, auto_wake_int, system_prompt, created_at): (
-            String,
-            String,
-            String,
-            i64,
-            String,
-            String,
-        ) = connection.query_row(
-            "SELECT id, name, description, auto_wake, system_prompt, created_at FROM channels WHERE name = ?1",
+        let (
+            channel_id,
+            channel_name,
+            description,
+            auto_wake_int,
+            system_prompt,
+            max_messages,
+            limit_baseline_count,
+            created_at,
+        ): (String, String, String, i64, String, i64, i64, String) = connection.query_row(
+            "SELECT id, name, description, auto_wake, system_prompt, max_messages, limit_baseline_count, created_at
+             FROM channels WHERE name = ?1",
             params![name],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?, row.get(5)?)),
+            |row| {
+                Ok((
+                    row.get(0)?,
+                    row.get(1)?,
+                    row.get(2)?,
+                    row.get(3)?,
+                    row.get(4)?,
+                    row.get(5)?,
+                    row.get(6)?,
+                    row.get(7)?,
+                ))
+            },
         )?;
         let mut statement = connection.prepare(
-            "SELECT a.name
+            "SELECT a.name, cm.can_wake
              FROM channel_members cm
              JOIN agents a ON a.id = cm.agent_id
              WHERE cm.channel_id = ?1
              ORDER BY a.name ASC",
         )?;
-        let members: rusqlite::Result<Vec<String>> =
-            statement.query_map(params![channel_id], |row| row.get(0))?.collect();
+        let member_rows = statement.query_map(params![channel_id], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
+        })?;
+        let mut members = Vec::new();
+        let mut speakers = Vec::new();
+        for row_res in member_rows {
+            let (member_name, can_wake) = row_res?;
+            if can_wake != 0 {
+                speakers.push(member_name.clone());
+            }
+            members.push(member_name);
+        }
+        let total_messages = self.segments.stream_conversation_count(&channel_id);
+        let current_messages = (total_messages - limit_baseline_count).max(0);
+        let limit_reached = max_messages > 0 && current_messages >= max_messages;
         Ok(ChannelInfo {
             id: channel_id,
             name: channel_name,
             description,
-            members: members?,
+            members,
+            speakers,
             auto_wake: auto_wake_int != 0,
             wake_mode: wake_mode_from_int(auto_wake_int),
             system_prompt,
+            max_messages,
+            current_messages,
+            total_messages,
+            limit_reached,
             created_at,
         })
     }
@@ -1132,6 +1887,7 @@ impl Store {
         self.get_agent_by_name(&current.name)
     }
 
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn insert_message(
         &self,
         sender: &str,
@@ -1215,15 +1971,16 @@ impl Store {
             StoredMessage {
                 id: 0,
                 sender: trimmed_sender.to_string(),
-                sender_id,
+                sender_id: sender_id.clone(),
                 target: resolved_target.clone(),
-                target_id,
+                target_id: target_id.clone(),
                 payload: payload.to_string(),
-                created_at: now,
+                created_at: now.clone(),
                 file_ids: normalized_file_ids.clone(),
             },
         )?;
 
+        let mut db_dirty = false;
         if !normalized_file_ids.is_empty() {
             let channel_value = normalize_channel_or_target(&resolved_target);
             for file_id in &normalized_file_ids {
@@ -1232,6 +1989,51 @@ impl Store {
                     params![stored.id, channel_value, file_id],
                 )?;
             }
+            db_dirty = true;
+        }
+
+        if let Some(ref sid) = sender_id {
+            connection.execute(
+                "UPDATE agents SET sent_count = sent_count + 1 WHERE id = ?1",
+                params![sid],
+            )?;
+            db_dirty = true;
+        }
+
+        if trimmed_sender != SYSTEM_SENDER {
+            let sender_exclude = sender_id.as_deref().unwrap_or("");
+            if stream_key == STREAM_DM {
+                if let Some(ref tid) = target_id {
+                    if tid != sender_exclude {
+                        connection.execute(
+                            "UPDATE agents SET last_recv_at = ?1 WHERE id = ?2",
+                            params![now, tid],
+                        )?;
+                        db_dirty = true;
+                    }
+                }
+            }
+            else if stream_key == STREAM_BROADCAST {
+                connection.execute(
+                    "UPDATE agents SET last_recv_at = ?1
+                     WHERE id IN (SELECT DISTINCT agent_id FROM channel_members)
+                       AND id != ?2",
+                    params![now, sender_exclude],
+                )?;
+                db_dirty = true;
+            }
+            else if stream_key != STREAM_MISC {
+                connection.execute(
+                    "UPDATE agents SET last_recv_at = ?1
+                     WHERE id IN (SELECT agent_id FROM channel_members WHERE channel_id = ?2)
+                       AND id != ?3",
+                    params![now, stream_key, sender_exclude],
+                )?;
+                db_dirty = true;
+            }
+        }
+
+        if db_dirty {
             self.persist_locked(&connection)?;
         }
 
@@ -1659,7 +2461,7 @@ impl Store {
                 return Err(error);
             }
         };
-        let clamped_limit = limit.clamp(1, 500);
+        let clamped_limit = limit.clamp(1, 50_000);
         let dm_messages = self.segments.read_stream_all(STREAM_DM)?;
         let mut matched: Vec<StoredMessage> = dm_messages
             .into_iter()
@@ -1686,13 +2488,187 @@ impl Store {
         else {
             return Err(StoreError::NotFound("channel not found".to_string()));
         };
-        let clamped_limit = limit.clamp(1, 500);
+        let clamped_limit = limit.clamp(1, 50_000);
         let mut channel_messages = self.segments.read_stream_all(&channel_id)?;
         if channel_messages.len() > clamped_limit {
             let drain_count = channel_messages.len() - clamped_limit;
             channel_messages.drain(0..drain_count);
         }
         self.hydrate_messages_locked(&connection, channel_messages)
+    }
+
+    pub fn list_all_messages(&self, limit: usize) -> StoreResult<Vec<MessageRecord>> {
+        let clamped_limit = limit.clamp(1, 50_000);
+        let mut combined = Vec::new();
+        for stream_key in self.segments.stream_keys() {
+            combined.extend(self.segments.read_stream_all(&stream_key)?);
+        }
+        combined.sort_by_key(|message| message.id);
+        if combined.len() > clamped_limit {
+            let drain_count = combined.len() - clamped_limit;
+            combined.drain(0..drain_count);
+        }
+        let connection = self.connection.lock().unwrap();
+        self.hydrate_messages_locked(&connection, combined)
+    }
+
+    fn collect_user_inbox_stored(&self, user_name: &str) -> StoreResult<Vec<StoredMessage>> {
+        let mut matched: Vec<StoredMessage> = Vec::new();
+        for stream_key in self.segments.stream_keys() {
+            let items = self.segments.read_stream_all(&stream_key)?;
+            for message in items {
+                if stream_key == STREAM_DM {
+                    let to_user =
+                        message.target_id.is_none() && message.target.eq_ignore_ascii_case(user_name);
+                    let from_user =
+                        message.sender_id.is_none() && message.sender.eq_ignore_ascii_case(user_name);
+                    if to_user || from_user {
+                        matched.push(message);
+                    }
+                }
+                else if message.sender != SYSTEM_SENDER
+                    && !message.sender.eq_ignore_ascii_case(user_name)
+                    && payload_mentions_user(&message.payload, user_name)
+                {
+                    matched.push(message);
+                }
+            }
+        }
+        matched.sort_by_key(|message| message.id);
+        Ok(matched)
+    }
+
+    pub fn list_user_inbox_messages(&self, limit: usize) -> StoreResult<Vec<MessageRecord>> {
+        let connection = self.connection.lock().unwrap();
+        let user_name = self.get_user_name_locked(&connection);
+        let mut matched = self.collect_user_inbox_stored(&user_name)?;
+        let clamped_limit = limit.clamp(1, 50_000);
+        if matched.len() > clamped_limit {
+            let drain_count = matched.len() - clamped_limit;
+            matched.drain(0..drain_count);
+        }
+        self.hydrate_messages_locked(&connection, matched)
+    }
+
+    pub fn count_user_inbox_unread(&self) -> StoreResult<i64> {
+        let connection = self.connection.lock().unwrap();
+        let user_name = self.get_user_name_locked(&connection);
+        let cursor: i64 = connection
+            .query_row(
+                "SELECT value FROM settings WHERE key = 'user_inbox_last_read_id'",
+                [],
+                |row| row.get::<_, String>(0),
+            )
+            .ok()
+            .and_then(|v| v.parse::<i64>().ok())
+            .unwrap_or(0);
+        let items = self.collect_user_inbox_stored(&user_name)?;
+        let count = items
+            .into_iter()
+            .filter(|msg| {
+                msg.id > cursor
+                    && msg.sender != SYSTEM_SENDER
+                    && !msg.sender.eq_ignore_ascii_case(&user_name)
+            })
+            .count() as i64;
+        Ok(count)
+    }
+
+    pub fn ack_user_inbox(&self) -> StoreResult<i64> {
+        let connection = self.connection.lock().unwrap();
+        let user_name = self.get_user_name_locked(&connection);
+        let max_id = self
+            .collect_user_inbox_stored(&user_name)?
+            .into_iter()
+            .map(|msg| msg.id)
+            .max()
+            .unwrap_or(0);
+        if max_id > 0 {
+            connection.execute(
+                "INSERT INTO settings (key, value) VALUES ('user_inbox_last_read_id', ?1)
+                 ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                params![max_id.to_string()],
+            )?;
+            self.persist_locked(&connection)?;
+        }
+        Ok(max_id)
+    }
+
+    pub fn ack_user_dm_for_agent(&self, agent_name: &str) -> StoreResult<i64> {
+        let connection = self.connection.lock().unwrap();
+        let agent = match self.get_agent_locked(&connection, agent_name.trim()) {
+            Ok(found) => found,
+            Err(StoreError::Sqlite(rusqlite::Error::QueryReturnedNoRows)) => {
+                return Err(StoreError::NotFound("agent not found".to_string()));
+            }
+            Err(error) => return Err(error),
+        };
+        let user_name = self.get_user_name_locked(&connection);
+        let dm_messages = self.segments.read_stream_all(STREAM_DM)?;
+        let max_id = dm_messages
+            .into_iter()
+            .filter(|msg| {
+                msg.target_id.is_none()
+                    && msg.target.eq_ignore_ascii_case(&user_name)
+                    && is_message_from_agent(msg, &agent.id, &agent.name)
+            })
+            .map(|msg| msg.id)
+            .max()
+            .unwrap_or(0);
+        if max_id > 0 {
+            let key = format!("user_dm_read:{}", agent.id);
+            connection.execute(
+                "INSERT INTO settings (key, value) VALUES (?1, ?2)
+                 ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                params![key, max_id.to_string()],
+            )?;
+            self.persist_locked(&connection)?;
+        }
+        Ok(max_id)
+    }
+
+    pub fn get_legion_info(&self) -> StoreResult<(String, String)> {
+        let connection = self.connection.lock().unwrap();
+        let name: String = connection
+            .query_row(
+                "SELECT value FROM settings WHERE key = 'legion_name'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap_or_default();
+        let description: String = connection
+            .query_row(
+                "SELECT value FROM settings WHERE key = 'legion_description'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap_or_default();
+        Ok((name, description))
+    }
+
+    pub fn set_legion_info(
+        &self,
+        legion_name: Option<&str>,
+        legion_description: Option<&str>,
+    ) -> StoreResult<(String, String)> {
+        let connection = self.connection.lock().unwrap();
+        if let Some(name) = legion_name {
+            connection.execute(
+                "INSERT INTO settings (key, value) VALUES ('legion_name', ?1)
+                 ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                params![name.trim()],
+            )?;
+        }
+        if let Some(desc) = legion_description {
+            connection.execute(
+                "INSERT INTO settings (key, value) VALUES ('legion_description', ?1)
+                 ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                params![desc.trim()],
+            )?;
+        }
+        self.persist_locked(&connection)?;
+        drop(connection);
+        self.get_legion_info()
     }
 
     pub fn create_file(
@@ -2023,6 +2999,68 @@ impl Store {
         Ok(())
     }
 
+    pub fn icons_dir(&self) -> Option<PathBuf> {
+        self.persistence
+            .as_ref()
+            .and_then(|p| p.db_path.parent().map(|dir| dir.join("icons")))
+    }
+
+    pub fn probe_schema_version_on_disk(
+        data_dir: &str,
+        key_path: Option<&str>,
+    ) -> StoreResult<Option<String>> {
+        let data_path = PathBuf::from(data_dir);
+        let db_file_path = data_path.join("legion.db");
+        if !db_file_path.exists() {
+            return Ok(None);
+        }
+        let key_file_path = match key_path.map(str::trim).filter(|value| !value.is_empty()) {
+            Some(custom_path) => PathBuf::from(custom_path),
+            None => data_path.join("legion.key"),
+        };
+        if !key_file_path.exists() {
+            return Ok(Some("encrypted (key missing)".to_string()));
+        }
+        let key = decode_hex_key(fs::read_to_string(&key_file_path)?.trim())?;
+        let encrypted_bytes = fs::read(&db_file_path)?;
+        let plaintext = decrypt_database_bytes(&key, &encrypted_bytes)?;
+        let mut connection = Connection::open_in_memory()?;
+        if !plaintext.is_empty() {
+            let byte_length = plaintext.len();
+            let raw_pointer = unsafe { ffi::sqlite3_malloc64(byte_length as u64) } as *mut u8;
+            let Some(non_null_pointer) = NonNull::new(raw_pointer) else {
+                return Err(StoreError::Crypto(
+                    "failed to allocate sqlite memory buffer".to_string(),
+                ));
+            };
+            unsafe {
+                std::ptr::copy_nonoverlapping(plaintext.as_ptr(), raw_pointer, byte_length);
+            }
+            let owned_data = unsafe { OwnedData::from_raw_nonnull(non_null_pointer, byte_length) };
+            connection.deserialize(DatabaseName::Main, owned_data, false)?;
+        }
+        let has_settings: bool = connection
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'settings'",
+                [],
+                |row| row.get::<_, i64>(0),
+            )
+            .map(|c| c > 0)?;
+        if !has_settings {
+            return Ok(Some("<=0.3.3 (unversioned)".to_string()));
+        }
+        let version: Option<String> = connection
+            .query_row(
+                "SELECT value FROM settings WHERE key = 'schema_version'",
+                [],
+                |row| row.get(0),
+            )
+            .ok();
+        Ok(Some(
+            version.unwrap_or_else(|| "<=0.3.3 (unversioned)".to_string()),
+        ))
+    }
+
     pub fn reset_user_password_random(&self) -> StoreResult<String> {
         let random_nonce = Aes256Gcm::generate_nonce(&mut OsRng);
         let hex_suffix = bytes_to_hex(random_nonce.as_slice());
@@ -2036,6 +3074,40 @@ impl Store {
         self.persist_locked(&connection)?;
         Ok(temporary_password)
     }
+}
+
+fn payload_mentions_user(payload: &str, user_name: &str) -> bool {
+    let lower_payload = payload.to_lowercase();
+    let targets = [user_name.to_lowercase(), "human".to_string()];
+    for name_lower in targets {
+        if name_lower.is_empty() {
+            continue;
+        }
+        let needle = format!("@{}", name_lower);
+        let mut search_from = 0usize;
+        while let Some(rel_idx) = lower_payload[search_from..].find(&needle) {
+            let start_idx = search_from + rel_idx;
+            let prev_ok = if start_idx == 0 {
+                true
+            }
+            else {
+                lower_payload[..start_idx]
+                    .chars()
+                    .next_back()
+                    .map_or(true, |ch| !ch.is_alphanumeric() && ch != '_')
+            };
+            let end_idx = start_idx + needle.len();
+            let next_ok = lower_payload[end_idx..]
+                .chars()
+                .next()
+                .map_or(true, |ch| !ch.is_alphanumeric() && ch != '_');
+            if prev_ok && next_ok {
+                return true;
+            }
+            search_from = start_idx + needle.len();
+        }
+    }
+    false
 }
 
 fn is_message_from_agent(message: &StoredMessage, agent_id: &str, agent_name: &str) -> bool {
@@ -3654,5 +4726,174 @@ pub(crate) mod tests {
 
         let resolved_agent = store.resolve_by_token(&agent.token).unwrap().unwrap();
         assert_eq!(resolved_agent.wake_mode, "user_only");
+    }
+
+    fn temp_data_dir(label: &str) -> PathBuf {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!(
+            "legion_{}_{}_{}",
+            label,
+            std::process::id(),
+            nanos
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn test_schema_mismatch_rejects_gen4_db_without_modifying_disk() {
+        let data_dir = temp_data_dir("schema_gate");
+        let key_path = data_dir.join("legion.key");
+        let key = load_or_create_key(&key_path).unwrap();
+
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "CREATE TABLE agents (
+                 id TEXT PRIMARY KEY,
+                 name TEXT NOT NULL UNIQUE,
+                 token TEXT NOT NULL UNIQUE,
+                 role TEXT NOT NULL DEFAULT '',
+                 last_read_id INTEGER NOT NULL DEFAULT 0,
+                 last_seen TEXT NOT NULL,
+                 wake_url TEXT NOT NULL DEFAULT '',
+                 auto_wake INTEGER NOT NULL DEFAULT 0
+             );
+             CREATE TABLE channels (
+                 id TEXT PRIMARY KEY,
+                 name TEXT NOT NULL UNIQUE,
+                 description TEXT NOT NULL DEFAULT '',
+                 system_prompt TEXT NOT NULL DEFAULT '',
+                 auto_wake INTEGER NOT NULL DEFAULT 0,
+                 created_at TEXT NOT NULL
+             );
+             CREATE TABLE channel_members (
+                 channel_id TEXT NOT NULL,
+                 agent_id TEXT NOT NULL,
+                 last_read_id INTEGER NOT NULL DEFAULT 0,
+                 PRIMARY KEY (channel_id, agent_id)
+             );
+             CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+             CREATE TABLE files (
+                 id TEXT PRIMARY KEY,
+                 name TEXT NOT NULL,
+                 mime_type TEXT NOT NULL,
+                 size_bytes INTEGER NOT NULL,
+                 uploader TEXT NOT NULL,
+                 channel TEXT NOT NULL DEFAULT '',
+                 message_id INTEGER,
+                 created_at TEXT NOT NULL
+             );",
+        )
+        .unwrap();
+
+        let persistence = PersistenceConfig {
+            db_path: data_dir.join("legion.db"),
+            files_dir: data_dir.join("files"),
+            avatars_dir: data_dir.join("avatars"),
+            key,
+        };
+        save_locked(&conn, &persistence).unwrap();
+        let bytes_before = fs::read(&persistence.db_path).unwrap();
+
+        let err = Store::open_encrypted(data_dir.to_str().unwrap(), None)
+            .err()
+            .expect("expected schema mismatch");
+        assert!(matches!(err, StoreError::SchemaMismatch(_)));
+        let bytes_after = fs::read(&persistence.db_path).unwrap();
+        assert_eq!(bytes_before, bytes_after);
+
+        let _ = fs::remove_dir_all(&data_dir);
+    }
+
+    #[test]
+    fn test_channel_rename_preserves_system_messages_and_prompt_after_reopen() {
+        let data_dir = temp_data_dir("rename_persist");
+        let data_str = data_dir.to_str().unwrap().to_string();
+        {
+            let store = Store::open_encrypted(&data_str, None).unwrap();
+            store.create_agent("alpha", "Dev").unwrap();
+            store.create_channel("#old_chan", "Old").unwrap();
+            store
+                .update_channel_with_wake_mode("#old_chan", None, None, Some(1), Some("Rule 1"))
+                .unwrap();
+            store.assign_agent_channel("#old_chan", "alpha").unwrap();
+            store
+                .update_channel_with_wake_mode("#old_chan", Some("#new_chan"), None, None, None)
+                .unwrap();
+        }
+        {
+            let reopened = Store::open_encrypted(&data_str, None).unwrap();
+            let ch_logs = reopened.list_channel_messages("#new_chan", 50).unwrap();
+            assert!(ch_logs.iter().any(|m| m.sender == "system" && m.payload == "alpha joined" && m.target == "#new_chan"));
+            assert!(ch_logs.iter().any(|m| m.sender == "system" && m.payload == "renamed #old_chan -> #new_chan" && m.target == "#new_chan"));
+            let prompts = reopened.channel_system_prompts().unwrap();
+            assert_eq!(prompts.get("#new_chan").map(String::as_str), Some("Rule 1"));
+        }
+        let _ = fs::remove_dir_all(&data_dir);
+    }
+
+    #[test]
+    fn test_agent_metadata_avatar_stats_and_user_inbox() {
+        let store = Store::open_memory().unwrap();
+        let created = store
+            .create_agent_full(
+                "architect",
+                "Lead",
+                Some("System architect"),
+                Some("ClaudeCode-macOS"),
+                Some("claude"),
+                Some("claude-opus-5-5"),
+                Some("high"),
+                Some("MacBook Pro M4"),
+                Some("Primary planner"),
+            )
+            .unwrap();
+        assert_eq!(created.ai_type, "ClaudeCode-macOS");
+        assert_eq!(created.provider, "claude");
+        assert_eq!(created.model, "claude-opus-5-5");
+        assert_eq!(created.effort, "high");
+        assert_eq!(created.device_info, "MacBook Pro M4");
+        assert_eq!(created.memo, "Primary planner");
+        assert!(!created.created_at.is_empty());
+        assert!(!created.has_avatar);
+
+        let with_avatar = store
+            .save_agent_avatar("architect", "image/png", b"png-bytes")
+            .unwrap();
+        assert!(with_avatar.has_avatar);
+        let (mime, bytes) = store.get_agent_avatar("architect").unwrap();
+        assert_eq!(mime, "image/png");
+        assert_eq!(bytes, b"png-bytes");
+
+        store.create_agent("worker", "Dev").unwrap();
+        store.create_channel("#dev", "Dev").unwrap();
+        store.assign_agent_channel("#dev", "architect").unwrap();
+        store.assign_agent_channel("#dev", "worker").unwrap();
+
+        store.insert_message("architect", "#dev", "hello @human check this").unwrap();
+        store.insert_message("architect", "human", "direct report").unwrap();
+
+        let arch_after = store.get_agent_by_name("architect").unwrap();
+        assert_eq!(arch_after.sent_count, 2);
+        assert_eq!(arch_after.user_dm_unread, 1);
+
+        let worker_after = store.get_agent_by_name("worker").unwrap();
+        assert!(!worker_after.last_recv_at.is_empty());
+
+        let inbox = store.list_user_inbox_messages(50).unwrap();
+        assert_eq!(inbox.len(), 2);
+        assert_eq!(store.count_user_inbox_unread().unwrap(), 2);
+        store.ack_user_inbox().unwrap();
+        assert_eq!(store.count_user_inbox_unread().unwrap(), 0);
+        store.ack_user_dm_for_agent("architect").unwrap();
+        assert_eq!(store.get_agent_by_name("architect").unwrap().user_dm_unread, 0);
+
+        let cleared = store.delete_agent_avatar("architect").unwrap();
+        assert!(!cleared.has_avatar);
+        assert!(store.get_agent_avatar("architect").is_err());
     }
 }

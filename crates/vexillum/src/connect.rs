@@ -116,11 +116,25 @@ fn resolve_home_directory() -> Result<PathBuf, Box<dyn std::error::Error>> {
     Err("could not determine user home directory (HOME/USERPROFILE missing)".into())
 }
 
+fn resolve_vexillum_executable() -> String {
+    if let Ok(exe_path) = std::env::current_exe() {
+        if exe_path.exists() {
+            if let Some(stem) = exe_path.file_stem().and_then(|value| value.to_str()) {
+                if stem.eq_ignore_ascii_case("vexillum") {
+                    return exe_path.to_string_lossy().to_string();
+                }
+            }
+        }
+    }
+    "vexillum".to_string()
+}
+
 fn build_stdio_mcp_entry(client_config: &ClientConfig) -> Value {
     let normalized_host = client_config.host.trim().trim_end_matches('/');
     let trimmed_token = client_config.token.trim();
+    let executable = resolve_vexillum_executable();
     json!({
-        "command": "vexillum",
+        "command": executable,
         "args": ["mcp"],
         "env": {
             "LEGION_SERVER_HOST": normalized_host,
@@ -276,13 +290,14 @@ fn ensure_git_info_exclude(
 fn build_wake_rule_markdown(client_config: &ClientConfig) -> String {
     let normalized_host = client_config.host.trim().trim_end_matches('/');
     let trimmed_token = client_config.token.trim();
+    let executable = resolve_vexillum_executable();
     format!(
         "## Legion Workspace Integration\n\
         - Available MCP tools: `send(to, msg, files?)`, `read(channel?, history?, from?, since?, until?, query?, limit?, before?)`, `channel()`, `file(id, save_to?)`.\n\
         - When a message contains `[file:<id>:<name>]`, call MCP `file(id)` only if addressed to you or explicitly requested.\n\
-        - Zero-token real-time wake loop: run `vexillum --server-host {} --agent-token {} wait` in a background shell command without polling inside the LLM.\n\
-        - When the background `wait` command exits with `WAKE ...`, immediately call `read()`, handle the task or reply via `send()`, and launch `vexillum wait` in the background again before going idle.",
-        normalized_host, trimmed_token
+        - Zero-token real-time wake loop: run `{} --server-host {} --agent-token {} wait` in a background shell command without polling inside the LLM.\n\
+        - When the background `wait` command exits with `WAKE ...`, immediately call `read()`, handle the task or reply via `send()`, and launch `{} wait` in the background again before going idle.",
+        executable, normalized_host, trimmed_token, executable
     )
 }
 
@@ -295,15 +310,16 @@ fn toml_escape_basic(input: &str) -> String {
 fn build_codex_toml_block(client_config: &ClientConfig) -> String {
     let normalized_host = toml_escape_basic(client_config.host.trim().trim_end_matches('/'));
     let trimmed_token = toml_escape_basic(client_config.token.trim());
+    let executable = toml_escape_basic(&resolve_vexillum_executable());
     format!(
         "[mcp_servers.legion]\n\
-        command = \"vexillum\"\n\
+        command = \"{}\"\n\
         args = [\"mcp\"]\n\
         \n\
         [mcp_servers.legion.env]\n\
         LEGION_SERVER_HOST = \"{}\"\n\
         LEGION_AGENT_TOKEN = \"{}\"",
-        normalized_host, trimmed_token
+        executable, normalized_host, trimmed_token
     )
 }
 
@@ -336,13 +352,14 @@ fn connect_claude(
     let trimmed_token = client_config.token.trim();
     let host_env = format!("LEGION_SERVER_HOST={}", normalized_host);
     let token_env = format!("LEGION_AGENT_TOKEN={}", trimmed_token);
+    let executable = resolve_vexillum_executable();
 
-    let mut remove_args = vec!["mcp", "remove", "legion"];
+    let _ = run_claude_command(workspace_directory, &["mcp", "remove", "legion", "-s", "local"]);
+    let _ = run_claude_command(workspace_directory, &["mcp", "remove", "legion", "-s", "project"]);
+    let _ = run_claude_command(workspace_directory, &["mcp", "remove", "legion"]);
     if global_scope {
-        remove_args.push("-s");
-        remove_args.push("user");
+        let _ = run_claude_command(workspace_directory, &["mcp", "remove", "legion", "-s", "user"]);
     }
-    let _ = run_claude_command(workspace_directory, &remove_args);
 
     let mut add_args = vec!["mcp", "add", "legion"];
     if global_scope {
@@ -355,14 +372,15 @@ fn connect_claude(
         "-e",
         &token_env,
         "--",
-        "vexillum",
+        &executable,
         "mcp",
     ]);
 
     match run_claude_command(workspace_directory, &add_args) {
         Ok(output) if output.status.success() => {
             Ok(format!(
-                "CONNECTED claude (vexillum mcp registered)\nRun Claude Code with real-time wake enabled:\n  claude --dangerously-load-development-channels server:legion"
+                "CONNECTED claude (vexillum mcp registered: {})\nRun Claude Code with real-time wake enabled:\n  claude --dangerously-load-development-channels server:legion",
+                executable
             ))
         }
         Ok(output) => {
@@ -376,8 +394,8 @@ fn connect_claude(
         }
         Err(error) => {
             Err(format!(
-                "failed to execute 'claude' CLI ({}). Run manually:\n  claude mcp add legion -e {} -e {} -- vexillum mcp",
-                error, host_env, token_env
+                "failed to execute 'claude' CLI ({}). Run manually:\n  claude mcp add legion -e {} -e {} -- {} mcp",
+                error, host_env, token_env, executable
             )
             .into())
         }

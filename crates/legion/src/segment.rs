@@ -44,6 +44,17 @@ struct StreamState {
     tail_cache: VecDeque<StoredMessage>,
     has_older_segments: bool,
     max_id: i64,
+    conv_count: usize,
+}
+
+fn is_channel_stream_key(stream_key: &str) -> bool {
+    !matches!(stream_key, "_broadcast" | "_dm" | "_misc")
+}
+
+fn fill_missing_channel_target_id(stream_key: &str, message: &mut StoredMessage) {
+    if is_channel_stream_key(stream_key) && message.target_id.is_none() {
+        message.target_id = Some(stream_key.to_string());
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -93,7 +104,7 @@ impl SegmentStore {
             entries.sort_by(|left, right| left.0.cmp(&right.0));
 
             for (stream_key, stream_directory) in entries {
-                let state = load_stream_state(&stream_directory, &key)?;
+                let state = load_stream_state(&stream_key, &stream_directory, &key)?;
                 if state.max_id > global_max_id {
                     global_max_id = state.max_id;
                 }
@@ -174,8 +185,20 @@ impl SegmentStore {
         if assigned_id > state.max_id {
             state.max_id = assigned_id;
         }
+        if message.sender != "system" {
+            state.conv_count += 1;
+        }
 
         Ok(message)
+    }
+
+    /// Returns the count of non-system conversation messages in the given stream.
+    pub fn stream_conversation_count(&self, stream_key: &str) -> i64 {
+        let streams_guard = self.streams.lock().unwrap();
+        streams_guard
+            .get(stream_key)
+            .map(|state| state.conv_count as i64)
+            .unwrap_or(0)
     }
 
     /// Returns the highest message ID stored in the given stream, or 0 if empty.
@@ -237,7 +260,8 @@ impl SegmentStore {
         let mut collected = Vec::new();
         for segment in &state.segments {
             let (records, _) = read_segment_file(&segment.path, &disk_config.key, false)?;
-            for record in records {
+            for mut record in records {
+                fill_missing_channel_target_id(stream_key, &mut record);
                 if record.id > after_id {
                     collected.push(record);
                     if let Some(max_items) = limit {
@@ -271,7 +295,10 @@ impl SegmentStore {
 
         let mut all_records = Vec::new();
         for segment in &state.segments {
-            let (records, _) = read_segment_file(&segment.path, &disk_config.key, false)?;
+            let (mut records, _) = read_segment_file(&segment.path, &disk_config.key, false)?;
+            for record in &mut records {
+                fill_missing_channel_target_id(stream_key, record);
+            }
             all_records.extend(records);
         }
         Ok(all_records)
@@ -302,7 +329,10 @@ impl SegmentStore {
         let mut chunks: Vec<Vec<StoredMessage>> = Vec::new();
         let mut accumulated_count: usize = 0;
         for segment in state.segments.iter().rev() {
-            let (records, _) = read_segment_file(&segment.path, &disk_config.key, false)?;
+            let (mut records, _) = read_segment_file(&segment.path, &disk_config.key, false)?;
+            for record in &mut records {
+                fill_missing_channel_target_id(stream_key, record);
+            }
             accumulated_count += records.len();
             chunks.push(records);
             if accumulated_count >= limit {
@@ -389,7 +419,7 @@ fn parse_segment_number(filename: &str) -> Option<u32> {
     filename.parse::<u32>().ok().filter(|value| *value > 0)
 }
 
-fn load_stream_state(stream_directory: &Path, key: &[u8; 32]) -> StoreResult<StreamState> {
+fn load_stream_state(stream_key: &str, stream_directory: &Path, key: &[u8; 32]) -> StoreResult<StreamState> {
     let mut numbered_paths: Vec<(u32, PathBuf, u64)> = Vec::new();
     for entry_result in fs::read_dir(stream_directory)? {
         let entry = entry_result?;
@@ -427,11 +457,18 @@ fn load_stream_state(stream_directory: &Path, key: &[u8; 32]) -> StoreResult<Str
     let mut cached_count: usize = 0;
     let mut has_older_segments = false;
     let mut max_id: i64 = 0;
+    let mut conv_count: usize = 0;
 
     for index in (0..total_segments).rev() {
         let is_active = index + 1 == total_segments;
         let path = &segment_metas[index].path;
-        let (records, valid_size) = read_segment_file(path, key, is_active)?;
+        let (mut records, valid_size) = read_segment_file(path, key, is_active)?;
+        for record in &mut records {
+            fill_missing_channel_target_id(stream_key, record);
+            if record.sender != "system" {
+                conv_count += 1;
+            }
+        }
         segment_metas[index].size_bytes = valid_size;
         segment_metas[index].count = records.len();
 
@@ -447,12 +484,10 @@ fn load_stream_state(stream_directory: &Path, key: &[u8; 32]) -> StoreResult<Str
         }
         else {
             has_older_segments = true;
-            break;
         }
 
         if cached_count >= TAIL_CACHE_LIMIT && index > 0 {
             has_older_segments = true;
-            break;
         }
     }
 
@@ -474,6 +509,7 @@ fn load_stream_state(stream_directory: &Path, key: &[u8; 32]) -> StoreResult<Str
         tail_cache,
         has_older_segments,
         max_id,
+        conv_count,
     })
 }
 

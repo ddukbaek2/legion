@@ -1,9 +1,9 @@
 [workspace]
 resolver = "2"
-members = ["crates/legion", "crates/vexillum"]
+members = ["crates/legion", "crates/vexillum", "crates/recension"]
 
 [workspace.package]
-version = "0.3.3"
+version = "0.3.4"
 edition = "2021"
 
 [profile.release]

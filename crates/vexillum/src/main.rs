@@ -45,7 +45,7 @@ enum ClientCommands {
         target: String,
         #[arg(default_value = "")]
         payload: String,
-        /// Optional file paths to upload and attach to this message
+        /// Optional file paths to upload and send with this message
         #[arg(short = 'f', long = "file")]
         files: Vec<String>,
     },

@@ -2,7 +2,7 @@
 name = "legion"
 version.workspace = true
 edition.workspace = true
-description = "Encrypted AI session broker, remote MCP server, and command console"
+description = "Encrypted AI agent broker, remote MCP server, and web dashboard"
 
 [dependencies]
 aes-gcm = "0.10"

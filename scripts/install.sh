@@ -21,7 +21,7 @@ UNINSTALL_MODE=0
 
 print_usage() {
   cat <<'EOF'
-legion & vexillum installer
+legion, vexillum & recension installer
 
 Usage:
   curl -fsSL https://raw.githubusercontent.com/ddukbaek2/legion/release/scripts/install.sh | sh
@@ -30,7 +30,7 @@ Usage:
 Options:
   --service, --server   Install binaries and register/start background service
   --client-only         Install vexillum client binary only
-  --server-only         Install legion server binary only
+  --server-only         Install legion server + recension migrator binaries only
   --version <tag>       Install specific release tag (e.g. v0.3.0), default: latest
   --bin-dir <dir>       Target directory for binaries (default: ~/.local/bin)
   --data-dir <dir>      Data directory for --service (default: ~/legion/data)
@@ -155,7 +155,7 @@ uninstall_all() {
     rm -f "${SYSTEMD_UNIT_FILE}"
   fi
 
-  rm -f "${BIN_DIR}/legion" "${BIN_DIR}/vexillum"
+  rm -f "${BIN_DIR}/legion" "${BIN_DIR}/vexillum" "${BIN_DIR}/recension"
   log_info "Removed binaries from ${BIN_DIR}. Data directory preserved: ${DATA_DIR}"
 }
 
@@ -241,6 +241,7 @@ verify_and_install_binary() {
 
 if [ "${INSTALL_SERVER}" -eq 1 ]; then
   verify_and_install_binary "legion-${TARGET_SUFFIX}" "legion"
+  verify_and_install_binary "recension-${TARGET_SUFFIX}" "recension"
 fi
 
 if [ "${INSTALL_CLIENT}" -eq 1 ]; then

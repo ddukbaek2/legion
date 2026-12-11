@@ -128,11 +128,21 @@ impl ClientConfig {
             return Ok(format!("ERR {} {}", status, text));
         }
         if let Ok(parsed) = serde_json::from_str::<Value>(&text) {
-            let id = parsed.get("id").and_then(|value| value.as_i64()).unwrap_or(0);
             let unread = parsed
                 .get("unread")
                 .and_then(|value| value.as_str())
                 .unwrap_or("EMPTY");
+            if let Some(stopped_msg) = parsed
+                .get("stopped")
+                .and_then(|value| value.as_str())
+                .filter(|value| !value.is_empty())
+            {
+                if unread == "EMPTY" {
+                    return Ok(stopped_msg.to_string());
+                }
+                return Ok(format!("{}\n{}", stopped_msg, unread));
+            }
+            let id = parsed.get("id").and_then(|value| value.as_i64()).unwrap_or(0);
             if unread == "EMPTY" {
                 return Ok(format!("SENT #{}", id));
             }
