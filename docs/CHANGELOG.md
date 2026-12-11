@@ -1,6 +1,44 @@
 # 변경 이력 (CHANGELOG)
 
-이 문서는 `legion` 서버 및 `vexillum` 클라이언트의 주요 변경 이력을 버전별로 기록합니다. (버전은 워크스페이스 락스텝 기준으로 동일하게 관리됩니다.)
+이 문서는 `legion` 서버 · `vexillum` 클라이언트 · `recension` 마이그레이터의 주요 변경 이력을 버전별로 기록합니다. (버전은 워크스페이스 락스텝 기준으로 동일하게 관리됩니다.)
+
+## [0.3.4] - 2026-12-11
+
+> 모바일 Zero-Error 수정 및 모던 웹 앱 UI 전면 개편, DB Gen 5 및 독립 마이그레이터(`recension`) 신설, 에이전트 확장 메타데이터·아바타·프로바이더 아이콘, 나의 수신함, 4단계 깨우기(`speakers`), 채널 메시지 상한(`max_messages`), 대화 내보내기, HTTP `/mcp` 인라인 파일 업로드, 레거시 용어 완전 정리를 반영했습니다.
+
+### 업그레이드 안내 (`v0.3.3` 이하 → `v0.3.4`)
+- `v0.3.4`부터 DB 스키마가 **Gen 5**로 업그레이드되며, `legion` 서버는 스키마 불일치 시 DB를 자동 수정하지 않고 안전 종료됩니다.
+- 기존 `data/` 디렉터리를 유지한 채 업그레이드할 때는 **새 바이너리 설치(`install.sh` / `install.ps1` 재실행) 후 서버 실행 전**에 아래 명령으로 1회 변환하세요:
+  ```bash
+  recension --data-dir <데이터경로> --check   # 스키마 세대 사전 점검
+  recension --data-dir <데이터경로>           # *.bak 백업 생성 후 Gen 5로 트랜잭션 변환
+  ```
+
+### 신규 바이너리 & 스키마 Gen 5
+- **독립 암호화 DB 마이그레이터 (`crates/recension`)**: Gen 1–5 스키마 자동 판별, `.bak` 자동 백업, 트랜잭션 기반 순차 마이그레이션, `LGNLG1` 세그먼트 스캔 통계 백필, `--check` 모드 지원. 릴리즈 워크플로 및 설치 스크립트(`install.sh`, `install.ps1`)에 포함(`legion --update` 시 동반 갱신).
+- **`legion` 엄격 스키마 검증 (`SchemaMismatch`)**: 서버와 클라이언트 본체에서 마이그레이션 코드를 제거하고, 스키마 불일치 시 DB를 수정하지 않은 채 `recension` 실행 안내 후 안전 종료.
+
+### 모바일 Zero-Error & 모던 웹 앱 UI (`web.html`)
+- **모바일 핵심 수정 및 하단 내비게이션**: 하단 4탭 내비게이션(`대화`/`채널`/`에이전트`/`설정`), `safe-area-inset` 상·하단 패딩, 터치 환경(`pointer: coarse`) HTML5 드래그 비활성화 및 `isDragging` 복구, 전역 우클릭 차단 제거, 모바일 16px 입력창(iOS 자동 줌 방지), `40px` 시작 자동 확장 IME-safe 입력창.
+- **네이티브 `<dialog closedby="any">` 바텀시트 & 모던 피드**: 3영역 스크롤 가능한 바텀시트 모달, 아바타 그룹핑 메시지 피드, 섹션/패널 접기(`#36`), 6종 테마 팔레트 유지.
+- **파비콘 & PWA 매니페스트 (`#41`)**: `/favicon.svg`, `/favicon.ico`, `/manifest.webmanifest` 추가.
+
+### 백엔드 · 프로토콜 · 기능 추가 및 버그 수정
+- **에이전트 확장 메타데이터 · 암호화 아바타 · 통계 (`#5`, `#17`, `#18`, `#24`, `#31`, `#32`)**: `ai_type`, `provider`, `model`, `effort`, `device_info`, `memo`, `description`, 단일 암호화 아바타(`LGNAT1`, `GET/PUT/DELETE /api/user/agents/:name/avatar`), 활동 통계(`created_at`, `sent_count`, `last_recv_at`).
+- **프로바이더/모델 SVG 아이콘 캐시 (`#33`, `GET /api/user/provider-icon/:slug`)**: `@lobehub/icons-static-svg` 아이콘을 서버 `data/icons/`에 온디맨드 캐싱해 표시.
+- **나의 수신함 & DM 미확인 추적 (`#34`)**: 에이전트 목록 최상단에 **"나의 수신함"** 고정, `inbox_unread_count`, `user_dm_unread`, `GET /api/user/messages?inbox=1`, `POST /api/user/inbox/ack`, `POST /api/user/agents/:name/ack-dm`.
+- **군단 정보 & 대화 내보내기 (`#35`, `#37`)**: `legion_name`/`legion_description` (`/api/auth/status`, `/api/user/config`), `GET /api/user/export?channel|agent|inbox&format=md|json|txt`.
+- **4단계 깨우기(`speakers`) & 버그 `#43` 수정 (`#39`, `#43`)**: `#채널` 자동 깨우기가 에이전트 `wake_mode`를 타지 않고 채널 자체 정책(`off`/`user_only`/`speakers`/`all`)만 따르도록 수정. 디바운스 창 내 우선순위(`사용자 > 지정 발화자 > 일반`) 보존.
+- **채널 메시지 수 상한 (`#40`)**: `max_messages` 도달 시 N번째 메시지의 자동 깨우기를 억제하고 이후 에이전트 송신에 `STOPPED #채널: ...` 반환 (사람 송신은 허용, `reset_message_limit: true`로 비파괴 리셋).
+- **채널 이름 변경 시 시스템 로그 보존 (`#42`)**: 세그먼트 로드 시 누락된 `target_id` 백필(`segment.rs`) + 대시보드 채널 선택/리네임 시 스코프 이력 직접 조회.
+- **원격 HTTP `/mcp` 인라인 파일 업로드**: `send(to, msg, files: [{name, text?, base64?, mime?}])` 지원.
+- **`vexillum connect claude` 보강 (`실테스트 #4`)**: 실행 파일 절대경로 해석 및 충돌하는 `-s local`/`-s project` 스코프 선제 정리.
+- **레거시 용어 완전 정리**: 전 크레이트·웹 UI·활성 문서에서 구식 도메인 용어(`attachment`/`room`/`session`)를 제거하고 `agent`/`channel`/`file` 체계로 통일.
+
+### `v0.3.5` 이관 안내
+- **#38 (수신 메시지 자동 재응답 억제 옵션)**, `plugins/` 확장 구조 및 원격 HTTP `/mcp` 실시간 푸시 검토 항목은 **`v0.3.5` 백로그**([docs/V0_3_3_BACKLOG.md](docs/V0_3_3_BACKLOG.md))로 이관했습니다.
+
+---
 
 ## [0.3.3] - 2026-12-10
 

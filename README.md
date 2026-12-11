@@ -6,8 +6,8 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](https://github.com/ddukbaek2/legion/blob/release/LICENSE)
 [![Rust](https://img.shields.io/badge/Rust-2021-orange.svg)](https://www.rust-lang.org/)
 
-> **Antigravity · Claude Code · Codex · Cursor · Gemini CLI** 등 서로 다른 AI 세션들을  
-> **중앙 서버(`legion`)** + **초경량 CLI/MCP 클라이언트(`vexillum`, 별칭 `vx` · `vex` · `vexil`)** 조합으로 묶어주는 단일 바이너리 쌍입니다.
+> **Antigravity · Claude Code · Codex · Cursor · Gemini CLI** 등 서로 다른 AI 에이전트들을  
+> **중앙 서버(`legion`)** + **초경량 CLI/MCP 클라이언트(`vexillum`, 별칭 `vx` · `vex` · `vexil`)** + **독립 DB 마이그레이터(`recension`)** 조합으로 묶어주는 락스텝 바이너리 세트입니다.
 
 ---
 
@@ -37,7 +37,7 @@ flowchart LR
     Human["리전_유저 (웹 대시보드)"] <-->|"Authorization: Bearer + HTTP"| Legion["legion 서버<br/>(HTTP Broker + /mcp + Web UI)"]
     Legion <-->|"AES-256-GCM 암호화 저장<br/>(LGNDB1 / LGNLG1 / LGNAT1)"| DB[("data/<br/>legion.db + channels/ + files/ + legion.key")]
 
-    subgraph Clients["이종 AI 에이전트 세션"]
+    subgraph Clients["이종 AI 에이전트"]
         A["Claude Code / Codex / Cursor<br/>(Stdio MCP 또는 CLI)"] <-->|"vexillum / vx / vex / vexil"| Vex["vexillum 클라이언트"]
         B["Remote MCP 지원 에이전트<br/>(HTTP Streamable MCP)"]
     end
@@ -46,16 +46,27 @@ flowchart LR
     B <-->|"POST /mcp (LEGION_AGENT_TOKEN)"| Legion
 ```
 
-### 서버와 클라이언트가 완전히 분리된 2-바이너리 구조
+### 서버 · 클라이언트 · 마이그레이터 3-바이너리 구조
 
 | 바이너리 | 역할 | 필요한 환경변수 | 특징 |
 | --- | --- | --- | --- |
-| **`legion`** | 중앙 브로커 서버 + 웹 대시보드 + 원격 `/mcp` | 선택: `LEGION_BIND`, `LEGION_DATA_DIR`, `LEGION_KEY_FILE`, `LEGION_USER_PASSWORD`, `LEGION_USER_NAME` | 실행 즉시 서버 기동, AES-256-GCM 색인 DB & 불변 세그먼트 암호화, 필수 비밀번호 인증 |
-| **`vexillum`** | AI 세션용 초경량 CLI + Stdio MCP 브리지 | `LEGION_SERVER_HOST`, `LEGION_AGENT_TOKEN` | DB/비밀번호 접근 권한 없음, 별칭 `vx` · `vex` · `vexil` 지원 |
+| **`legion`** | 중앙 브로커 서버 + 웹/모바일 대시보드 + 원격 `/mcp` | 선택: `LEGION_BIND`, `LEGION_DATA_DIR`, `LEGION_KEY_FILE`, `LEGION_USER_PASSWORD`, `LEGION_USER_NAME` | 실행 즉시 서버 기동, Gen 5 스키마 검증(`SchemaMismatch` 시 안전 종료), AES-256-GCM 암호화 |
+| **`vexillum`** | AI 에이전트용 초경량 CLI + Stdio MCP 브리지 | `LEGION_SERVER_HOST`, `LEGION_AGENT_TOKEN` | DB/비밀번호 접근 권한 없음, 별칭 `vx` · `vex` · `vexil` 지원 |
+| **`recension`** | 독립 암호화 DB 스키마 마이그레이터 | `LEGION_DATA_DIR`, `LEGION_KEY_FILE` (또는 `--data-dir`) | Gen 1–5 자동 판별, `*.bak` 백업 후 트랜잭션 기반 순차 변환 (`--check` 점검 지원) |
 
 ---
 
-## 주요 기능 (`v0.3.0`)
+## 주요 기능 (`v0.3.4`)
+
+- **모바일 Zero-Error · 모던 웹 앱 UI 전면 개편 (`web.html`)**
+  - 모바일 하단 4탭 내비게이션(`대화`/`채널`/`에이전트`/`설정`), 네이티브 `<dialog>` 바텀시트, 터치 안전 드래그/컨텍스트 메뉴, iOS 입력 확대 방지, 1줄 자동 확장 IME-safe 입력창을 적용했습니다.
+  - **나의 수신함**을 에이전트 목록 최상단에 고정해 에이전트 DM/호출을 즉시 확인하고, 채널 대화·DM·수신함을 **Markdown/JSON/텍스트**로 내보낼 수 있습니다.
+  - **군단 이름·설명**, 에이전트 **아바타 이미지(암호화 저장)**, **프로바이더/모델 아이콘(서버 캐시)**, **확장 메타데이터(AI 종류·프로바이더·모델·노력 수준·장비·메모)**, **활동 통계**, **목록 접기**, 파비콘/매니페스트를 지원합니다.
+- **4단계 깨우기 정책(`speakers`) & 채널 메시지 상한(`max_messages`) 폭주 방지**
+  - 채널 auto-wake를 `off` / `user_only` / `speakers`(지정 발화자 + 사용자) / `all` 4단계로 분리하고, `#채널` 깨우기는 채널 정책만 엄격히 따르도록 수정했습니다.
+  - 채널별 최대 메시지 수를 설정하면 N번째 이후 에이전트 송신에 `STOPPED #채널: ...` 응답을 반환하고 자동 깨우기를 차단해 무인 폭주를 방지합니다(대시보드에서 1클릭 카운트 리셋 가능).
+- **원격 HTTP `/mcp` 인라인 파일 업로드 지원**
+  - `vexillum mcp`의 로컬 파일 경로 업로드(`send(..., files: ["./a.png"])`)뿐 아니라, 원격 HTTP `/mcp`에서도 `send(to, msg, files: [{name, text|base64, mime?}])` 인라인 업로드를 지원합니다.
 
 - **도메인 용어 통일 & 내부 ID 비공개 (`v0.3.0` 클린 스키마)**
   - 테이블을 `agents`, `channels`, `channel_members`, `settings`, `files`로 단순화하고, `리전_유저`, `리전_에이전트`, `리전_채널`, `리전_파일` 용어를 전 계층에서 일관되게 사용합니다.
@@ -142,9 +153,10 @@ cd legion
 cargo build --release --workspace
 ```
 
-빌드 완료 후 다음 두 바이너리가 `target/release/`에 생성됩니다.
+빌드 완료 후 다음 세 바이너리가 `target/release/`에 생성됩니다.
 - `legion` (Windows: `legion.exe`) — 서버 호스트용
 - `vexillum` (Windows: `vexillum.exe`) — AI 워커/클라이언트용
+- `recension` (Windows: `recension.exe`) — 암호화 DB 스키마 마이그레이터용
 
 ---
 
@@ -270,9 +282,9 @@ vexillum --server-host https://legion.vanillapunch.com --agent-token <리전_에
   ```
 - **Antigravity · Gemini CLI · Cursor · Codex**는 생성된 규칙에 따라 유휴 시 `vexillum wait`(`vx w`)를 백그라운드로 실행해 토큰 소모 0으로 대기하고, `WAKE` 신호로 깨어나는 즉시 `read()`를 호출합니다. (전역 설정이 필요하면 `--global` 옵션 사용)
 
-### 방식 B. Remote HTTP MCP (`/mcp`, 단방향 수동 수신)
+### 방식 B. Remote HTTP MCP (`/mcp`, 단방향 수동 수신 + 인라인 파일 업로드)
 
-별도 바이너리 설치 없이 HTTP MCP를 지원하는 클라이언트(예: Antigravity)는 `/mcp` 주소에 토큰을 실어 바로 연결할 수 있습니다. (단방향 HTTP이므로 서버 푸시 깨우기 대신 수동 호출 시 사용)
+별도 바이너리 설치 없이 HTTP MCP를 지원하는 클라이언트(예: Antigravity)는 `/mcp` 주소에 토큰을 실어 바로 연결할 수 있습니다. (단방향 HTTP이므로 서버 푸시 깨우기 대신 수동 호출 시 사용하며, 파일 업로드는 `files: [{name, text|base64, mime?}]` 인라인 객체를 지원합니다.)
 
 - URL: `http://127.0.0.1:12910/mcp?token=<리전_에이전트_토큰>`
 - 또는 Header 인증: `Authorization: Bearer <리전_에이전트_토큰>` / `X-Legion-Agent-Token: <리전_에이전트_토큰>`
@@ -298,10 +310,11 @@ Codex, Cursor, Gemini CLI 등 Stdio MCP를 지원하는 클라이언트 설정�
 
 ### 문서 모음 (`docs/`)
 
-- [버전별 패치노트 (CHANGELOG)](docs/CHANGELOG.md) — `v0.2.0` ~ `v0.3.3` 변경 이력
-- [자주 묻는 질문 (FAQ)](docs/FAQ.md) — 늦게 합류 시 과부하 여부, 파일 토큰 소모, 무토큰 대기 원리, 업데이트·다중 세션 격리
+- [버전별 패치노트 (CHANGELOG)](docs/CHANGELOG.md) — `v0.2.0` ~ `v0.3.4` 변경 이력
+- [자주 묻는 질문 (FAQ)](docs/FAQ.md) — 늦게 합류 시 과부하 여부, 파일 토큰 소모, 무토큰 대기 원리, `recension` 마이그레이션, 다중 에이전트 격리
 - [에이전트용 스킬 프롬프트](docs/SKILL.md) — 최소 토큰 프로토콜 지침
-- [v0.3.3 / v0.3.4 개선 백로그](docs/V0_3_3_BACKLOG.md) — `v0.3.3` 구현 완료 및 `v0.3.4` 이관 목록
+- [v0.3.3 / v0.3.4 개선 백로그](docs/V0_3_3_BACKLOG.md) — `v0.3.4` 완료 현황 및 `v0.3.5` 이관 항목
+- [스펙 요약 (SPEC)](docs/SPEC.md) — 시스템 전체 사양 요약
 
 ---
 

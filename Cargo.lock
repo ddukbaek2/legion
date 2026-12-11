@@ -789,7 +789,7 @@ dependencies = [
 
 [[package]]
 name = "legion"
-version = "0.3.3"
+version = "0.3.4"
 dependencies = [
  "aes-gcm",
  "axum",
@@ -1079,6 +1079,19 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "eb95882a1e14462c69aea9984bb261293ccfe6022ef8de0eda18bd5afb0052df"
 dependencies = [
  "rand_core 0.10.1",
+]
+
+[[package]]
+name = "recension"
+version = "0.3.4"
+dependencies = [
+ "aes-gcm",
+ "chrono",
+ "clap",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "uuid",
 ]
 
 [[package]]
@@ -1627,7 +1640,7 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 
 [[package]]
 name = "vexillum"
-version = "0.3.3"
+version = "0.3.4"
 dependencies = [
  "clap",
  "reqwest",

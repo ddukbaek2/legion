@@ -171,6 +171,11 @@ pub async fn run_server_status(
     match db_metadata {
         Ok(metadata) => {
             println!("db: {} ({} bytes)", db_path.display(), metadata.len());
+            match crate::db::Store::probe_schema_version_on_disk(data_dir, key_file) {
+                Ok(Some(schema_ver)) => println!("schema: {}", schema_ver),
+                Ok(None) => {}
+                Err(error) => println!("schema: error ({})", error),
+            }
         }
         Err(_) => {
             println!("db: {} (missing)", db_path.display());
@@ -276,11 +281,65 @@ pub async fn run_server_status(
     Ok(())
 }
 
+fn verify_sha256_against_manifest(
+    sums_text: &str,
+    asset_name: &str,
+    actual_sha256: &str,
+) -> Result<bool, String> {
+    for line in sums_text.lines() {
+        let mut parts = line.split_whitespace();
+        let expected_hash = parts.next().unwrap_or("");
+        let line_asset = parts.next().unwrap_or("");
+        if line_asset == asset_name && !expected_hash.is_empty() {
+            if !expected_hash.eq_ignore_ascii_case(actual_sha256) {
+                return Err(format!(
+                    "SHA-256 mismatch for {}: expected {}, got {}",
+                    asset_name, expected_hash, actual_sha256
+                ));
+            }
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+async fn download_and_verify_asset(
+    client: &reqwest::Client,
+    url: &str,
+    asset_name: &str,
+    sums_text: Option<&str>,
+) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
+    let response = client
+        .get(url)
+        .header("User-Agent", "legion-updater")
+        .send()
+        .await?;
+    if !response.status().is_success() {
+        return Err(format!("binary download failed for {}: HTTP {}", asset_name, response.status()).into());
+    }
+    let bytes = response.bytes().await?.to_vec();
+    let actual_sha256 = sha256_hex(&bytes);
+    if let Some(manifest) = sums_text {
+        match verify_sha256_against_manifest(manifest, asset_name, &actual_sha256) {
+            Ok(true) => println!("Verified SHA-256 ({}): {}", asset_name, actual_sha256),
+            Ok(false) => {}
+            Err(message) => return Err(message.into()),
+        }
+    }
+    Ok(bytes)
+}
+
 pub async fn run_self_update(
     binary_prefix: &str,
     current_version: &str,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let asset_name = current_asset_name(binary_prefix)?;
+    let companion_recension_asset = if binary_prefix == "legion" {
+        Some(current_asset_name("recension")?)
+    }
+    else {
+        None
+    };
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(60))
         .build()?;
@@ -313,6 +372,7 @@ pub async fn run_self_update(
         .ok_or("missing assets list in latest GitHub release")?;
 
     let mut download_url: Option<String> = None;
+    let mut recension_url: Option<String> = None;
     let mut checksums_url: Option<String> = None;
 
     for asset in assets {
@@ -321,10 +381,16 @@ pub async fn run_self_update(
             .get("browser_download_url")
             .and_then(|value| value.as_str())
             .unwrap_or("");
-        if name == asset_name && !url.is_empty() {
+        if url.is_empty() {
+            continue;
+        }
+        if name == asset_name {
             download_url = Some(url.to_string());
         }
-        if name == "SHA256SUMS.txt" && !url.is_empty() {
+        else if companion_recension_asset.as_deref() == Some(name) {
+            recension_url = Some(url.to_string());
+        }
+        else if name == "SHA256SUMS.txt" {
             checksums_url = Some(url.to_string());
         }
     }
@@ -333,43 +399,26 @@ pub async fn run_self_update(
         format!("asset '{}' not found in release {}", asset_name, latest_tag)
     })?;
 
-    println!("Downloading {} ({})...", asset_name, latest_tag);
-    let binary_response = client
-        .get(&binary_url)
-        .header("User-Agent", "legion-updater")
-        .send()
-        .await?;
-    if !binary_response.status().is_success() {
-        return Err(format!("binary download failed: HTTP {}", binary_response.status()).into());
-    }
-    let binary_bytes = binary_response.bytes().await?;
-    let actual_sha256 = sha256_hex(&binary_bytes);
-
-    if let Some(sums_url) = checksums_url {
+    let sums_text: Option<String> = if let Some(sums_url) = checksums_url {
         let sums_response = client
             .get(&sums_url)
             .header("User-Agent", "legion-updater")
             .send()
             .await?;
         if sums_response.status().is_success() {
-            let sums_text = sums_response.text().await?;
-            for line in sums_text.lines() {
-                let mut parts = line.split_whitespace();
-                let expected_hash = parts.next().unwrap_or("");
-                let line_asset = parts.next().unwrap_or("");
-                if line_asset == asset_name && !expected_hash.is_empty() {
-                    if !expected_hash.eq_ignore_ascii_case(&actual_sha256) {
-                        return Err(format!(
-                            "SHA-256 mismatch for {}: expected {}, got {}",
-                            asset_name, expected_hash, actual_sha256
-                        ).into());
-                    }
-                    println!("Verified SHA-256: {}", actual_sha256);
-                    break;
-                }
-            }
+            Some(sums_response.text().await?)
+        }
+        else {
+            None
         }
     }
+    else {
+        None
+    };
+
+    println!("Downloading {} ({})...", asset_name, latest_tag);
+    let binary_bytes =
+        download_and_verify_asset(&client, &binary_url, &asset_name, sums_text.as_deref()).await?;
 
     let current_exe_path = std::env::current_exe()?;
     let parent_directory = current_exe_path
@@ -405,6 +454,29 @@ pub async fn run_self_update(
     }
 
     println!("Updated {} to {} (v{} -> {}).", file_name, latest_tag, current_version, latest_tag);
+
+    if let (Some(rec_asset), Some(rec_url)) = (companion_recension_asset, recension_url) {
+        println!("Downloading {} ({})...", rec_asset, latest_tag);
+        let rec_bytes =
+            download_and_verify_asset(&client, &rec_url, &rec_asset, sums_text.as_deref()).await?;
+        let rec_bin_name = if cfg!(windows) {
+            "recension.exe"
+        }
+        else {
+            "recension"
+        };
+        let rec_target = parent_directory.join(rec_bin_name);
+        let rec_staged = parent_directory.join(format!("{}.new", rec_bin_name));
+        fs::write(&rec_staged, &rec_bytes)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&rec_staged, fs::Permissions::from_mode(0o755))?;
+        }
+        fs::rename(&rec_staged, &rec_target)?;
+        println!("Updated {} -> {}.", rec_bin_name, rec_target.display());
+    }
+
     Ok(())
 }
 

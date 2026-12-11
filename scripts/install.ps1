@@ -17,7 +17,7 @@ $ScheduledTaskName = "LegionServer"
 
 function Show-Usage {
     $usageText = @"
-legion & vexillum Windows installer
+legion, vexillum & recension Windows installer
 
 Usage:
   irm https://raw.githubusercontent.com/ddukbaek2/legion/release/scripts/install.ps1 | iex
@@ -26,7 +26,7 @@ Usage:
 Options:
   -Service         Install binaries and register/start LegionServer logon task
   -ClientOnly      Install vexillum.exe only
-  -ServerOnly      Install legion.exe only
+  -ServerOnly      Install legion.exe + recension.exe only
   -Version <tag>   Specific release tag (e.g. v0.3.0), default: latest
   -BinDir <dir>    Binary install path (default: %LOCALAPPDATA%\legion\bin)
   -DataDir <dir>   Server data path for -Service (default: %USERPROFILE%\legion\data)
@@ -67,11 +67,15 @@ if ($Uninstall) {
     }
     $serverExePath = Join-Path $BinDir "legion.exe"
     $clientExePath = Join-Path $BinDir "vexillum.exe"
+    $migratorExePath = Join-Path $BinDir "recension.exe"
     if (Test-Path $serverExePath) {
         Remove-Item -Force $serverExePath
     }
     if (Test-Path $clientExePath) {
         Remove-Item -Force $clientExePath
+    }
+    if (Test-Path $migratorExePath) {
+        Remove-Item -Force $migratorExePath
     }
     Write-InstallerInfo ("Removed binaries from " + $BinDir + ". Data directory preserved: " + $DataDir)
     exit 0
@@ -165,6 +169,7 @@ try {
 
     if ($installServer) {
         Install-VerifiedBinary -AssetName "legion-windows-x64.exe" -BinaryFilename "legion.exe"
+        Install-VerifiedBinary -AssetName "recension-windows-x64.exe" -BinaryFilename "recension.exe"
     }
     if ($installClient) {
         Install-VerifiedBinary -AssetName "vexillum-windows-x64.exe" -BinaryFilename "vexillum.exe"

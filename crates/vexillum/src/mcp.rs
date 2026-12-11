@@ -49,7 +49,7 @@ pub fn mcp_tools_schema() -> Value {
             },
             {
                 "name": "file",
-                "description": "Open [file:<id>:<name>] attachment (image/text or local save).",
+                "description": "Open [file:<id>:<name>] file (image/text or local save).",
                 "inputSchema": {
                     "type": "object",
                     "properties": {
@@ -526,7 +526,7 @@ pub async fn run_stdio_mcp(client_config: ClientConfig) -> Result<(), Box<dyn st
                         "claude/channel": {}
                     }
                 },
-                "instructions": "Legion workspace channel. Wake notifications arrive via <channel source=\"legion\">. Call read() to read messages, file(id) to open [file:<id>:<name>] attachments, and send(to, msg) to reply.",
+                "instructions": "Legion workspace channel. Wake notifications arrive via <channel source=\"legion\">. Call read() to read messages, file(id) to open [file:<id>:<name>] files, and send(to, msg) to reply.",
                 "serverInfo": { "name": "vexillum", "version": env!("CARGO_PKG_VERSION") }
             }),
             "tools/list" => mcp_tools_schema(),

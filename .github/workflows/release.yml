@@ -45,6 +45,7 @@ jobs:
           mkdir -p dist
           cp "target/${{ matrix.target }}/release/legion${{ matrix.ext }}" "dist/legion-${{ matrix.name }}${{ matrix.ext }}"
           cp "target/${{ matrix.target }}/release/vexillum${{ matrix.ext }}" "dist/vexillum-${{ matrix.name }}${{ matrix.ext }}"
+          cp "target/${{ matrix.target }}/release/recension${{ matrix.ext }}" "dist/recension-${{ matrix.name }}${{ matrix.ext }}"
       - uses: actions/upload-artifact@v4
         with:
           name: binaries-${{ matrix.name }}

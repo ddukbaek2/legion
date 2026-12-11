@@ -9,7 +9,7 @@ use clap::Parser;
 #[command(
     name = "legion",
     version,
-    about = "Encrypted AI session broker, remote MCP endpoint, and web dashboard"
+    about = "Encrypted AI agent broker, remote MCP endpoint, and web dashboard"
 )]
 struct ServerCli {
     /// Address and port to bind HTTP server
@@ -36,7 +36,7 @@ struct ServerCli {
     #[arg(long = "reset-password", default_value_t = false)]
     reset_password: bool,
 
-    /// Show server version, DB/attachment status, and local health probe
+    /// Show server version, DB/file status, and local health probe
     #[arg(long, default_value_t = false)]
     status: bool,
 
