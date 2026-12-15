@@ -450,6 +450,10 @@ pub async fn run_self_update(
         fs::write(&rec_staged, &rec_bytes)?;
         install_staged_binary(&rec_staged, &rec_target)?;
         println!("Updated {} -> {}.", rec_bin_name, rec_target.display());
+        println!(
+            "If upgrading across schema generations (e.g. v0.3.5 -> v0.3.6), stop the running legion server, run `{} --data-dir <data-dir>`, then start legion again.",
+            rec_bin_name
+        );
     }
 
     Ok(())

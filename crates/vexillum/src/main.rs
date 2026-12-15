@@ -215,6 +215,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 call_targets: call,
                 call_all,
                 no_reply,
+                options: None,
             };
             println!(
                 "{}",

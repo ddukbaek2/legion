@@ -12,6 +12,7 @@ pub struct PublishOptions {
     pub call_targets: Vec<String>,
     pub call_all: bool,
     pub no_reply: bool,
+    pub options: Option<Value>,
 }
 
 pub fn build_publish_request_body(
@@ -48,6 +49,10 @@ pub fn build_publish_request_body(
         request_map.insert("no_reply".to_string(), json!(true));
     }
 
+    if let Some(extra_options) = &options.options {
+        request_map.insert("options".to_string(), extra_options.clone());
+    }
+
     Value::Object(request_map)
 }
 
@@ -70,7 +75,9 @@ pub struct HistoryRequest {
 
 impl ClientConfig {
     fn apply_auth(&self, request: reqwest::RequestBuilder) -> reqwest::RequestBuilder {
-        request.bearer_auth(&self.token)
+        request
+            .bearer_auth(&self.token)
+            .header("X-Vexillum-Version", env!("CARGO_PKG_VERSION"))
     }
 
     pub async fn me(&self) -> Result<String, Box<dyn std::error::Error>> {
@@ -536,6 +543,7 @@ mod tests {
             call_targets: vec![" alpha ".to_string(), "".to_string(), "beta".to_string()],
             call_all: true,
             no_reply: true,
+            options: Some(json!({"priority": "high"})),
         };
         let file_ids = vec!["f1".to_string()];
         let rich_body = build_publish_request_body("#dev", "hi", &file_ids, &rich_options);
@@ -544,5 +552,6 @@ mod tests {
         assert_eq!(rich_body["call_all"], true);
         assert_eq!(rich_body["no_reply"], true);
         assert_eq!(rich_body["file_ids"], json!(["f1"]));
+        assert_eq!(rich_body["options"]["priority"], "high");
     }
 }

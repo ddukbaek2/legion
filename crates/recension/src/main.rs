@@ -20,9 +20,9 @@ const SQLITE_HEADER_MAGIC: &[u8; 16] = b"SQLite format 3\0";
 const NONCE_LEN: usize = 12;
 const AES_GCM_TAG_LEN: usize = 16;
 const TARGET_SCHEMA_VERSION: &str = env!("CARGO_PKG_VERSION");
-const TARGET_GENERATION: u32 = 6;
+const TARGET_GENERATION: u32 = 7;
 
-/// Explicit mapping from every released version up to `0.3.5` to its SQLite schema generation.
+/// Explicit mapping from every released version up to `0.3.6` to its SQLite schema generation.
 const VERSION_GENERATIONS: &[(&str, u32)] = &[
     ("0.0.1", 1),
     ("0.1.0", 2),
@@ -34,6 +34,7 @@ const VERSION_GENERATIONS: &[(&str, u32)] = &[
     ("0.3.3", 4),
     ("0.3.4", 5),
     ("0.3.5", 6),
+    ("0.3.6", 7),
 ];
 
 #[derive(Parser)]
@@ -300,6 +301,19 @@ fn has_gen6_columns(connection: &Connection) -> MigratorResult<bool> {
         && member_cols.contains("is_active"))
 }
 
+fn has_gen7_columns(connection: &Connection) -> MigratorResult<bool> {
+    if !table_exists(connection, "workspaces")? || !has_gen6_columns(connection)? {
+        return Ok(false);
+    }
+    let agent_cols = table_columns(connection, "agents")?;
+    let channel_cols = table_columns(connection, "channels")?;
+    let file_cols = table_columns(connection, "files")?;
+    Ok(agent_cols.contains("workspace_id")
+        && agent_cols.contains("client_version")
+        && channel_cols.contains("workspace_id")
+        && file_cols.contains("workspace_id"))
+}
+
 fn detect_generation(connection: &Connection) -> MigratorResult<(u32, String)> {
     if table_exists(connection, "settings")? {
         let schema_version: Option<String> = connection
@@ -321,7 +335,7 @@ fn detect_generation(connection: &Connection) -> MigratorResult<(u32, String)> {
                 }
             }
             if let Some(mapped_gen) = generation_for_version(&version_str) {
-                if has_gen6_columns(connection)?
+                if has_gen7_columns(connection)?
                     && (mapped_gen == TARGET_GENERATION || version_str == TARGET_SCHEMA_VERSION)
                 {
                     return Ok((TARGET_GENERATION, format!("v{}", version_str)));
@@ -334,8 +348,11 @@ fn detect_generation(connection: &Connection) -> MigratorResult<(u32, String)> {
     }
 
     if table_exists(connection, "agents")? {
+        if has_gen7_columns(connection)? {
+            return Ok((TARGET_GENERATION, "v0.3.6 (untagged)".to_string()));
+        }
         if has_gen6_columns(connection)? {
-            return Ok((TARGET_GENERATION, "v0.3.5 (untagged)".to_string()));
+            return Ok((6, "v0.3.5 (untagged)".to_string()));
         }
         if has_gen5_columns(connection)? {
             return Ok((5, "v0.3.4 (untagged)".to_string()));
@@ -1016,6 +1033,193 @@ fn migrate_gen5_to_gen6(connection: &Connection) -> MigratorResult<()> {
     Ok(())
 }
 
+fn migrate_gen6_to_gen7(connection: &Connection) -> MigratorResult<()> {
+    connection.execute_batch(
+        "CREATE TABLE IF NOT EXISTS workspaces (
+             id TEXT PRIMARY KEY,
+             name TEXT NOT NULL,
+             description TEXT NOT NULL DEFAULT '',
+             avatar_updated_at TEXT NOT NULL DEFAULT '',
+             sort_order INTEGER NOT NULL DEFAULT 0,
+             created_at TEXT NOT NULL DEFAULT ''
+         );",
+    )?;
+
+    let existing_ws_id: Option<String> = connection
+        .query_row(
+            "SELECT id FROM workspaces ORDER BY sort_order ASC, rowid ASC LIMIT 1",
+            [],
+            |row| row.get(0),
+        )
+        .ok();
+
+    let default_ws_id = if let Some(existing_id) = existing_ws_id {
+        existing_id
+    }
+    else {
+        let mut ws_key_bytes = [0u8; 16];
+        aes_gcm::aead::rand_core::RngCore::fill_bytes(&mut OsRng, &mut ws_key_bytes);
+        let created_id = bytes_to_hex(&ws_key_bytes);
+        let ws_name: String = connection
+            .query_row(
+                "SELECT value FROM settings WHERE key = 'legion_name'",
+                [],
+                |row| row.get(0),
+            )
+            .ok()
+            .filter(|value: &String| !value.trim().is_empty())
+            .unwrap_or_else(|| "Legion".to_string());
+        let ws_desc: String = connection
+            .query_row(
+                "SELECT value FROM settings WHERE key = 'legion_description'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap_or_default();
+        let now_iso = Utc::now().to_rfc3339();
+        connection.execute(
+            "INSERT INTO workspaces (id, name, description, avatar_updated_at, sort_order, created_at)
+             VALUES (?1, ?2, ?3, '', 0, ?4)",
+            params![created_id, ws_name, ws_desc, now_iso],
+        )?;
+        created_id
+    };
+
+    connection.execute(
+        "INSERT OR REPLACE INTO settings (key, value) VALUES ('default_workspace_id', ?1)",
+        params![default_ws_id],
+    )?;
+
+    let agent_cols = table_columns(connection, "agents")?;
+    let has_agent_ws = agent_cols.contains("workspace_id");
+    let has_agent_client_ver = agent_cols.contains("client_version");
+    if !has_agent_ws || !has_agent_client_ver {
+        connection.execute_batch(
+            "CREATE TABLE agents_v7 (
+                 id TEXT PRIMARY KEY,
+                 workspace_id TEXT NOT NULL DEFAULT '',
+                 name TEXT NOT NULL,
+                 token TEXT NOT NULL UNIQUE,
+                 role TEXT NOT NULL DEFAULT '',
+                 description TEXT NOT NULL DEFAULT '',
+                 ai_type TEXT NOT NULL DEFAULT '',
+                 provider TEXT NOT NULL DEFAULT '',
+                 model TEXT NOT NULL DEFAULT '',
+                 effort TEXT NOT NULL DEFAULT '',
+                 device_info TEXT NOT NULL DEFAULT '',
+                 client_version TEXT NOT NULL DEFAULT '',
+                 memo TEXT NOT NULL DEFAULT '',
+                 avatar_updated_at TEXT NOT NULL DEFAULT '',
+                 is_active INTEGER NOT NULL DEFAULT 1,
+                 color TEXT NOT NULL DEFAULT '',
+                 scope TEXT NOT NULL DEFAULT 'shared',
+                 created_at TEXT NOT NULL DEFAULT '',
+                 sent_count INTEGER NOT NULL DEFAULT 0,
+                 last_recv_at TEXT NOT NULL DEFAULT '',
+                 last_read_id INTEGER NOT NULL DEFAULT 0,
+                 last_seen TEXT NOT NULL,
+                 wake_url TEXT NOT NULL DEFAULT '',
+                 auto_wake INTEGER NOT NULL DEFAULT 0,
+                 UNIQUE(workspace_id, name)
+             );",
+        )?;
+
+        let ws_select = if has_agent_ws {
+            "CASE WHEN TRIM(workspace_id) = '' THEN ?1 ELSE workspace_id END"
+        }
+        else {
+            "?1"
+        };
+        let client_ver_select = if has_agent_client_ver {
+            "client_version"
+        }
+        else {
+            "''"
+        };
+        connection.execute(
+            &format!(
+                "INSERT INTO agents_v7 (
+                     id, workspace_id, name, token, role, description, ai_type, provider, model,
+                     effort, device_info, client_version, memo, avatar_updated_at, is_active, color,
+                     scope, created_at, sent_count, last_recv_at, last_read_id, last_seen, wake_url, auto_wake
+                 )
+                 SELECT
+                     id, {}, name, token, role, description, ai_type, provider, model,
+                     effort, device_info, {}, memo, avatar_updated_at, is_active, color,
+                     scope, created_at, sent_count, last_recv_at, last_read_id, last_seen, wake_url, auto_wake
+                 FROM agents",
+                ws_select, client_ver_select
+            ),
+            params![default_ws_id],
+        )?;
+        connection.execute_batch(
+            "DROP TABLE agents;
+             ALTER TABLE agents_v7 RENAME TO agents;",
+        )?;
+    }
+
+    let channel_cols = table_columns(connection, "channels")?;
+    let has_channel_ws = channel_cols.contains("workspace_id");
+    if !has_channel_ws {
+        connection.execute_batch(
+            "CREATE TABLE channels_v7 (
+                 id TEXT PRIMARY KEY,
+                 workspace_id TEXT NOT NULL DEFAULT '',
+                 name TEXT NOT NULL,
+                 description TEXT NOT NULL DEFAULT '',
+                 color TEXT NOT NULL DEFAULT '',
+                 topic TEXT NOT NULL DEFAULT '',
+                 memo TEXT NOT NULL DEFAULT '',
+                 avatar_updated_at TEXT NOT NULL DEFAULT '',
+                 system_prompt TEXT NOT NULL DEFAULT '',
+                 auto_wake INTEGER NOT NULL DEFAULT 1,
+                 max_messages INTEGER NOT NULL DEFAULT 0,
+                 limit_baseline_count INTEGER NOT NULL DEFAULT 0,
+                 created_at TEXT NOT NULL,
+                 UNIQUE(workspace_id, name)
+             );",
+        )?;
+        connection.execute(
+            "INSERT INTO channels_v7 (
+                 id, workspace_id, name, description, color, topic, memo, avatar_updated_at,
+                 system_prompt, auto_wake, max_messages, limit_baseline_count, created_at
+             )
+             SELECT
+                 id, ?1, name, description, color, topic, memo, avatar_updated_at,
+                 system_prompt, auto_wake, max_messages, limit_baseline_count, created_at
+             FROM channels",
+            params![default_ws_id],
+        )?;
+        connection.execute_batch(
+            "DROP TABLE channels;
+             ALTER TABLE channels_v7 RENAME TO channels;",
+        )?;
+    }
+
+    let file_cols = table_columns(connection, "files")?;
+    if !file_cols.contains("workspace_id") {
+        connection.execute(
+            "ALTER TABLE files ADD COLUMN workspace_id TEXT NOT NULL DEFAULT ''",
+            [],
+        )?;
+    }
+    connection.execute(
+        "UPDATE files SET workspace_id = ?1 WHERE TRIM(workspace_id) = ''",
+        params![default_ws_id],
+    )?;
+    connection.execute_batch(
+        "CREATE INDEX IF NOT EXISTS idx_agents_workspace_id ON agents(workspace_id);
+         CREATE INDEX IF NOT EXISTS idx_channels_workspace_id ON channels(workspace_id);
+         CREATE INDEX IF NOT EXISTS idx_files_workspace_id ON files(workspace_id);",
+    )?;
+
+    connection.execute(
+        "INSERT OR REPLACE INTO settings (key, value) VALUES ('schema_version', ?1)",
+        params![TARGET_SCHEMA_VERSION],
+    )?;
+    Ok(())
+}
+
 fn run_migrator(
     data_dir: &Path,
     key_file: Option<&Path>,
@@ -1098,6 +1302,7 @@ fn run_migrator(
                 3 => migrate_gen3_to_gen4(&connection)?,
                 4 => migrate_gen4_to_gen5(&connection, data_dir, &key)?,
                 5 => migrate_gen5_to_gen6(&connection)?,
+                6 => migrate_gen6_to_gen7(&connection)?,
                 other => {
                     return Err(MigratorError::Message(format!(
                         "unsupported source generation {}",
@@ -1579,6 +1784,188 @@ mod tests {
             )
             .unwrap();
         assert_eq!(member_active, 1);
+
+        let second = run_migrator(&data_dir, None, false).unwrap();
+        assert_eq!(second.detected_generation, TARGET_GENERATION);
+        assert!(!second.migrated);
+        assert!(second.backup_path.is_none());
+
+        let _ = fs::remove_dir_all(&data_dir);
+    }
+
+    #[test]
+    fn test_migrate_gen6_v035_to_gen7_and_idempotency() {
+        let data_dir = temp_data_dir("gen6");
+        let key_path = data_dir.join("legion.key");
+        let key = load_or_create_key(&key_path).unwrap();
+
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "CREATE TABLE agents (
+                 id TEXT PRIMARY KEY,
+                 name TEXT NOT NULL UNIQUE,
+                 token TEXT NOT NULL UNIQUE,
+                 role TEXT NOT NULL DEFAULT '',
+                 description TEXT NOT NULL DEFAULT '',
+                 ai_type TEXT NOT NULL DEFAULT '',
+                 provider TEXT NOT NULL DEFAULT '',
+                 model TEXT NOT NULL DEFAULT '',
+                 effort TEXT NOT NULL DEFAULT '',
+                 device_info TEXT NOT NULL DEFAULT '',
+                 memo TEXT NOT NULL DEFAULT '',
+                 avatar_updated_at TEXT NOT NULL DEFAULT '',
+                 is_active INTEGER NOT NULL DEFAULT 1,
+                 color TEXT NOT NULL DEFAULT '',
+                 scope TEXT NOT NULL DEFAULT 'shared',
+                 created_at TEXT NOT NULL DEFAULT '',
+                 sent_count INTEGER NOT NULL DEFAULT 0,
+                 last_recv_at TEXT NOT NULL DEFAULT '',
+                 last_read_id INTEGER NOT NULL DEFAULT 0,
+                 last_seen TEXT NOT NULL,
+                 wake_url TEXT NOT NULL DEFAULT '',
+                 auto_wake INTEGER NOT NULL DEFAULT 0
+             );
+             CREATE TABLE channels (
+                 id TEXT PRIMARY KEY,
+                 name TEXT NOT NULL UNIQUE,
+                 description TEXT NOT NULL DEFAULT '',
+                 color TEXT NOT NULL DEFAULT '',
+                 topic TEXT NOT NULL DEFAULT '',
+                 memo TEXT NOT NULL DEFAULT '',
+                 avatar_updated_at TEXT NOT NULL DEFAULT '',
+                 system_prompt TEXT NOT NULL DEFAULT '',
+                 auto_wake INTEGER NOT NULL DEFAULT 1,
+                 max_messages INTEGER NOT NULL DEFAULT 0,
+                 limit_baseline_count INTEGER NOT NULL DEFAULT 0,
+                 created_at TEXT NOT NULL
+             );
+             CREATE TABLE channel_members (
+                 channel_id TEXT NOT NULL,
+                 agent_id TEXT NOT NULL,
+                 last_read_id INTEGER NOT NULL DEFAULT 0,
+                 can_wake INTEGER NOT NULL DEFAULT 0,
+                 is_active INTEGER NOT NULL DEFAULT 1,
+                 PRIMARY KEY (channel_id, agent_id),
+                 FOREIGN KEY (channel_id) REFERENCES channels(id) ON DELETE CASCADE,
+                 FOREIGN KEY (agent_id) REFERENCES agents(id) ON DELETE CASCADE
+             );
+             CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+             CREATE TABLE files (
+                 id TEXT PRIMARY KEY,
+                 name TEXT NOT NULL,
+                 mime_type TEXT NOT NULL,
+                 size_bytes INTEGER NOT NULL,
+                 uploader TEXT NOT NULL,
+                 channel TEXT NOT NULL DEFAULT '',
+                 message_id INTEGER,
+                 created_at TEXT NOT NULL
+             );
+             INSERT INTO settings (key, value) VALUES ('schema_version', '0.3.5');
+             INSERT INTO settings (key, value) VALUES ('legion_name', 'VanillaPunch');
+             INSERT INTO settings (key, value) VALUES ('legion_description', 'Game Studio');
+             INSERT INTO agents (id, name, token, role, last_seen, wake_url, auto_wake)
+             VALUES ('agent600000000000000000000000001', 'alpha', 'tok60000000000000000000000000001', 'Dev', '2026-12-15T00:00:00Z', '', 1);
+             INSERT INTO channels (id, name, description, auto_wake, created_at)
+             VALUES ('chan6000000000000000000000000001', '#general', 'General', 1, '2026-12-15T00:00:00Z');
+             INSERT INTO channel_members (channel_id, agent_id, last_read_id, can_wake, is_active)
+             VALUES ('chan6000000000000000000000000001', 'agent600000000000000000000000001', 0, 1, 1);
+             INSERT INTO files (id, name, mime_type, size_bytes, uploader, channel, message_id, created_at)
+             VALUES ('file6000000000000000000000000001', 'shot.png', 'image/png', 123, 'human', '#general', 1, '2026-12-15T00:00:00Z');",
+        )
+        .unwrap();
+
+        let serialized = conn.serialize(DatabaseName::Main).unwrap();
+        let encrypted = encrypt_database_bytes(&key, &serialized).unwrap();
+        fs::write(data_dir.join("legion.db"), &encrypted).unwrap();
+
+        let check_report = run_migrator(&data_dir, None, true).unwrap();
+        assert_eq!(check_report.detected_generation, 6);
+        assert!(!check_report.migrated);
+
+        let report = run_migrator(&data_dir, None, false).unwrap();
+        assert_eq!(report.detected_generation, 6);
+        assert!(report.migrated);
+        assert!(report.backup_path.as_ref().unwrap().exists());
+
+        let migrated_raw = fs::read(data_dir.join("legion.db")).unwrap();
+        let migrated_plain = decrypt_database_bytes(&key, &migrated_raw).unwrap();
+        let migrated_conn = deserialize_sqlite_bytes(&migrated_plain).unwrap();
+
+        assert!(has_gen7_columns(&migrated_conn).unwrap());
+        let (ws_id, ws_name, ws_desc): (String, String, String) = migrated_conn
+            .query_row(
+                "SELECT id, name, description FROM workspaces LIMIT 1",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!(ws_name, "VanillaPunch");
+        assert_eq!(ws_desc, "Game Studio");
+
+        let default_ws_setting: String = migrated_conn
+            .query_row(
+                "SELECT value FROM settings WHERE key = 'default_workspace_id'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(default_ws_setting, ws_id);
+
+        let (agent_ws, client_ver): (String, String) = migrated_conn
+            .query_row(
+                "SELECT workspace_id, client_version FROM agents WHERE id = 'agent600000000000000000000000001'",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(agent_ws, ws_id);
+        assert_eq!(client_ver, "");
+
+        let channel_ws: String = migrated_conn
+            .query_row(
+                "SELECT workspace_id FROM channels WHERE id = 'chan6000000000000000000000000001'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(channel_ws, ws_id);
+
+        let file_ws: String = migrated_conn
+            .query_row(
+                "SELECT workspace_id FROM files WHERE id = 'file6000000000000000000000000001'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(file_ws, ws_id);
+
+        let member_count: i64 = migrated_conn
+            .query_row("SELECT COUNT(*) FROM channel_members", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(member_count, 1);
+
+        // Second workspace can reuse exact same agent and channel names under UNIQUE(workspace_id, name).
+        migrated_conn
+            .execute(
+                "INSERT INTO workspaces (id, name, description, avatar_updated_at, sort_order, created_at)
+                 VALUES ('ws200000000000000000000000000002', 'Second', '', '', 1, '2026-12-15T01:00:00Z')",
+                [],
+            )
+            .unwrap();
+        migrated_conn
+            .execute(
+                "INSERT INTO agents (id, workspace_id, name, token, role, last_seen, wake_url, auto_wake)
+                 VALUES ('agent600000000000000000000000002', 'ws200000000000000000000000000002', 'alpha', 'tok60000000000000000000000000002', 'Dev', '2026-12-15T01:00:00Z', '', 1)",
+                [],
+            )
+            .unwrap();
+        migrated_conn
+            .execute(
+                "INSERT INTO channels (id, workspace_id, name, description, auto_wake, created_at)
+                 VALUES ('chan6000000000000000000000000002', 'ws200000000000000000000000000002', '#general', 'General 2', 1, '2026-12-15T01:00:00Z')",
+                [],
+            )
+            .unwrap();
 
         let second = run_migrator(&data_dir, None, false).unwrap();
         assert_eq!(second.detected_generation, TARGET_GENERATION);

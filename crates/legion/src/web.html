@@ -2,7 +2,7 @@
 <html lang="ko">
 <head>
 <meta charset="UTF-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content" />
 <meta name="color-scheme" content="light dark" />
 <meta name="theme-color" content="#170a0e" />
 <meta name="apple-mobile-web-app-capable" content="yes" />
@@ -306,6 +306,11 @@ catch (ignoredError) {
     ::-webkit-scrollbar-thumb:hover { background: var(--scrollbar-thumb-hover); }
   }
 
+  html {
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+  }
+
   body {
     margin: 0;
     font-family: var(--ui-font-family);
@@ -315,11 +320,14 @@ catch (ignoredError) {
     accent-color: var(--accent);
     background: var(--bg);
     color: var(--text);
+    width: 100%;
     height: 100vh;
     height: 100dvh;
+    height: var(--app-viewport-height, 100dvh);
     display: flex;
     flex-direction: column;
     overflow: hidden;
+    overflow-x: clip;
     overflow-wrap: break-word;
     overscroll-behavior: none;
     user-select: none;
@@ -439,14 +447,46 @@ catch (ignoredError) {
   .toast { position: fixed; top: 56px; right: 16px; z-index: 60; background: var(--elevated); border: 1px solid var(--accent-border); color: var(--info-text); padding: 8px 14px; border-radius: var(--radius-sm); font-size: 0.92em; font-weight: 500; box-shadow: var(--shadow-modal); }
 
   main.workspace { flex: 1; display: flex; min-height: 0; overflow: hidden; }
+  .workspace-rail { width: 58px; flex-shrink: 0; background: var(--statusbar); border-right: 1px solid var(--border); display: flex; flex-direction: column; align-items: center; padding: 10px 6px; gap: 8px; overflow-y: auto; scrollbar-width: none; }
+  .workspace-rail-list { display: flex; flex-direction: column; align-items: center; gap: 8px; width: 100%; }
+  .workspace-rail-item { width: 40px; height: 40px; min-block-size: 40px; padding: 0; border-radius: 11px; border: 2px solid transparent; background: var(--card); color: var(--text-strong); display: flex; align-items: center; justify-content: center; overflow: hidden; font-weight: 700; font-size: 0.96em; position: relative; transition: border-radius 0.14s ease, border-color 0.14s ease, box-shadow 0.14s ease; }
+  .workspace-rail-item:hover { filter: none; background: var(--elevated-hover); border-color: var(--border-strong); }
+  .workspace-rail-item.active { border-color: var(--accent-secondary); border-radius: 13px; box-shadow: 0 0 0 2px var(--accent-soft); }
+  .workspace-rail-item img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .workspace-rail-add { width: 38px; height: 38px; min-block-size: 38px; padding: 0; border-radius: 11px; border: 1px dashed var(--border-strong); background: transparent; color: var(--muted); display: flex; align-items: center; justify-content: center; }
+  .workspace-rail-add:hover { background: var(--hover-bg); color: var(--text-strong); filter: none; }
+  .workspace-rail-spacer { margin-top: auto; display: flex; flex-direction: column; align-items: center; gap: 6px; padding-top: 8px; }
+
+  .mobile-workspace-bar { display: none; }
+  .mobile-ws-chip { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: var(--radius-pill); border: 1px solid var(--border); background: var(--card); color: var(--text); font-size: 0.88em; white-space: nowrap; flex-shrink: 0; min-block-size: 30px; font-weight: 500; }
+  .mobile-ws-chip.active { border-color: var(--accent-secondary); background: var(--card-selected); color: var(--on-selected); font-weight: 600; }
+
+  .dock-zone { display: flex; flex-direction: column; min-height: 0; min-width: 190px; max-width: 46vw; flex-shrink: 0; overflow: hidden; background: var(--sidebar-channels); position: relative; }
+  .dock-zone.empty { display: none !important; }
+  .dock-zone.dock-drop-active { outline: 2px dashed var(--accent); outline-offset: -3px; background: var(--accent-soft); }
+  .dock-zone-left { width: 268px; }
+  .dock-zone-middle, .dock-zone-right { width: 248px; background: var(--sidebar-agents); }
+  .dock-zone.has-collapsed-only { width: 40px !important; min-width: 40px !important; }
+  .dock-slot { flex: 1; display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
+  .workspace-profile-header { display: flex; align-items: center; gap: 9px; padding: 10px 12px; border-bottom: 1px solid var(--border); background: var(--statusbar); flex-shrink: 0; cursor: pointer; }
+  .workspace-profile-header:hover { background: var(--hover-bg); }
+  .workspace-profile-meta { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+  .workspace-profile-name { font-weight: 700; font-size: 0.98em; color: var(--text-strong); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .workspace-profile-desc { font-size: 0.82em; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
   .pane { display: flex; flex-direction: column; overflow: hidden; min-height: 0; flex-shrink: 0; }
-  .pane-agents { width: 248px; min-width: 190px; max-width: 44vw; background: var(--sidebar-agents); }
-  .pane-channels { width: 244px; min-width: 190px; max-width: 44vw; background: var(--sidebar-channels); }
-  .pane.collapsed { width: 38px !important; min-width: 38px !important; padding: 8px 3px; align-items: center; justify-content: flex-start; gap: 8px; }
+  .dock-slot .pane { width: 100% !important; max-width: none !important; min-width: 0 !important; flex: 1 1 0; border-bottom: 1px solid var(--border); }
+  .dock-slot .pane:last-child { border-bottom: none; }
+  .pane-agents { background: var(--sidebar-agents); }
+  .pane-channels { background: var(--sidebar-channels); }
+  .pane.dock-dragging { opacity: 0.55; }
+  .pane-header[draggable="true"] { cursor: grab; }
+  .pane-header[draggable="true"]:active { cursor: grabbing; }
+  .pane.collapsed { width: 100% !important; min-width: 0 !important; flex: 0 0 auto !important; padding: 6px 8px; align-items: center; justify-content: flex-start; gap: 8px; }
   .pane.collapsed > :not(.pane-collapsed-bar) { display: none !important; }
-  .pane-collapsed-bar { display: none; flex-direction: column; align-items: center; gap: 8px; width: 100%; }
+  .pane-collapsed-bar { display: none; flex-direction: row; align-items: center; gap: 8px; width: 100%; }
   .pane.collapsed .pane-collapsed-bar { display: flex; }
-  .pane-collapsed-label { writing-mode: vertical-rl; text-orientation: mixed; font-size: 0.85em; font-weight: 500; letter-spacing: 0.4px; color: var(--muted); margin-top: 4px; }
+  .pane-collapsed-label { font-size: 0.86em; font-weight: 500; letter-spacing: 0.2px; color: var(--muted); }
 
   .pane-resizer { width: 1px; flex-shrink: 0; background: var(--border); position: relative; touch-action: none; }
   .pane-resizer::after { content: ''; position: absolute; inset: 0 -3px; cursor: col-resize; z-index: 5; }
@@ -584,15 +624,22 @@ catch (ignoredError) {
   .msg-group.from-user .msg-sender { color: var(--sender-user); }
   .msg-target-tag { font-size: 0.85em; color: var(--muted); background: var(--badge-bg); padding: 1px 6px; border-radius: var(--radius-pill); }
   .msg-time { font-size: 0.85em; color: var(--muted); opacity: 0.82; white-space: nowrap; }
-  .msg-menu-group { margin-left: auto; display: inline-flex; align-items: center; gap: 2px; opacity: 0; transition: opacity 0.12s ease; }
-  .msg-group:hover .msg-menu-group, .msg-item:hover .msg-menu-group, .msg-group:focus-within .msg-menu-group { opacity: 0.95; }
-  @media (pointer: coarse) { .msg-menu-group { opacity: 0.85; } }
+  .msg-menu-group { position: absolute; top: 0; right: 2px; z-index: 3; display: inline-flex; align-items: center; gap: 2px; padding: 1px 4px; border-radius: var(--radius-xs); background: var(--elevated); border: 1px solid var(--border); box-shadow: var(--shadow-card); opacity: 0; transition: opacity 0.12s ease; }
+  .msg-item:hover .msg-menu-group, .msg-item:focus-within .msg-menu-group { opacity: 1; }
 
   .msg-item { display: flex; flex-direction: column; gap: 4px; position: relative; padding: 2px 0; }
-  .msg-cont-row { display: flex; align-items: flex-start; gap: 8px; }
-  .msg-body { white-space: pre-wrap; word-break: break-word; overflow-wrap: break-word; flex: 1; min-width: 0; font-weight: 400; text-wrap: pretty; }
-  .msg-reply-quote { font-size: 0.88em; color: var(--muted); padding: 4px 9px; border-left: 3px solid var(--accent-secondary); background: var(--badge-bg); border-radius: var(--radius-xs); display: flex; flex-direction: column; gap: 1px; margin-bottom: 2px; }
+  .msg-item.msg-jump-highlight { animation: legionMsgJumpHighlight 1.6s ease; }
+  @keyframes legionMsgJumpHighlight {
+    0% { background: var(--accent-soft); border-radius: var(--radius-xs); }
+    100% { background: transparent; }
+  }
+  .msg-cont-row { display: flex; align-items: flex-start; gap: 8px; min-width: 0; }
+  .msg-body { white-space: pre-wrap; word-break: keep-all; overflow-wrap: anywhere; flex: 1; min-width: 0; font-weight: 400; }
+  .msg-reply-quote { font-size: 0.88em; color: var(--muted); padding: 4px 9px; border-left: 3px solid var(--accent-secondary); background: var(--badge-bg); border-radius: var(--radius-xs); display: flex; flex-direction: column; gap: 1px; margin-bottom: 2px; cursor: pointer; }
+  .msg-reply-quote:hover { background: var(--hover-bg); }
   .msg-reply-quote strong { color: var(--text-strong); font-weight: 600; }
+  .msg-reply-compact { display: inline-flex; align-items: center; gap: 4px; width: fit-content; min-block-size: 22px; padding: 1px 8px; margin-bottom: 2px; border-radius: var(--radius-pill); border: 1px solid var(--border); background: var(--badge-bg); color: var(--muted); font-size: 0.82em; font-weight: 500; }
+  .msg-reply-compact:hover { background: var(--hover-bg); color: var(--text-strong); filter: none; }
   .msg-meta-badges { display: flex; gap: 5px; flex-wrap: wrap; margin-top: 2px; }
   .msg-system { display: flex; align-items: center; gap: 8px; padding: 5px 12px; margin: 2px 0; border-radius: var(--radius-sm); background: var(--badge-bg); font-size: 0.88em; color: var(--muted); }
   .msg-system .msg-body { font-style: italic; }
@@ -617,25 +664,43 @@ catch (ignoredError) {
   .file-filter-bar .tab-btn { border: 1px solid var(--border); border-radius: var(--radius-sm); }
   .files-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 10px; }
 
-  /* Composer & Reply / Call Options */
-  .pending-bar { padding: 6px 24px; border-top: 1px solid var(--border); background: var(--panel); display: flex; flex-wrap: wrap; gap: 6px; }
-  .pending-pill { background: var(--card); border: 1px solid var(--border-strong); border-radius: var(--radius-sm); padding: 3px 10px; font-size: 0.88em; display: inline-flex; align-items: center; gap: 6px; }
-  .pending-pill button { background: transparent; border: none; color: var(--icon-color); padding: 0; min-block-size: 20px; }
+  /* Composer & Reply / Mention Autocomplete / Pending Thumbnails */
+  .pending-bar { padding: 7px 24px; border-top: 1px solid var(--border); background: var(--panel); display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .pending-pill { background: var(--card); border: 1px solid var(--border-strong); border-radius: var(--radius-sm); padding: 4px 8px; font-size: 0.86em; display: inline-flex; align-items: center; gap: 7px; max-width: 240px; }
+  .pending-thumb-img { width: 42px; height: 42px; border-radius: var(--radius-xs); object-fit: cover; background: var(--media-bg); cursor: pointer; flex-shrink: 0; border: 1px solid var(--border); }
+  .pending-thumb-meta { min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+  .pending-thumb-name { font-weight: 500; color: var(--text-strong); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .pending-thumb-size { font-size: 0.84em; color: var(--muted); }
+  .pending-pill button { background: transparent; border: none; color: var(--icon-color); padding: 2px; min-block-size: 20px; min-inline-size: 20px; flex-shrink: 0; }
   .composer-reply-bar { padding: 6px 24px; border-top: 1px solid var(--border); background: var(--panel); display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 0.92em; color: var(--muted); }
-  .composer-options-bar { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; padding: 0 2px 6px; font-size: 0.88em; }
-  .composer-opt-btn { min-block-size: 26px; padding: 3px 10px; font-size: 0.88em; border-radius: var(--radius-sm); border: 1px solid var(--border-strong); background: var(--input-bg); color: var(--muted); }
+  .composer-opt-btn { min-block-size: 26px; padding: 3px 9px; font-size: 0.84em; border-radius: var(--radius-sm); border: 1px solid var(--border-strong); background: var(--input-bg); color: var(--muted); white-space: nowrap; }
   .composer-opt-btn:hover:not(:disabled) { background: var(--hover-bg); color: var(--text-strong); filter: none; }
   .composer-opt-btn.active { background: var(--selected-bg); border-color: var(--accent); color: var(--on-selected); }
-  .composer-call-chip { min-block-size: 26px; padding: 3px 9px; font-size: 0.88em; border-radius: var(--radius-sm); border: 1px solid var(--border); background: transparent; color: var(--muted); }
-  .composer-call-chip:hover:not(:disabled) { background: var(--hover-bg); color: var(--text-strong); filter: none; }
-  .composer-call-chip.active { background: var(--wake-call-bg); border-color: var(--wake-call-fg); color: var(--wake-call-fg); }
 
-  form.composer { padding: 8px 24px 14px; background: var(--bg); flex-shrink: 0; }
-  .composer-box { display: flex; align-items: flex-end; gap: 8px; border: 1px solid var(--border-strong); border-radius: var(--radius-lg); background: var(--panel); padding: 6px 8px 6px 10px; box-shadow: var(--shadow-card); }
+  form.composer { position: relative; padding: 8px 24px 14px; background: var(--bg); flex-shrink: 0; }
+  .mention-popup { position: absolute; left: 24px; right: 24px; bottom: calc(100% + 2px); max-height: 220px; overflow-y: auto; background: var(--elevated); border: 1px solid var(--border-strong); border-radius: var(--radius-md); padding: 5px; box-shadow: var(--shadow-modal); z-index: 45; display: flex; flex-direction: column; gap: 2px; }
+  .mention-item { width: 100%; justify-content: flex-start; text-align: left; gap: 8px; padding: 6px 10px; min-block-size: 30px; border-radius: var(--radius-xs); border: none; background: transparent; color: var(--text); font-size: 0.92em; font-weight: 500; }
+  .mention-item:hover, .mention-item.active { background: var(--hover-bg); color: var(--text-strong); filter: none; }
+  .mention-item-sub { margin-left: auto; font-size: 0.84em; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 45%; }
+  .composer-box { display: flex; align-items: flex-end; gap: 6px; border: 1px solid var(--border-strong); border-radius: var(--radius-lg); background: var(--panel); padding: 6px 8px 6px 10px; box-shadow: var(--shadow-card); }
   .composer-box:focus-within { border-color: var(--focus-ring); box-shadow: 0 0 0 2px var(--focus-ring-soft); }
   .composer-box textarea[name="payload"] { flex: 1; min-width: 0; min-height: 36px; max-height: 160px; field-sizing: content; border: none; box-shadow: none; background: transparent; resize: none; padding: 6px 4px; font-size: var(--log-font-size); line-height: 1.45; overflow-y: auto; }
   .composer-box textarea[name="payload"]:focus-visible { outline: none; box-shadow: none; }
   .composer-actions { display: flex; align-items: center; gap: 4px; flex-shrink: 0; }
+  .composer-inline-tool { min-block-size: 28px; min-inline-size: 28px; padding: 0 6px; border-radius: var(--radius-sm); background: transparent; border: 1px solid transparent; color: var(--icon-color); font-weight: 600; font-size: 0.92em; }
+  .composer-inline-tool:hover { background: var(--hover-bg); color: var(--text-strong); filter: none; }
+
+  .appearance-preview-box { border: 1px solid var(--border-strong); border-radius: var(--radius-md); background: var(--bg); padding: 12px 14px; display: flex; flex-direction: column; gap: 5px; }
+  .agent-fields-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
+  .workspace-cards-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 10px; }
+  .workspace-card { background: var(--card); border: 1px solid var(--border); border-radius: var(--radius-md); padding: 11px; display: flex; flex-direction: column; gap: 8px; cursor: pointer; transition: border-color 0.12s ease, background-color 0.12s ease; }
+  .workspace-card:hover { background: var(--card-hover); border-color: var(--border-strong); }
+  .workspace-card.active { border-color: var(--accent-secondary); background: var(--card-selected); box-shadow: var(--shadow-card); }
+  .workspace-card-head { display: flex; align-items: center; gap: 9px; min-width: 0; }
+  .workspace-card-meta { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+  .workspace-card-name { font-weight: 600; color: var(--text-strong); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .workspace-card-desc { font-size: 0.84em; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .workspace-card-actions { display: flex; align-items: center; justify-content: flex-end; gap: 4px; }
 
   /* Settings Page */
   .settings-page { flex: 1; display: flex; overflow: hidden; background: var(--bg); min-height: 0; }
@@ -777,13 +842,32 @@ catch (ignoredError) {
     .user-pill { padding: 3px 8px; flex-shrink: 0; }
     #optionsBadgeBtn { display: none !important; }
     .status-bar { display: none; }
+    .workspace-rail { display: none !important; }
+    .mobile-workspace-bar { display: flex; align-items: center; gap: 6px; padding: 6px 10px; border-bottom: 1px solid var(--border); background: var(--statusbar); overflow-x: auto; scrollbar-width: none; flex-shrink: 0; }
+    .workspace-profile-header { display: none; }
     .pane-resizer { display: none !important; }
-    .pane.collapsed { width: 100% !important; min-width: 0 !important; padding: 0; }
+    .dock-zone { width: 100% !important; max-width: none !important; min-width: 0 !important; flex: 1; background: var(--bg); }
+    .pane.collapsed { width: 100% !important; min-width: 0 !important; padding: 0; flex: 1 1 0 !important; }
     .pane.collapsed > :not(.pane-collapsed-bar) { display: flex !important; }
     .pane-collapsed-bar { display: none !important; }
     #collapseAgentsPaneBtn, #collapseChannelsPaneBtn { display: none; }
-    .pane-agents, .pane-channels { width: 100% !important; max-width: none !important; border: none; flex: 1; }
+    .pane-agents, .pane-channels { width: 100% !important; max-width: none !important; border: none !important; flex: 1; }
     .feed { width: 100%; flex: 1; }
+    .msg-menu-group { position: static; align-self: flex-end; background: transparent; border: none; box-shadow: none; padding: 0; margin-top: 2px; opacity: 0.78; }
+    .pending-bar { padding: 6px 10px; }
+    .composer-reply-bar { padding: 6px 10px; }
+    .mention-popup { left: 10px; right: 10px; }
+    input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]),
+    textarea,
+    select {
+      font-size: max(16px, var(--ui-font-size));
+    }
+    .filter-box { font-size: max(16px, var(--ui-font-size)); }
+    .composer-box { gap: 4px; padding: 5px 6px; }
+    .composer-box textarea[name="payload"] { font-size: max(16px, var(--log-font-size)); line-height: 1.4; }
+    .composer-opt-btn { padding: 3px 7px; font-size: 0.82em; }
+    html.mobile-keyboard-open .mobile-bottom-nav { display: none !important; }
+    html.mobile-keyboard-open form.composer { padding-bottom: 8px; }
     .settings-page { flex-direction: column; }
     .settings-nav { width: 100%; flex-direction: row; overflow-x: auto; gap: 4px; border-right: none; border-bottom: 1px solid var(--border); padding: 8px; scrollbar-width: none; }
     .settings-back-btn { display: none; }
@@ -801,9 +885,15 @@ catch (ignoredError) {
     .mobile-nav-btn.active { color: var(--text-strong); background: var(--card-selected); box-shadow: inset 0 2px 0 0 var(--accent); filter: none; }
     .mobile-nav-btn.active:hover:not(:disabled) { background: var(--card-selected); color: var(--text-strong); filter: none; }
     .mobile-nav-badge { position: absolute; top: 4px; right: 18%; background: var(--accent); color: var(--on-accent); border-radius: var(--radius-pill); padding: 0 5px; font-size: 0.78em; line-height: 15px; }
-    main.workspace[data-mobile-view="feed"] .pane-agents, main.workspace[data-mobile-view="feed"] .pane-channels { display: none !important; }
-    main.workspace[data-mobile-view="channels"] .pane-agents, main.workspace[data-mobile-view="channels"] .feed { display: none !important; }
-    main.workspace[data-mobile-view="agents"] .pane-channels, main.workspace[data-mobile-view="agents"] .feed { display: none !important; }
+    main.workspace[data-mobile-view="feed"] .dock-zone { display: none !important; }
+    main.workspace[data-mobile-view="channels"] .feed,
+    main.workspace[data-mobile-view="agents"] .feed { display: none !important; }
+    main.workspace[data-mobile-view="channels"] .pane-agents,
+    main.workspace[data-mobile-view="agents"] .pane-channels { display: none !important; }
+    main.workspace[data-mobile-view="channels"] .dock-zone:not(:has(.pane-channels)),
+    main.workspace[data-mobile-view="agents"] .dock-zone:not(:has(.pane-agents)) { display: none !important; }
+    main.workspace[data-mobile-view="channels"] .dock-zone:has(.pane-channels),
+    main.workspace[data-mobile-view="agents"] .dock-zone:has(.pane-agents) { display: flex !important; }
     dialog { max-width: 100vw; width: 100vw !important; max-height: 88dvh; margin-top: auto; margin-bottom: 0; border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
   }
 </style>
@@ -902,93 +992,118 @@ catch (ignoredError) {
 
   <div id="statusBanner" class="banner" role="status"></div>
   <div id="toast" class="toast hidden" role="status"></div>
+  <div id="mobileWorkspaceBar" class="mobile-workspace-bar" aria-label="Workspaces"></div>
 
   <main class="workspace" id="mainWorkspace" data-mobile-view="feed">
-    <aside class="pane pane-agents" id="agentsPane">
-      <div class="pane-collapsed-bar">
-        <button id="expandAgentsPaneBtn" type="button" class="icon-btn-sm"><svg class="ico-sm"><use href="#ico-expand-right"/></svg></button>
-        <span class="pane-collapsed-label" data-i18n="nav_agents">에이전트</span>
+    <nav id="workspaceRail" class="workspace-rail" aria-label="Workspaces">
+      <div id="workspaceRailList" class="workspace-rail-list"></div>
+      <button id="addWorkspaceRailBtn" type="button" class="workspace-rail-add" title="Add workspace"><svg class="ico-sm"><use href="#ico-plus"/></svg></button>
+      <div class="workspace-rail-spacer">
+        <button id="openWorkspaceListBtn" type="button" class="icon-btn-sm" title="Workspaces"><svg class="ico-sm"><use href="#ico-menu"/></svg></button>
       </div>
-      <div class="pane-header">
-        <div class="pane-header-left">
-          <button id="toggleAgentsSectionBtn" type="button" class="pane-section-toggle" aria-expanded="true"><svg class="ico-sm"><use href="#ico-chevron-down"/></svg><span data-i18n="nav_agents">에이전트</span></button>
-          <span id="agentsPaneCount" class="pane-count">0</span>
+    </nav>
+
+    <div id="dockZoneLeft" class="dock-zone dock-zone-left" data-dock-zone="left">
+      <div id="workspaceProfileHeader" class="workspace-profile-header" role="button" tabindex="0">
+        <div id="workspaceProfileAvatar" class="avatar-wrap sm"></div>
+        <div class="workspace-profile-meta">
+          <div id="workspaceProfileName" class="workspace-profile-name">Legion</div>
+          <div id="workspaceProfileDesc" class="workspace-profile-desc hidden"></div>
         </div>
-        <div class="pane-header-actions">
-          <button id="toggleAddAgentBtn" type="button" class="icon-btn-sm"><svg class="ico-sm"><use href="#ico-plus"/></svg></button>
-          <button id="collapseAgentsPaneBtn" type="button" class="icon-btn-sm"><svg class="ico-sm"><use href="#ico-collapse-left"/></svg></button>
-        </div>
+        <button id="editActiveWorkspaceBtn" type="button" class="icon-btn-sm"><svg class="ico-sm"><use href="#ico-settings"/></svg></button>
       </div>
-      <form id="addAgentForm" class="add-popover-form hidden">
-        <input id="newAgentName" name="name" required />
-        <input id="newAgentRole" name="role" />
-        <div class="add-popover-actions">
-          <button id="cancelAddAgentBtn" type="button" class="ghost" data-i18n="btn_cancel">취소</button>
-          <button type="submit" data-i18n="btn_add">추가</button>
-        </div>
-      </form>
-      <div class="pane-pinned">
-        <div id="userInboxCard" class="card view-card">
-          <div class="card-shell">
-            <div id="userInboxAvatar" class="avatar-wrap"></div>
-            <div class="card-main">
-              <div class="card-title-row">
-                <span class="card-title" data-i18n="inbox_title">나의 수신함</span>
-              </div>
-              <div id="userInboxSub" class="card-sub"></div>
+      <div id="dockSlotLeft" class="dock-slot">
+        <aside class="pane pane-channels" id="channelsPane" data-pane-key="channels">
+          <div class="pane-collapsed-bar">
+            <button id="expandChannelsPaneBtn" type="button" class="icon-btn-sm"><svg class="ico-sm"><use href="#ico-expand-right"/></svg></button>
+            <span class="pane-collapsed-label" data-i18n="nav_channels">채널</span>
+          </div>
+          <div class="pane-header" id="channelsPaneHeader" draggable="true">
+            <div class="pane-header-left">
+              <button id="toggleChannelsSectionBtn" type="button" class="pane-section-toggle" aria-expanded="true"><svg class="ico-sm"><use href="#ico-chevron-down"/></svg><span data-i18n="nav_channels">채널</span></button>
+              <span id="channelsPaneCount" class="pane-count">0</span>
             </div>
-            <div class="card-actions">
-              <span id="userInboxBadge" class="pill accent hidden">0</span>
+            <div class="pane-header-actions">
+              <button id="toggleAddChannelBtn" type="button" class="icon-btn-sm"><svg class="ico-sm"><use href="#ico-plus"/></svg></button>
+              <button id="collapseChannelsPaneBtn" type="button" class="icon-btn-sm"><svg class="ico-sm"><use href="#ico-collapse-left"/></svg></button>
             </div>
           </div>
-        </div>
+          <form id="addChannelForm" class="add-popover-form hidden">
+            <input id="newChannelName" name="name" required />
+            <input id="newChannelDesc" name="description" />
+            <div class="add-popover-actions">
+              <button id="cancelAddChannelBtn" type="button" class="ghost" data-i18n="btn_cancel">취소</button>
+              <button type="submit" data-i18n="btn_add">추가</button>
+            </div>
+          </form>
+          <div class="pane-pinned">
+            <div id="allMessagesItem" class="card view-card selected">
+              <div class="card-shell">
+                <div class="card-main">
+                  <div class="card-title-row">
+                    <span class="card-title" data-i18n="all_messages">전체 메시지</span>
+                  </div>
+                </div>
+                <div class="card-actions">
+                  <span id="allMessagesCountBadge" class="pill hidden"></span>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div id="channelsList" class="pane-list"></div>
+        </aside>
+
+        <aside class="pane pane-agents" id="agentsPane" data-pane-key="agents">
+          <div class="pane-collapsed-bar">
+            <button id="expandAgentsPaneBtn" type="button" class="icon-btn-sm"><svg class="ico-sm"><use href="#ico-expand-right"/></svg></button>
+            <span class="pane-collapsed-label" data-i18n="nav_agents">에이전트</span>
+          </div>
+          <div class="pane-header" id="agentsPaneHeader" draggable="true">
+            <div class="pane-header-left">
+              <button id="toggleAgentsSectionBtn" type="button" class="pane-section-toggle" aria-expanded="true"><svg class="ico-sm"><use href="#ico-chevron-down"/></svg><span data-i18n="nav_agents">에이전트</span></button>
+              <span id="agentsPaneCount" class="pane-count">0</span>
+            </div>
+            <div class="pane-header-actions">
+              <button id="toggleAddAgentBtn" type="button" class="icon-btn-sm"><svg class="ico-sm"><use href="#ico-plus"/></svg></button>
+              <button id="collapseAgentsPaneBtn" type="button" class="icon-btn-sm"><svg class="ico-sm"><use href="#ico-collapse-left"/></svg></button>
+            </div>
+          </div>
+          <form id="addAgentForm" class="add-popover-form hidden">
+            <input id="newAgentName" name="name" required />
+            <input id="newAgentRole" name="role" />
+            <div class="add-popover-actions">
+              <button id="cancelAddAgentBtn" type="button" class="ghost" data-i18n="btn_cancel">취소</button>
+              <button type="submit" data-i18n="btn_add">추가</button>
+            </div>
+          </form>
+          <div class="pane-pinned">
+            <div id="userInboxCard" class="card view-card">
+              <div class="card-shell">
+                <div id="userInboxAvatar" class="avatar-wrap"></div>
+                <div class="card-main">
+                  <div class="card-title-row">
+                    <span class="card-title" data-i18n="inbox_title">나의 수신함</span>
+                  </div>
+                  <div id="userInboxSub" class="card-sub"></div>
+                </div>
+                <div class="card-actions">
+                  <span id="userInboxBadge" class="pill accent hidden">0</span>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div id="agentsList" class="pane-list"></div>
+        </aside>
       </div>
-      <div id="agentsList" class="pane-list"></div>
-    </aside>
+    </div>
 
     <div id="resizerLeft" class="pane-resizer" role="separator" aria-orientation="vertical"></div>
 
-    <aside class="pane pane-channels" id="channelsPane">
-      <div class="pane-collapsed-bar">
-        <button id="expandChannelsPaneBtn" type="button" class="icon-btn-sm"><svg class="ico-sm"><use href="#ico-expand-right"/></svg></button>
-        <span class="pane-collapsed-label" data-i18n="nav_channels">채널</span>
-      </div>
-      <div class="pane-header">
-        <div class="pane-header-left">
-          <button id="toggleChannelsSectionBtn" type="button" class="pane-section-toggle" aria-expanded="true"><svg class="ico-sm"><use href="#ico-chevron-down"/></svg><span data-i18n="nav_channels">채널</span></button>
-          <span id="channelsPaneCount" class="pane-count">0</span>
-        </div>
-        <div class="pane-header-actions">
-          <button id="toggleAddChannelBtn" type="button" class="icon-btn-sm"><svg class="ico-sm"><use href="#ico-plus"/></svg></button>
-          <button id="collapseChannelsPaneBtn" type="button" class="icon-btn-sm"><svg class="ico-sm"><use href="#ico-collapse-left"/></svg></button>
-        </div>
-      </div>
-      <form id="addChannelForm" class="add-popover-form hidden">
-        <input id="newChannelName" name="name" required />
-        <input id="newChannelDesc" name="description" />
-        <div class="add-popover-actions">
-          <button id="cancelAddChannelBtn" type="button" class="ghost" data-i18n="btn_cancel">취소</button>
-          <button type="submit" data-i18n="btn_add">추가</button>
-        </div>
-      </form>
-      <div class="pane-pinned">
-        <div id="allMessagesItem" class="card view-card selected">
-          <div class="card-shell">
-            <div class="card-main">
-              <div class="card-title-row">
-                <span class="card-title" data-i18n="all_messages">전체 메시지</span>
-              </div>
-            </div>
-            <div class="card-actions">
-              <span id="allMessagesCountBadge" class="pill hidden"></span>
-            </div>
-          </div>
-        </div>
-      </div>
-      <div id="channelsList" class="pane-list"></div>
-    </aside>
+    <div id="dockZoneMiddle" class="dock-zone dock-zone-middle empty" data-dock-zone="middle">
+      <div id="dockSlotMiddle" class="dock-slot"></div>
+    </div>
 
-    <div id="resizerRight" class="pane-resizer" role="separator" aria-orientation="vertical"></div>
+    <div id="resizerRight" class="pane-resizer hidden" role="separator" aria-orientation="vertical"></div>
 
     <section class="feed" id="feedSection" data-drop-label="여기에 파일을 놓아 업로드">
       <div class="feed-header">
@@ -1041,22 +1156,25 @@ catch (ignoredError) {
       </div>
       <div id="pendingFilesBar" class="pending-bar hidden"></div>
       <form class="composer hidden" id="sendForm">
+        <div id="mentionPopup" class="mention-popup hidden" role="listbox"></div>
         <input id="composerFileInput" type="file" multiple class="hidden" />
-        <div id="composerOptionsBar" class="composer-options-bar hidden">
-          <span id="composerCallLabel" class="hint" data-i18n="label_call_targets">호출 대상</span>
-          <div id="composerCallChips" style="display:flex;gap:4px;flex-wrap:wrap;"></div>
-          <button id="composerCallAllBtn" type="button" class="composer-opt-btn" data-i18n="btn_call_all">전체 호출</button>
-          <button id="composerNoReplyBtn" type="button" class="composer-opt-btn" data-i18n="btn_no_reply">응답 불필요</button>
-        </div>
         <div class="composer-box">
           <button id="composerUploadBtn" type="button" class="icon-btn"><svg class="ico"><use href="#ico-paperclip"/></svg></button>
+          <button id="composerMentionBtn" type="button" class="composer-inline-tool" title="@">@</button>
+          <button id="composerHashBtn" type="button" class="composer-inline-tool" title="#">#</button>
           <textarea id="composerPayload" name="payload" rows="1"></textarea>
           <div class="composer-actions">
+            <button id="composerNoReplyBtn" type="button" class="composer-opt-btn" data-i18n="btn_no_reply">응답 불필요</button>
             <button id="composerSendBtn" type="submit" class="icon-btn primary"><svg class="ico"><use href="#ico-send"/></svg></button>
           </div>
         </div>
       </form>
     </section>
+
+    <div id="resizerFarRight" class="pane-resizer hidden" role="separator" aria-orientation="vertical"></div>
+    <div id="dockZoneRight" class="dock-zone dock-zone-right empty" data-dock-zone="right">
+      <div id="dockSlotRight" class="dock-slot"></div>
+    </div>
   </main>
 
   <section id="settingsPage" class="settings-page hidden" aria-label="Settings">
@@ -1091,6 +1209,13 @@ catch (ignoredError) {
             <div class="modal-field"><label for="editLegionNameInput" data-i18n="label_workspace_name">워크스페이스 이름</label><input id="editLegionNameInput" name="legion_name" /></div>
             <div class="modal-field"><label for="editLegionDescInput" data-i18n="label_workspace_desc">워크스페이스 설명</label><input id="editLegionDescInput" name="legion_description" /></div>
           </div>
+        </div>
+        <div class="settings-card">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
+            <strong data-i18n="settings_workspaces_heading">워크스페이스 관리</strong>
+            <button id="settingsAddWorkspaceBtn" type="button" class="secondary"><svg class="ico-sm"><use href="#ico-plus"/></svg><span data-i18n="btn_add_workspace">워크스페이스 추가</span></button>
+          </div>
+          <div id="settingsWorkspaceCards" class="workspace-cards-grid"></div>
         </div>
       </div>
 
@@ -1152,7 +1277,34 @@ catch (ignoredError) {
               <span id="fontSizeValueBadge" class="pill accent slider-value-pill">13px</span>
             </div>
           </div>
+          <div class="modal-field">
+            <label data-i18n="label_appearance_preview">미리보기</label>
+            <div id="appearancePreviewBox" class="appearance-preview-box">
+              <div class="msg-head">
+                <span class="msg-sender" data-i18n="preview_sample_sender">게임기획자 미선쨩</span>
+                <span class="msg-target-tag">#general</span>
+                <span class="msg-time">12:34</span>
+              </div>
+              <div id="appearancePreviewBody" class="msg-body" style="font-size: var(--log-font-size);" data-i18n="preview_sample_body">설정 변경 시 대화 글자 크기와 글꼴이 실시간으로 적용됩니다.</div>
+            </div>
+          </div>
+          <div class="modal-field">
+            <label data-i18n="label_agent_card_fields">에이전트 카드 표시 항목</label>
+            <div class="agent-fields-grid">
+              <label class="checkbox-row"><input type="checkbox" data-agent-field="role" checked /><span data-i18n="label_role">역할</span></label>
+              <label class="checkbox-row"><input type="checkbox" data-agent-field="model" checked /><span data-i18n="label_model">모델</span></label>
+              <label class="checkbox-row"><input type="checkbox" data-agent-field="effort" /><span data-i18n="label_effort">추론 강도</span></label>
+              <label class="checkbox-row"><input type="checkbox" data-agent-field="provider" /><span data-i18n="label_provider">공급자</span></label>
+              <label class="checkbox-row"><input type="checkbox" data-agent-field="device" /><span data-i18n="label_device">실행 장비 정보</span></label>
+              <label class="checkbox-row"><input type="checkbox" data-agent-field="client_version" /><span data-i18n="label_client_version">클라이언트 버전</span></label>
+              <label class="checkbox-row"><input type="checkbox" data-agent-field="scope_badge" /><span data-i18n="badge_workspace_scope">전체 조회</span></label>
+            </div>
+          </div>
+          <label class="checkbox-row"><input id="autoScrollToggle" type="checkbox" checked /><span data-i18n="label_auto_scroll">새 메시지 도착 시 자동 스크롤</span></label>
           <label class="checkbox-row"><input id="showAllMsgCountToggle" type="checkbox" /><span data-i18n="label_show_all_count">전체 메시지 카드에 메시지 개수 표시</span></label>
+          <div class="settings-actions">
+            <button id="resetDockLayoutBtn" type="button" class="ghost" data-i18n="btn_reset_layout">레이아웃 초기화 (슬랙 기본)</button>
+          </div>
         </div>
       </div>
 
@@ -1486,6 +1638,51 @@ catch (ignoredError) {
     <button id="mediaDownloadBtn" type="button"><svg class="ico-sm"><use href="#ico-download"/></svg><span data-i18n="btn_download">다운로드</span></button>
   </div>
 </dialog>
+
+<dialog id="workspaceDialog" closedby="any" aria-labelledby="workspaceDialogTitle">
+  <form id="editWorkspaceForm" class="dialog-form">
+    <div class="dialog-header">
+      <h1 id="workspaceDialogTitle" data-i18n="workspace_dialog_title">워크스페이스 설정</h1>
+      <button id="closeWorkspaceDialogBtn" type="button" class="icon-btn-sm"><svg class="ico-sm"><use href="#ico-close"/></svg></button>
+    </div>
+    <div class="dialog-body">
+      <div id="workspaceAvatarEditRow" style="display:flex;align-items:center;gap:12px;">
+        <div id="editWorkspaceAvatarPreview" class="avatar-wrap lg"></div>
+        <div style="display:flex;flex-direction:column;gap:6px;">
+          <input id="editWorkspaceAvatarFile" type="file" accept="image/*" class="hidden" />
+          <div style="display:flex;gap:6px;flex-wrap:wrap;">
+            <button id="uploadWorkspaceAvatarBtn" type="button" class="secondary" data-i18n="btn_avatar_change">아바타 변경</button>
+            <button id="deleteWorkspaceAvatarBtn" type="button" class="danger hidden" data-i18n="btn_avatar_delete">아바타 삭제</button>
+          </div>
+        </div>
+      </div>
+      <div class="modal-field"><label for="editWorkspaceNameInput" data-i18n="label_workspace_name">워크스페이스 이름</label><input id="editWorkspaceNameInput" required /></div>
+      <div class="modal-field"><label for="editWorkspaceDescInput" data-i18n="label_workspace_desc">워크스페이스 설명</label><input id="editWorkspaceDescInput" /></div>
+    </div>
+    <div class="dialog-footer">
+      <button id="deleteWorkspaceDialogBtn" type="button" class="danger hidden" data-i18n="btn_delete">삭제</button>
+      <div style="display:flex;gap:8px;margin-left:auto;">
+        <button id="cancelWorkspaceDialogBtn" type="button" class="ghost" data-i18n="btn_cancel">취소</button>
+        <button type="submit" data-i18n="btn_save">저장</button>
+      </div>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="workspaceListDialog" class="wide" closedby="any" aria-labelledby="workspaceListDialogTitle">
+  <div class="dialog-form">
+    <div class="dialog-header">
+      <h1 id="workspaceListDialogTitle" data-i18n="settings_workspaces_heading">워크스페이스 관리</h1>
+      <div class="card-actions">
+        <button id="modalAddWorkspaceBtn" type="button" class="secondary"><svg class="ico-sm"><use href="#ico-plus"/></svg><span data-i18n="btn_add_workspace">워크스페이스 추가</span></button>
+        <button id="closeWorkspaceListDialogBtn" type="button" class="icon-btn-sm"><svg class="ico-sm"><use href="#ico-close"/></svg></button>
+      </div>
+    </div>
+    <div class="dialog-body">
+      <div id="workspaceListDialogGrid" class="workspace-cards-grid"></div>
+    </div>
+  </div>
+</dialog>
 <script>
 (() => {
   const I18N = {
@@ -1665,7 +1862,33 @@ catch (ignoredError) {
       toast_cloned: '에이전트가 복제되었습니다.',
       confirm_delete_agent: '에이전트를 삭제할까요?',
       confirm_delete_channel: '채널을 삭제할까요?',
-      confirm_rotate_token: '접속 토큰을 재발급하면 기존 세션은 다시 연결해야 합니다. 진행할까요?'
+      confirm_rotate_token: '접속 토큰을 재발급하면 기존 세션은 다시 연결해야 합니다. 진행할까요?',
+      settings_workspaces_heading: '워크스페이스 관리',
+      btn_add_workspace: '워크스페이스 추가',
+      workspace_dialog_title: '워크스페이스 설정',
+      confirm_delete_workspace: '이 워크스페이스를 삭제할까요? 소속 에이전트, 채널, 대화 내역이 모두 삭제됩니다.',
+      label_client_version: '클라이언트 버전',
+      label_appearance_preview: '미리보기',
+      preview_sample_sender: '게임기획자 미선쨩',
+      preview_sample_body: '설정 변경 시 대화 글자 크기와 글꼴이 실시간으로 적용됩니다.',
+      label_agent_card_fields: '에이전트 카드 표시 항목',
+      label_auto_scroll: '새 메시지 도착 시 자동 스크롤',
+      btn_reset_layout: '레이아웃 초기화 (슬랙 기본)',
+      label_active_workspace: '활성',
+      ctx_dock_left: '좌측 사이드바로 통합',
+      ctx_dock_middle: '중앙 열로 분리',
+      ctx_dock_right: '우측 열로 이동',
+      ctx_dock_reset: '레이아웃 초기화',
+      ctx_copy_selection: '선택 텍스트 복사',
+      ctx_copy_message: '메시지 전체 복사',
+      ctx_open_link: '새 탭에서 링크 열기',
+      ctx_copy_link: '링크 주소 복사',
+      ctx_reply: '답장하기',
+      ctx_cut: '잘라내기',
+      ctx_paste: '붙여넣기',
+      ctx_select_all: '전체 선택',
+      mention_all_desc: '채널 전체 에이전트 깨우기',
+      toast_layout_reset: '기본 레이아웃으로 복원되었습니다.'
     },
     en: {
       auth_login_badge: 'Sign In',
@@ -1843,7 +2066,33 @@ catch (ignoredError) {
       toast_cloned: 'Agent cloned.',
       confirm_delete_agent: 'Delete this agent?',
       confirm_delete_channel: 'Delete this channel?',
-      confirm_rotate_token: 'Rotating this token disconnects existing sessions. Continue?'
+      confirm_rotate_token: 'Rotating this token disconnects existing sessions. Continue?',
+      settings_workspaces_heading: 'Workspaces',
+      btn_add_workspace: 'Add Workspace',
+      workspace_dialog_title: 'Workspace Settings',
+      confirm_delete_workspace: 'Delete this workspace? All its agents, channels, and messages will be deleted.',
+      label_client_version: 'Client Version',
+      label_appearance_preview: 'Preview',
+      preview_sample_sender: 'Game Designer Misun',
+      preview_sample_body: 'Font family and size changes preview here in real time.',
+      label_agent_card_fields: 'Agent Card Fields',
+      label_auto_scroll: 'Auto-scroll on new messages',
+      btn_reset_layout: 'Reset Layout (Slack Default)',
+      label_active_workspace: 'Active',
+      ctx_dock_left: 'Dock in Left Sidebar',
+      ctx_dock_middle: 'Split to Middle Column',
+      ctx_dock_right: 'Move to Right Column',
+      ctx_dock_reset: 'Reset Layout',
+      ctx_copy_selection: 'Copy Selection',
+      ctx_copy_message: 'Copy Message',
+      ctx_open_link: 'Open Link in New Tab',
+      ctx_copy_link: 'Copy Link URL',
+      ctx_reply: 'Reply',
+      ctx_cut: 'Cut',
+      ctx_paste: 'Paste',
+      ctx_select_all: 'Select All',
+      mention_all_desc: 'Wake all active agents in channel',
+      toast_layout_reset: 'Layout restored to Slack default.'
     }
   };
 
@@ -1901,7 +2150,78 @@ catch (ignoredError) {
   let cropDragStartY = 0;
   let dragPayload = null;
   let contextAnchorElement = null;
+  let activeWorkspaceId = localStorage.getItem('legion_active_workspace_id') || '';
+  let cachedWorkspaces = [];
+  let editingWorkspaceId = null;
+  let autoScrollEnabled = localStorage.getItem('legion_auto_scroll') !== '0';
+  let pendingFilePreviewUrls = [];
+  let isSendingMessage = false;
+  let lastImeSubmitTimestamp = 0;
+  let activeMentionTrigger = null;
+  let activeMentionItems = [];
+  let activeMentionIndex = 0;
+  let dockDraggingPaneKey = '';
 
+  function defaultAgentCardFields() {
+    return {
+      role: true,
+      model: true,
+      effort: false,
+      provider: false,
+      device: false,
+      client_version: false,
+      scope_badge: false
+    };
+  }
+
+  function loadAgentCardFieldPreferences() {
+    const defaults = defaultAgentCardFields();
+    try {
+      const savedRaw = localStorage.getItem('legion_agent_card_fields_v1');
+      if (!savedRaw) {
+        return defaults;
+      }
+      const parsed = JSON.parse(savedRaw);
+      if (parsed && typeof parsed === 'object') {
+        return Object.assign(defaults, parsed);
+      }
+    }
+    catch (ignoredError) {
+    }
+    return defaults;
+  }
+
+  let agentCardFieldPreferences = loadAgentCardFieldPreferences();
+
+  function defaultDockLayout() {
+    return {
+      left: ['channels', 'agents'],
+      middle: [],
+      right: []
+    };
+  }
+
+  function loadDockLayoutState() {
+    try {
+      const savedRaw = localStorage.getItem('legion_dock_layout_v1');
+      if (savedRaw) {
+        const parsed = JSON.parse(savedRaw);
+        if (parsed && Array.isArray(parsed.left) && Array.isArray(parsed.middle) && Array.isArray(parsed.right)) {
+          const allAssigned = new Set(parsed.left.concat(parsed.middle, parsed.right));
+          if (allAssigned.has('channels') && allAssigned.has('agents')) {
+            return parsed;
+          }
+        }
+      }
+    }
+    catch (ignoredError) {
+    }
+    return defaultDockLayout();
+  }
+
+  let dockLayoutState = loadDockLayoutState();
+
+  const lastSeenBottomMessageIdByView = new Map();
   const fileBlobCache = new Map();
   const avatarUrlCache = new Map();
   const avatarPending = new Map();
@@ -1934,10 +2254,28 @@ catch (ignoredError) {
   const toastElement = document.getElementById('toast');
 
   const mainWorkspace = document.getElementById('mainWorkspace');
+  const mobileWorkspaceBar = document.getElementById('mobileWorkspaceBar');
+  const workspaceRailList = document.getElementById('workspaceRailList');
+  const addWorkspaceRailBtn = document.getElementById('addWorkspaceRailBtn');
+  const openWorkspaceListBtn = document.getElementById('openWorkspaceListBtn');
+  const dockZoneLeft = document.getElementById('dockZoneLeft');
+  const dockZoneMiddle = document.getElementById('dockZoneMiddle');
+  const dockZoneRight = document.getElementById('dockZoneRight');
+  const dockSlotLeft = document.getElementById('dockSlotLeft');
+  const dockSlotMiddle = document.getElementById('dockSlotMiddle');
+  const dockSlotRight = document.getElementById('dockSlotRight');
+  const workspaceProfileHeader = document.getElementById('workspaceProfileHeader');
+  const workspaceProfileAvatar = document.getElementById('workspaceProfileAvatar');
+  const workspaceProfileName = document.getElementById('workspaceProfileName');
+  const workspaceProfileDesc = document.getElementById('workspaceProfileDesc');
+  const editActiveWorkspaceBtn = document.getElementById('editActiveWorkspaceBtn');
   const agentsPane = document.getElementById('agentsPane');
   const channelsPane = document.getElementById('channelsPane');
+  const agentsPaneHeader = document.getElementById('agentsPaneHeader');
+  const channelsPaneHeader = document.getElementById('channelsPaneHeader');
   const resizerLeft = document.getElementById('resizerLeft');
   const resizerRight = document.getElementById('resizerRight');
+  const resizerFarRight = document.getElementById('resizerFarRight');
   const agentsListElement = document.getElementById('agentsList');
   const channelsListElement = document.getElementById('channelsList');
   const agentsPaneCountElement = document.getElementById('agentsPaneCount');
@@ -1971,10 +2309,11 @@ catch (ignoredError) {
   const composerReplyBar = document.getElementById('composerReplyBar');
   const composerReplyText = document.getElementById('composerReplyText');
   const sendForm = document.getElementById('sendForm');
-  const composerOptionsBar = document.getElementById('composerOptionsBar');
-  const composerCallChips = document.getElementById('composerCallChips');
-  const composerCallAllBtn = document.getElementById('composerCallAllBtn');
+  const mentionPopup = document.getElementById('mentionPopup');
+  const composerMentionBtn = document.getElementById('composerMentionBtn');
+  const composerHashBtn = document.getElementById('composerHashBtn');
   const composerNoReplyBtn = document.getElementById('composerNoReplyBtn');
+  const composerSendBtn = document.getElementById('composerSendBtn');
   const composerFileInput = document.getElementById('composerFileInput');
   const composerPayloadInput = document.getElementById('composerPayload');
   const cardContextMenu = document.getElementById('cardContextMenu');
@@ -1985,11 +2324,17 @@ catch (ignoredError) {
   const editUserDescInput = document.getElementById('editUserDescInput');
   const editLegionNameInput = document.getElementById('editLegionNameInput');
   const editLegionDescInput = document.getElementById('editLegionDescInput');
+  const settingsWorkspaceCards = document.getElementById('settingsWorkspaceCards');
+  const settingsAddWorkspaceBtn = document.getElementById('settingsAddWorkspaceBtn');
   const userAvatarPreview = document.getElementById('userAvatarPreview');
   const uploadUserAvatarFile = document.getElementById('uploadUserAvatarFile');
   const deleteUserAvatarBtn = document.getElementById('deleteUserAvatarBtn');
   const fontSizeSlider = document.getElementById('fontSizeSlider');
   const fontSizeValueBadge = document.getElementById('fontSizeValueBadge');
+  const appearancePreviewBox = document.getElementById('appearancePreviewBox');
+  const appearancePreviewBody = document.getElementById('appearancePreviewBody');
+  const autoScrollToggle = document.getElementById('autoScrollToggle');
+  const resetDockLayoutBtn = document.getElementById('resetDockLayoutBtn');
   const showAllMsgCountToggle = document.getElementById('showAllMsgCountToggle');
   const wakeWebhookUrlInput = document.getElementById('wakeWebhookUrlInput');
   const wakeWebhookTokenInput = document.getElementById('wakeWebhookTokenInput');
@@ -2013,6 +2358,17 @@ catch (ignoredError) {
   const mediaPreviewStage = document.getElementById('mediaPreviewStage');
   const mediaOpenNewTabBtn = document.getElementById('mediaOpenNewTabBtn');
   const mediaDownloadBtn = document.getElementById('mediaDownloadBtn');
+  const workspaceDialog = document.getElementById('workspaceDialog');
+  const editWorkspaceForm = document.getElementById('editWorkspaceForm');
+  const editWorkspaceNameInput = document.getElementById('editWorkspaceNameInput');
+  const editWorkspaceDescInput = document.getElementById('editWorkspaceDescInput');
+  const editWorkspaceAvatarPreview = document.getElementById('editWorkspaceAvatarPreview');
+  const editWorkspaceAvatarFile = document.getElementById('editWorkspaceAvatarFile');
+  const deleteWorkspaceAvatarBtn = document.getElementById('deleteWorkspaceAvatarBtn');
+  const deleteWorkspaceDialogBtn = document.getElementById('deleteWorkspaceDialogBtn');
+  const workspaceAvatarEditRow = document.getElementById('workspaceAvatarEditRow');
+  const workspaceListDialog = document.getElementById('workspaceListDialog');
+  const workspaceListDialogGrid = document.getElementById('workspaceListDialogGrid');
 
   const statusDot = document.getElementById('statusDot');
   const statusText = document.getElementById('statusText');
@@ -2063,10 +2419,12 @@ catch (ignoredError) {
     updateComposerVisibility();
     updateFeedHeader();
     updateFilesTabLabel();
+    renderWorkspaceNavigation();
     renderAgents(cachedAgents);
     renderChannels(cachedChannels);
     renderedSignature = '';
     renderLogs();
+    renderAppearancePreview();
     populateAiGuideContent();
   }
 
@@ -2238,6 +2596,9 @@ catch (ignoredError) {
     if (activePassword) {
       headersObject.Authorization = 'Bearer ' + activePassword;
     }
+    if (activeWorkspaceId) {
+      headersObject['X-Workspace-Id'] = activeWorkspaceId;
+    }
     return headersObject;
   }
 
@@ -2343,6 +2704,28 @@ catch (ignoredError) {
       providerIconPending.delete(slug);
     });
     providerIconPending.set(slug, fetchPromise);
+  }
+
+  function buildWorkspaceAvatarHtml(workspaceRecord, sizeClass) {
+    const classSuffix = sizeClass ? (' ' + sizeClass) : '';
+    const workspaceName = workspaceRecord && workspaceRecord.name ? workspaceRecord.name : 'Legion';
+    const hasAvatar = Boolean(workspaceRecord && workspaceRecord.has_avatar);
+    const updatedAt = (workspaceRecord && workspaceRecord.avatar_updated_at) ? workspaceRecord.avatar_updated_at : '';
+    const avatarKey = (workspaceRecord && workspaceRecord.id && hasAvatar)
+      ? ('__ws__|' + workspaceRecord.id + '|' + updatedAt)
+      : '';
+    const cachedUrl = avatarKey ? avatarUrlCache.get(avatarKey) : null;
+    if (avatarKey && !cachedUrl) {
+      const endpointUrl = '/api/user/workspaces/' + encodeURIComponent(workspaceRecord.id) + '/avatar?v=' + encodeURIComponent(updatedAt);
+      hydrateProtectedAvatar(avatarKey, endpointUrl, 'data-avatar-key');
+    }
+    if (avatarKey && cachedUrl !== 'MISS') {
+      const sourceAttr = cachedUrl ? escapeHtml(cachedUrl) : '';
+      return '<div class="avatar-wrap' + classSuffix + '"><div class="avatar-tile"><img data-avatar-key="' + escapeHtml(avatarKey) + '" src="' + sourceAttr + '" alt="' + escapeHtml(workspaceName) + '"/></div></div>';
+    }
+    const initial = escapeHtml(workspaceName.slice(0, 1).toUpperCase() || 'L');
+    const bgColor = avatarHueColor(workspaceName);
+    return '<div class="avatar-wrap' + classSuffix + '"><div class="avatar-tile" style="background:' + escapeHtml(bgColor) + ';color:#ffffff;border-color:transparent;">' + initial + '</div></div>';
   }
 
   function buildUserAvatarHtml(sizeClass) {
@@ -2627,6 +3010,10 @@ catch (ignoredError) {
     }
   }
 
+  function saveAgentCardFieldPreferences() {
+    localStorage.setItem('legion_agent_card_fields_v1', JSON.stringify(agentCardFieldPreferences));
+  }
+
   function renderAgents(agents) {
     renderInboxCard();
     agentsPaneCountElement.textContent = String(agents.length);
@@ -2634,32 +3021,43 @@ catch (ignoredError) {
     const boltIcon = svgIconMarkup('ico-bolt', true);
     const draggableAttr = isCoarsePointer() ? 'false' : 'true';
     const orderedAgents = sortItemsBySavedOrder(agents, 'legion_agent_order');
-    const lightEffective = isLightModeEffective();
 
     agentsListElement.innerHTML = orderedAgents.map((agent) => {
       const selectedClass = (activeScope === 'dm' && activeDmAgent === agent.name) ? ' selected' : '';
       const inactiveClass = agent.is_active === false ? ' is-inactive' : '';
       const modeValue = effectiveWakeMode(agent);
       const subParts = [];
-      if (agent.role) {
+      if (agentCardFieldPreferences.role && agent.role) {
         subParts.push(agent.role);
       }
-      if (agent.model) {
+      if (agentCardFieldPreferences.model && agent.model) {
         subParts.push(agent.model);
       }
-      const subLine = subParts.length ? '<div class="card-sub">' + escapeHtml(subParts.join(' ')) + '</div>' : '';
-      const badges = [];
-      if (agent.is_active === false) {
-        badges.push('<span class="pill danger">' + escapeHtml(t('badge_inactive')) + '</span>');
+      if (agentCardFieldPreferences.effort && agent.effort) {
+        subParts.push(agent.effort);
       }
-      if (agent.scope === 'workspace') {
-        badges.push('<span class="pill call">' + escapeHtml(t('badge_workspace_scope')) + '</span>');
+      if (agentCardFieldPreferences.provider && agent.provider) {
+        subParts.push(agent.provider);
       }
+      if (agentCardFieldPreferences.device && agent.device_info) {
+        subParts.push(agent.device_info);
+      }
+      if (agentCardFieldPreferences.client_version && agent.client_version) {
+        subParts.push('v' + agent.client_version);
+      }
+      const subLine = subParts.length ? '<div class="card-sub">' + escapeHtml(subParts.join(' · ')) + '</div>' : '';
+
+      const titlePills = [];
       if (agent.user_dm_unread > 0) {
-        badges.push('<span class="pill accent">' + agent.user_dm_unread + escapeHtml(t('badge_msg_count')) + '</span>');
+        titlePills.push('<span class="pill accent">' + agent.user_dm_unread + escapeHtml(t('badge_msg_count')) + '</span>');
       }
-      if (agent.effort) {
-        badges.push('<span class="pill">' + escapeHtml(agent.effort) + '</span>');
+      if (agent.is_active === false) {
+        titlePills.push('<span class="pill danger">' + escapeHtml(t('badge_inactive')) + '</span>');
+      }
+
+      const badges = [];
+      if (agentCardFieldPreferences.scope_badge && agent.scope === 'workspace') {
+        badges.push('<span class="pill call">' + escapeHtml(t('badge_workspace_scope')) + '</span>');
       }
       if (!agent.channels || agent.channels.length === 0) {
         badges.push('<span class="pill warn">' + escapeHtml(t('badge_unassigned')) + '</span>');
@@ -2673,7 +3071,7 @@ catch (ignoredError) {
         + '<div class="card-shell">'
         + buildAvatarHtml(agent, { showOnline: true })
         + '<div class="card-main">'
-        + '<div class="card-title-row"><span class="card-title">' + escapeHtml(agent.name) + '</span></div>'
+        + '<div class="card-title-row"><span class="card-title">' + escapeHtml(agent.name) + '</span>' + titlePills.join('') + '</div>'
         + subLine
         + badgesHtml
         + '</div>'
@@ -2706,6 +3104,9 @@ catch (ignoredError) {
       if (channel.max_messages > 0) {
         badges.push('<span class="pill' + (channel.limit_reached ? ' danger' : '') + '">' + channel.current_messages + '/' + channel.max_messages + '</span>');
       }
+      else if (isChannelCountVisible(channel.name)) {
+        badges.push('<span class="pill">' + (channel.total_messages || 0) + escapeHtml(t('badge_msg_count')) + '</span>');
+      }
       if (modeValue === 'speakers') {
         badges.push('<span class="pill green">' + escapeHtml(t('badge_speakers')) + ' ' + (channel.speakers || []).length + '</span>');
       }
@@ -2714,9 +3115,6 @@ catch (ignoredError) {
       }
       if (channel.system_prompt) {
         badges.push('<span class="pill">SYS</span>');
-      }
-      if (isChannelCountVisible(channel.name)) {
-        badges.push('<span class="pill">' + (channel.total_messages || 0) + escapeHtml(t('badge_msg_count')) + '</span>');
       }
       const customColorClass = channel.color ? ' has-custom-color' : '';
       const colorStyle = channel.color
@@ -2840,7 +3238,7 @@ catch (ignoredError) {
     }
   }
 
-  function renderLogs() {
+  function getVisibleLogsForCurrentScope() {
     const filterText = filterInput.value.trim().toLowerCase();
     let visibleLogs = [];
     if (activeScope === 'inbox') {
@@ -2852,30 +3250,73 @@ catch (ignoredError) {
     else if (activeScope === 'channel' && activeChannel !== null) {
       visibleLogs = cachedChannelMessages.length
         ? cachedChannelMessages.slice()
-        : allLogs.filter((messageRecord) => messageRecord.target === activeChannel);
+        : allLogs.filter((messageRecord) => {
+          return messageRecord.target === activeChannel;
+        });
     }
     else {
       visibleLogs = allLogs.slice();
     }
-
     if (filterText) {
-      visibleLogs = visibleLogs.filter((messageRecord) =>
-        messageRecord.sender.toLowerCase().includes(filterText) ||
-        messageRecord.target.toLowerCase().includes(filterText) ||
-        messageRecord.payload.toLowerCase().includes(filterText) ||
-        (messageRecord.files && messageRecord.files.some((fileInfo) => fileInfo.name.toLowerCase().includes(filterText)))
-      );
+      visibleLogs = visibleLogs.filter((messageRecord) => {
+        const hasMatchingFile = Boolean(messageRecord.files && messageRecord.files.some((fileInfo) => {
+          return fileInfo.name.toLowerCase().includes(filterText);
+        }));
+        return messageRecord.sender.toLowerCase().includes(filterText)
+          || messageRecord.target.toLowerCase().includes(filterText)
+          || messageRecord.payload.toLowerCase().includes(filterText)
+          || hasMatchingFile;
+      });
     }
+    return visibleLogs;
+  }
+
+  function updateNewMsgPillDisplay(unreadCount) {
+    if (unreadCount <= 0) {
+      newMsgPill.classList.add('hidden');
+      return;
+    }
+    if (currentLanguage === 'en') {
+      newMsgPill.textContent = unreadCount + ' ' + t('new_message_pill') + ' ↓';
+    }
+    else {
+      newMsgPill.textContent = t('new_message_pill') + ' ' + unreadCount + t('badge_msg_count') + ' ↓';
+    }
+    newMsgPill.classList.remove('hidden');
+  }
+
+  function jumpToMessageById(targetMessageId) {
+    if (!targetMessageId) {
+      return;
+    }
+    const targetElement = logsElement.querySelector('[data-message-id="' + String(targetMessageId) + '"]');
+    if (!targetElement) {
+      return;
+    }
+    targetElement.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    targetElement.classList.remove('msg-jump-highlight');
+    void targetElement.offsetWidth;
+    targetElement.classList.add('msg-jump-highlight');
+  }
+
+  function renderLogs() {
+    const filterText = filterInput.value.trim().toLowerCase();
+    const visibleLogs = getVisibleLogsForCurrentScope();
 
     const lastMessageId = visibleLogs.length ? visibleLogs[visibleLogs.length - 1].id : 0;
-    const channelColorSig = cachedChannels.map((channel) => channel.name + ':' + (channel.color || '')).join('|');
-    const agentColorSig = cachedAgents.map((agent) => agent.name + ':' + (agent.color || '') + ':' + (agent.avatar_updated_at || '')).join('|');
-    const viewKey = activeScope + '|' + (activeChannel || '') + '|' + (activeDmAgent || '');
+    const channelColorSig = cachedChannels.map((channel) => {
+      return channel.name + ':' + (channel.color || '');
+    }).join('|');
+    const agentColorSig = cachedAgents.map((agent) => {
+      return agent.name + ':' + (agent.color || '') + ':' + (agent.avatar_updated_at || '');
+    }).join('|');
+    const viewKey = (activeWorkspaceId || 'default') + '|' + activeScope + '|' + (activeChannel || '') + '|' + (activeDmAgent || '');
     const nextSignature = viewKey + '|' + filterText + '|' + channelColorSig + '|' + agentColorSig + '|' + currentUserAvatarUpdatedAt + '|' + visibleLogs.length + '|' + lastMessageId + '|' + currentLanguage;
     if (nextSignature === renderedSignature) {
       return;
     }
 
+    const previousSeenBottomId = lastSeenBottomMessageIdByView.get(viewKey) || 0;
     const wasNearBottom = (logsElement.scrollHeight - logsElement.scrollTop - logsElement.clientHeight) < 100;
     const scopeChanged = viewKey !== currentLogViewKey;
     currentLogViewKey = viewKey;
@@ -2895,13 +3336,18 @@ catch (ignoredError) {
     let lastSender = '';
     let lastTarget = '';
     let lastTimestamp = 0;
+    let previousRenderedMessageId = 0;
+    let previousRenderedReplyToId = 0;
 
     for (const messageRecord of visibleLogs) {
       if (messageRecord.sender === 'system') {
         lastGroup = null;
         lastSender = '';
+        previousRenderedMessageId = 0;
+        previousRenderedReplyToId = 0;
         const systemRow = document.createElement('div');
         systemRow.className = 'msg-system';
+        systemRow.setAttribute('data-message-id', String(messageRecord.id));
         systemRow.innerHTML = '<span class="msg-body">' + escapeHtml(messageRecord.payload) + '</span><span class="msg-time">' + escapeHtml(formatShortTime(messageRecord.created_at)) + '</span>';
         logsElement.appendChild(systemRow);
         continue;
@@ -2917,7 +3363,9 @@ catch (ignoredError) {
       if (!canGroup) {
         const groupElement = document.createElement('div');
         groupElement.className = 'msg-group' + (messageRecord.sender === currentUserName ? ' from-user' : '');
-        const senderAgent = cachedAgents.find((agent) => agent.name === messageRecord.sender);
+        const senderAgent = cachedAgents.find((agent) => {
+          return agent.name === messageRecord.sender;
+        });
         const accentHex = (senderAgent && senderAgent.color)
           ? senderAgent.color
           : (messageRecord.target.startsWith('#') ? getChannelColorHex(messageRecord.target) : '');
@@ -2942,7 +3390,9 @@ catch (ignoredError) {
         senderSpan.className = 'msg-sender';
         senderSpan.textContent = messageRecord.sender;
         senderSpan.addEventListener('click', () => {
-          const foundAgent = cachedAgents.find((agent) => agent.name === messageRecord.sender);
+          const foundAgent = cachedAgents.find((agent) => {
+            return agent.name === messageRecord.sender;
+          });
           if (foundAgent) {
             selectAgentDmView(foundAgent.name);
           }
@@ -2973,18 +3423,43 @@ catch (ignoredError) {
 
       const itemElement = document.createElement('div');
       itemElement.className = 'msg-item';
+      itemElement.setAttribute('data-message-id', String(messageRecord.id));
+      itemElement._messageRecord = messageRecord;
 
       if (messageRecord.reply_preview) {
-        const quoteElement = document.createElement('div');
-        quoteElement.className = 'msg-reply-quote';
-        const quoteAuthor = document.createElement('strong');
-        quoteAuthor.textContent = messageRecord.reply_preview.sender;
-        const quoteText = document.createElement('span');
-        quoteText.textContent = messageRecord.reply_preview.payload_excerpt;
-        quoteElement.appendChild(quoteAuthor);
-        quoteElement.appendChild(quoteText);
-        itemElement.appendChild(quoteElement);
+        const replyTargetId = Number(messageRecord.reply_to || messageRecord.reply_preview.id || 0);
+        const isConsecutiveDuplicate = replyTargetId > 0
+          && (replyTargetId === previousRenderedMessageId || replyTargetId === previousRenderedReplyToId);
+        if (isConsecutiveDuplicate) {
+          const compactChip = document.createElement('button');
+          compactChip.type = 'button';
+          compactChip.className = 'msg-reply-compact';
+          compactChip.textContent = '↩ ' + messageRecord.reply_preview.sender;
+          compactChip.addEventListener('click', () => {
+            jumpToMessageById(replyTargetId);
+          });
+          itemElement.appendChild(compactChip);
+        }
+        else {
+          const quoteElement = document.createElement('div');
+          quoteElement.className = 'msg-reply-quote';
+          quoteElement.setAttribute('role', 'button');
+          quoteElement.tabIndex = 0;
+          const quoteAuthor = document.createElement('strong');
+          quoteAuthor.textContent = messageRecord.reply_preview.sender;
+          const quoteText = document.createElement('span');
+          quoteText.textContent = messageRecord.reply_preview.payload_excerpt;
+          quoteElement.appendChild(quoteAuthor);
+          quoteElement.appendChild(quoteText);
+          quoteElement.addEventListener('click', () => {
+            jumpToMessageById(replyTargetId);
+          });
+          itemElement.appendChild(quoteElement);
+        }
       }
+
+      previousRenderedMessageId = Number(messageRecord.id || 0);
+      previousRenderedReplyToId = Number(messageRecord.reply_to || (messageRecord.reply_preview ? messageRecord.reply_preview.id : 0) || 0);
 
       const contentRow = document.createElement('div');
       contentRow.className = 'msg-cont-row';
@@ -2992,6 +3467,7 @@ catch (ignoredError) {
       bodyElement.className = 'msg-body';
       bodyElement.innerHTML = renderRichMessageText(messageRecord.payload);
       contentRow.appendChild(bodyElement);
+      itemElement.appendChild(contentRow);
 
       const actionGroup = document.createElement('div');
       actionGroup.className = 'msg-menu-group';
@@ -2999,7 +3475,7 @@ catch (ignoredError) {
       const replyButton = document.createElement('button');
       replyButton.type = 'button';
       replyButton.className = 'icon-btn-sm';
-      replyButton.title = 'Reply';
+      replyButton.title = t('ctx_reply');
       replyButton.innerHTML = replyIconMarkup;
       replyButton.addEventListener('click', (event) => {
         event.stopPropagation();
@@ -3017,9 +3493,7 @@ catch (ignoredError) {
         openMessageInfoModal(messageRecord);
       });
       actionGroup.appendChild(infoButton);
-
-      contentRow.appendChild(actionGroup);
-      itemElement.appendChild(contentRow);
+      itemElement.appendChild(actionGroup);
 
       const hasCallTargets = Array.isArray(messageRecord.call_targets) && messageRecord.call_targets.length > 0;
       if (messageRecord.call_all || hasCallTargets || messageRecord.no_reply) {
@@ -3059,12 +3533,27 @@ catch (ignoredError) {
       lastGroup.appendChild(itemElement);
     }
 
-    if (scopeChanged || wasNearBottom) {
+    if (scopeChanged) {
       logsElement.scrollTop = logsElement.scrollHeight;
+      lastSeenBottomMessageIdByView.set(viewKey, lastMessageId);
+      newMsgPill.classList.add('hidden');
+    }
+    else if (autoScrollEnabled && wasNearBottom) {
+      logsElement.scrollTop = logsElement.scrollHeight;
+      lastSeenBottomMessageIdByView.set(viewKey, lastMessageId);
       newMsgPill.classList.add('hidden');
     }
     else {
-      newMsgPill.classList.remove('hidden');
+      const unseenCount = visibleLogs.filter((record) => {
+        return Number(record.id) > previousSeenBottomId;
+      }).length;
+      if (unseenCount > 0) {
+        updateNewMsgPillDisplay(unseenCount);
+      }
+      else if (wasNearBottom) {
+        lastSeenBottomMessageIdByView.set(viewKey, lastMessageId);
+        newMsgPill.classList.add('hidden');
+      }
     }
   }
 
@@ -3100,8 +3589,12 @@ catch (ignoredError) {
   async function openMediaPreviewModal(fileRecord) {
     mediaPreviewTitle.textContent = fileRecord.name;
     mediaPreviewStage.innerHTML = '<span class="hint">Loading</span>';
+    mediaOpenNewTabBtn.classList.remove('hidden');
+    mediaDownloadBtn.classList.remove('hidden');
     mediaOpenNewTabBtn.onclick = null;
-    mediaDownloadBtn.onclick = () => downloadFileRecord(fileRecord);
+    mediaDownloadBtn.onclick = () => {
+      downloadFileRecord(fileRecord);
+    };
     openDialogModal(mediaPreviewDialog);
     try {
       const objectUrl = await fetchFileBlobUrl(fileRecord.id);
@@ -3308,6 +3801,9 @@ catch (ignoredError) {
     else if (cropTargetKind === 'channel') {
       endpointPath = '/api/user/channels/' + encodeURIComponent(cropTargetName) + '/avatar';
     }
+    else if (cropTargetKind === 'workspace') {
+      endpointPath = '/api/user/workspaces/' + encodeURIComponent(cropTargetName) + '/avatar';
+    }
 
     const authHeaders = buildAuthOnlyHeaders();
     authHeaders['Content-Type'] = 'image/png';
@@ -3326,6 +3822,14 @@ catch (ignoredError) {
     }
     else if (cropTargetKind === 'channel') {
       openChannelDialog(data.name);
+    }
+    else if (cropTargetKind === 'workspace') {
+      const updatedWorkspace = cachedWorkspaces.find((workspaceRecord) => {
+        return workspaceRecord.id === data.id;
+      });
+      if (updatedWorkspace) {
+        openWorkspaceDialog(updatedWorkspace);
+      }
     }
     showInfoToast(t('toast_saved'));
   }
@@ -3382,7 +3886,15 @@ catch (ignoredError) {
     }
   }
 
+  function clearPendingFilePreviewUrls() {
+    for (const previewUrl of pendingFilePreviewUrls) {
+      URL.revokeObjectURL(previewUrl);
+    }
+    pendingFilePreviewUrls = [];
+  }
+
   function renderPendingFiles() {
+    clearPendingFilePreviewUrls();
     if (!pendingFiles.length) {
       pendingFilesBar.classList.add('hidden');
       pendingFilesBar.replaceChildren();
@@ -3391,18 +3903,55 @@ catch (ignoredError) {
     pendingFilesBar.classList.remove('hidden');
     pendingFilesBar.replaceChildren();
     pendingFiles.forEach((fileItem, index) => {
-      const pill = document.createElement('span');
+      const pill = document.createElement('div');
       pill.className = 'pending-pill';
-      const label = document.createElement('span');
-      label.textContent = fileItem.name + ' ' + formatBytes(fileItem.size);
+      const isImageFile = String(fileItem.type || '').toLowerCase().startsWith('image/');
+      if (isImageFile) {
+        const previewUrl = URL.createObjectURL(fileItem);
+        pendingFilePreviewUrls.push(previewUrl);
+        const thumbImg = document.createElement('img');
+        thumbImg.className = 'pending-thumb-img';
+        thumbImg.src = previewUrl;
+        thumbImg.alt = fileItem.name || 'image';
+        thumbImg.addEventListener('click', () => {
+          mediaPreviewTitle.textContent = fileItem.name || t('preview_title');
+          mediaPreviewStage.replaceChildren();
+          const fullImg = document.createElement('img');
+          fullImg.src = previewUrl;
+          fullImg.alt = fileItem.name || 'image';
+          mediaPreviewStage.appendChild(fullImg);
+          mediaOpenNewTabBtn.classList.add('hidden');
+          mediaDownloadBtn.classList.add('hidden');
+          openDialogModal(mediaPreviewDialog);
+        });
+        pill.appendChild(thumbImg);
+      }
+      else {
+        const fileIconWrap = document.createElement('span');
+        fileIconWrap.innerHTML = svgIconMarkup('ico-doc', true);
+        pill.appendChild(fileIconWrap);
+      }
+
+      const metaDiv = document.createElement('div');
+      metaDiv.className = 'pending-thumb-meta';
+      const nameSpan = document.createElement('span');
+      nameSpan.className = 'pending-thumb-name';
+      nameSpan.textContent = fileItem.name;
+      const sizeSpan = document.createElement('span');
+      sizeSpan.className = 'pending-thumb-size';
+      sizeSpan.textContent = formatBytes(fileItem.size);
+      metaDiv.appendChild(nameSpan);
+      metaDiv.appendChild(sizeSpan);
+      pill.appendChild(metaDiv);
+
       const removeButton = document.createElement('button');
       removeButton.type = 'button';
+      removeButton.className = 'pending-thumb-remove';
       removeButton.innerHTML = svgIconMarkup('ico-close', true);
       removeButton.addEventListener('click', () => {
         pendingFiles.splice(index, 1);
         renderPendingFiles();
       });
-      pill.appendChild(label);
       pill.appendChild(removeButton);
       pendingFilesBar.appendChild(pill);
     });
@@ -3413,6 +3962,151 @@ catch (ignoredError) {
       pendingFiles.push(fileItem);
     }
     renderPendingFiles();
+  }
+
+  function closeMentionAutocomplete() {
+    activeMentionTrigger = null;
+    activeMentionItems = [];
+    activeMentionIndex = 0;
+    if (mentionPopup) {
+      mentionPopup.classList.add('hidden');
+      mentionPopup.replaceChildren();
+    }
+  }
+
+  function applyMentionSelection(selectionIndex) {
+    if (!activeMentionTrigger || !activeMentionItems.length) {
+      closeMentionAutocomplete();
+      return;
+    }
+    const clampedIndex = Math.max(0, Math.min(selectionIndex, activeMentionItems.length - 1));
+    const chosenItem = activeMentionItems[clampedIndex];
+    const currentValue = composerPayloadInput.value;
+    const beforeText = currentValue.slice(0, activeMentionTrigger.start);
+    const afterText = currentValue.slice(activeMentionTrigger.end);
+    const nextValue = beforeText + chosenItem.insert + afterText;
+    const nextCursorOffset = beforeText.length + chosenItem.insert.length;
+    composerPayloadInput.value = nextValue;
+    composerPayloadInput.setSelectionRange(nextCursorOffset, nextCursorOffset);
+    closeMentionAutocomplete();
+    resizeComposerTextarea();
+    composerPayloadInput.focus();
+  }
+
+  function renderMentionPopup() {
+    if (!activeMentionItems.length) {
+      mentionPopup.classList.add('hidden');
+      mentionPopup.replaceChildren();
+      return;
+    }
+    mentionPopup.replaceChildren();
+    activeMentionItems.forEach((mentionItem, index) => {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'mention-item' + (index === activeMentionIndex ? ' active' : '');
+      const labelSpan = document.createElement('span');
+      labelSpan.textContent = mentionItem.label;
+      button.appendChild(labelSpan);
+      if (mentionItem.sub) {
+        const subSpan = document.createElement('span');
+        subSpan.className = 'mention-item-sub';
+        subSpan.textContent = mentionItem.sub;
+        button.appendChild(subSpan);
+      }
+      button.addEventListener('mousedown', (event) => {
+        event.preventDefault();
+        applyMentionSelection(index);
+      });
+      mentionPopup.appendChild(button);
+    });
+    mentionPopup.classList.remove('hidden');
+  }
+
+  function updateMentionAutocomplete() {
+    if (sendForm.classList.contains('hidden')) {
+      closeMentionAutocomplete();
+      return;
+    }
+    const cursorPosition = composerPayloadInput.selectionStart || 0;
+    const textBeforeCursor = composerPayloadInput.value.slice(0, cursorPosition);
+    const triggerMatch = /(?:^|\s)([@#])([^\s@#]*)$/.exec(textBeforeCursor);
+    if (!triggerMatch) {
+      closeMentionAutocomplete();
+      return;
+    }
+    const triggerChar = triggerMatch[1];
+    const queryText = triggerMatch[2].toLowerCase();
+    const triggerStart = textBeforeCursor.lastIndexOf(triggerChar);
+    activeMentionTrigger = {
+      type: triggerChar,
+      start: triggerStart,
+      end: cursorPosition,
+      query: queryText
+    };
+
+    const candidateItems = [];
+    if (triggerChar === '@') {
+      candidateItems.push({
+        label: '@all',
+        insert: '@all ',
+        sub: t('mention_all_desc')
+      });
+      let agentPool = cachedAgents.filter((agentRecord) => {
+        return agentRecord.is_active !== false;
+      });
+      if (activeScope === 'channel' && activeChannel) {
+        const channelInfo = cachedChannels.find((channelRecord) => {
+          return channelRecord.name === activeChannel;
+        });
+        if (channelInfo && Array.isArray(channelInfo.members)) {
+          const memberSet = new Set(channelInfo.members);
+          const inactiveSet = new Set(channelInfo.inactive_members || []);
+          agentPool = agentPool.filter((agentRecord) => {
+            return memberSet.has(agentRecord.name) && !inactiveSet.has(agentRecord.name);
+          });
+        }
+      }
+      for (const agentRecord of agentPool) {
+        candidateItems.push({
+          label: '@' + agentRecord.name,
+          insert: '@' + agentRecord.name + ' ',
+          sub: agentRecord.role || agentRecord.model || ''
+        });
+      }
+    }
+    else if (triggerChar === '#') {
+      for (const channelRecord of cachedChannels) {
+        const displayChannel = formatChannelDisplayName(channelRecord.name);
+        candidateItems.push({
+          label: '#' + displayChannel,
+          insert: '#' + displayChannel + ' ',
+          sub: channelRecord.topic || channelRecord.description || ''
+        });
+      }
+    }
+
+    activeMentionItems = candidateItems.filter((candidate) => {
+      return !queryText || candidate.label.toLowerCase().includes(queryText);
+    });
+    activeMentionIndex = 0;
+    renderMentionPopup();
+  }
+
+  function insertComposerTriggerChar(triggerChar) {
+    if (sendForm.classList.contains('hidden')) {
+      return;
+    }
+    const currentValue = composerPayloadInput.value;
+    const selectionStart = composerPayloadInput.selectionStart || currentValue.length;
+    const selectionEnd = composerPayloadInput.selectionEnd || selectionStart;
+    const charBefore = selectionStart > 0 ? currentValue[selectionStart - 1] : '';
+    const prefix = (charBefore && !/\s/.test(charBefore)) ? (' ' + triggerChar) : triggerChar;
+    const nextValue = currentValue.slice(0, selectionStart) + prefix + currentValue.slice(selectionEnd);
+    const nextCursor = selectionStart + prefix.length;
+    composerPayloadInput.value = nextValue;
+    composerPayloadInput.focus();
+    composerPayloadInput.setSelectionRange(nextCursor, nextCursor);
+    updateMentionAutocomplete();
   }
 
   function startReplyToMessage(messageRecord) {
@@ -3441,37 +4135,7 @@ catch (ignoredError) {
   }
 
   function renderComposerCallOptions() {
-    composerCallAllBtn.classList.toggle('active', composerCallAll);
     composerNoReplyBtn.classList.toggle('active', composerNoReply);
-    if (activeScope !== 'channel' || !activeChannel) {
-      composerCallChips.replaceChildren();
-      return;
-    }
-    const channelInfo = cachedChannels.find((channel) => channel.name === activeChannel);
-    const members = channelInfo ? (channelInfo.members || []) : [];
-    const inactiveSet = new Set(channelInfo ? (channelInfo.inactive_members || []) : []);
-    composerCallChips.replaceChildren();
-    for (const memberName of members) {
-      if (inactiveSet.has(memberName)) {
-        continue;
-      }
-      const chipButton = document.createElement('button');
-      chipButton.type = 'button';
-      const isSelected = selectedCallTargets.has(memberName);
-      chipButton.className = 'composer-call-chip' + (isSelected ? ' active' : '');
-      chipButton.textContent = memberName;
-      chipButton.addEventListener('click', () => {
-        if (selectedCallTargets.has(memberName)) {
-          selectedCallTargets.delete(memberName);
-        }
-        else {
-          selectedCallTargets.add(memberName);
-          composerCallAll = false;
-        }
-        renderComposerCallOptions();
-      });
-      composerCallChips.appendChild(chipButton);
-    }
   }
 
   function updateComposerVisibility() {
@@ -3479,18 +4143,16 @@ catch (ignoredError) {
     if (canCompose) {
       sendForm.classList.remove('hidden');
       if (activeScope === 'channel' && activeChannel) {
-        composerOptionsBar.classList.remove('hidden');
         composerPayloadInput.placeholder = formatChannelDisplayName(activeChannel) + ' ' + t('placeholder_compose_channel');
       }
       else {
-        composerOptionsBar.classList.add('hidden');
         composerPayloadInput.placeholder = activeDmAgent + ' ' + t('placeholder_compose_channel');
       }
       renderComposerCallOptions();
     }
     else {
       sendForm.classList.add('hidden');
-      composerOptionsBar.classList.add('hidden');
+      closeMentionAutocomplete();
     }
   }
 
@@ -4300,6 +4962,16 @@ catch (ignoredError) {
       const latencyMs = Math.round(performance.now() - startedAt);
       lastSuccessfulAt = new Date();
 
+      cachedWorkspaces = Array.isArray(overview.workspaces) ? overview.workspaces : [];
+      if (overview.active_workspace_id) {
+        activeWorkspaceId = overview.active_workspace_id;
+        localStorage.setItem('legion_active_workspace_id', activeWorkspaceId);
+      }
+      else if (!activeWorkspaceId && cachedWorkspaces.length) {
+        activeWorkspaceId = cachedWorkspaces[0].id;
+        localStorage.setItem('legion_active_workspace_id', activeWorkspaceId);
+      }
+
       currentUserName = overview.user_name || 'human';
       currentUserTitle = overview.user_title || '';
       currentUserDescription = overview.user_description || '';
@@ -4327,11 +4999,15 @@ catch (ignoredError) {
       allLogs = overview.messages || [];
       cachedFiles = overview.files || [];
 
-      if (activeScope === 'channel' && activeChannel && !cachedChannels.some((channel) => channel.name === activeChannel)) {
+      if (activeScope === 'channel' && activeChannel && !cachedChannels.some((channel) => {
+        return channel.name === activeChannel;
+      })) {
         activeScope = 'all';
         activeChannel = null;
       }
-      if (activeScope === 'dm' && activeDmAgent && !cachedAgents.some((agent) => agent.name === activeDmAgent)) {
+      if (activeScope === 'dm' && activeDmAgent && !cachedAgents.some((agent) => {
+        return agent.name === activeDmAgent;
+      })) {
         activeScope = 'all';
         activeDmAgent = null;
       }
@@ -4346,6 +5022,7 @@ catch (ignoredError) {
         await loadDmMessagesForAgent(activeDmAgent);
       }
 
+      renderWorkspaceNavigation();
       renderAgents(cachedAgents);
       renderChannels(cachedChannels);
       applyScopeSelectionUi();
@@ -4410,6 +5087,247 @@ catch (ignoredError) {
     }
   }
 
+  function getActiveWorkspaceRecord() {
+    const matched = cachedWorkspaces.find((workspaceRecord) => {
+      return workspaceRecord.id === activeWorkspaceId;
+    });
+    if (matched) {
+      return matched;
+    }
+    if (cachedWorkspaces.length > 0) {
+      return cachedWorkspaces[0];
+    }
+    return {
+      id: activeWorkspaceId || '',
+      name: currentLegionName || 'Legion',
+      description: currentLegionDescription || '',
+      has_avatar: false,
+      avatar_updated_at: ''
+    };
+  }
+
+  function buildWorkspaceCardsMarkup(workspacesList) {
+    const canDelete = workspacesList.length > 1;
+    const activeBadgeText = escapeHtml(t('label_active_workspace'));
+    const editLabel = escapeHtml(t('ctx_edit'));
+    const upLabel = escapeHtml(t('ctx_move_up'));
+    const downLabel = escapeHtml(t('ctx_move_down'));
+    const deleteLabel = escapeHtml(t('ctx_delete'));
+    const upIcon = svgIconMarkup('ico-up', true);
+    const downIcon = svgIconMarkup('ico-down', true);
+    const editIcon = svgIconMarkup('ico-settings', true);
+    const deleteIcon = svgIconMarkup('ico-delete', true);
+
+    return workspacesList.map((workspaceRecord, index) => {
+      const isSelected = workspaceRecord.id === activeWorkspaceId;
+      const cardClass = 'workspace-card' + (isSelected ? ' active' : '');
+      const avatarHtml = buildWorkspaceAvatarHtml(workspaceRecord, '');
+      const safeId = escapeHtml(workspaceRecord.id);
+      const safeName = escapeHtml(workspaceRecord.name || 'Legion');
+      const safeDesc = workspaceRecord.description
+        ? '<div class="workspace-card-desc">' + escapeHtml(workspaceRecord.description) + '</div>'
+        : '';
+      const activePill = isSelected
+        ? '<span class="pill accent">' + activeBadgeText + '</span>'
+        : '';
+      const deleteButtonHtml = canDelete
+        ? '<button type="button" class="icon-btn-sm danger-hover" data-ws-action="delete" data-workspace-id="' + safeId + '" title="' + deleteLabel + '">' + deleteIcon + '</button>'
+        : '';
+      const moveUpDisabled = index === 0 ? ' disabled' : '';
+      const moveDownDisabled = index >= workspacesList.length - 1 ? ' disabled' : '';
+
+      return '<div class="' + cardClass + '" data-workspace-id="' + safeId + '">'
+        + '<div class="workspace-card-head">'
+        + avatarHtml
+        + '<div class="workspace-card-meta">'
+        + '<div class="workspace-card-name">' + safeName + '</div>'
+        + safeDesc
+        + '</div>'
+        + activePill
+        + '</div>'
+        + '<div class="workspace-card-actions">'
+        + '<button type="button" class="icon-btn-sm" data-ws-action="move-up" data-workspace-id="' + safeId + '" title="' + upLabel + '"' + moveUpDisabled + '>' + upIcon + '</button>'
+        + '<button type="button" class="icon-btn-sm" data-ws-action="move-down" data-workspace-id="' + safeId + '" title="' + downLabel + '"' + moveDownDisabled + '>' + downIcon + '</button>'
+        + '<button type="button" class="icon-btn-sm" data-ws-action="edit" data-workspace-id="' + safeId + '" title="' + editLabel + '">' + editIcon + '</button>'
+        + deleteButtonHtml
+        + '</div>'
+        + '</div>';
+    }).join('');
+  }
+
+  function renderWorkspaceNavigation() {
+    const activeWorkspace = getActiveWorkspaceRecord();
+    workspaceProfileAvatar.innerHTML = buildWorkspaceAvatarHtml(activeWorkspace, 'sm');
+    workspaceProfileName.textContent = activeWorkspace.name || 'Legion';
+    if (activeWorkspace.description) {
+      workspaceProfileDesc.textContent = activeWorkspace.description;
+      workspaceProfileDesc.classList.remove('hidden');
+    }
+    else {
+      workspaceProfileDesc.textContent = '';
+      workspaceProfileDesc.classList.add('hidden');
+    }
+
+    if (!cachedWorkspaces.length) {
+      workspaceRailList.replaceChildren();
+      mobileWorkspaceBar.replaceChildren();
+      if (settingsWorkspaceCards) {
+        settingsWorkspaceCards.replaceChildren();
+      }
+      if (workspaceListDialogGrid) {
+        workspaceListDialogGrid.replaceChildren();
+      }
+      return;
+    }
+
+    workspaceRailList.innerHTML = cachedWorkspaces.map((workspaceRecord) => {
+      const isSelected = workspaceRecord.id === activeWorkspaceId;
+      const safeId = escapeHtml(workspaceRecord.id);
+      const workspaceTitle = workspaceRecord.name || 'Legion';
+      const initial = escapeHtml(workspaceTitle.slice(0, 1).toUpperCase() || 'L');
+      const hasAvatar = Boolean(workspaceRecord.has_avatar);
+      const updatedAt = workspaceRecord.avatar_updated_at || '';
+      const avatarKey = hasAvatar ? ('__ws__|' + workspaceRecord.id + '|' + updatedAt) : '';
+      const cachedUrl = avatarKey ? avatarUrlCache.get(avatarKey) : null;
+      if (avatarKey && !cachedUrl) {
+        hydrateProtectedAvatar(
+          avatarKey,
+          '/api/user/workspaces/' + encodeURIComponent(workspaceRecord.id) + '/avatar?v=' + encodeURIComponent(updatedAt),
+          'data-avatar-key'
+        );
+      }
+      let innerHtml = '';
+      if (avatarKey && cachedUrl !== 'MISS') {
+        const srcAttr = cachedUrl ? escapeHtml(cachedUrl) : '';
+        innerHtml = '<img data-avatar-key="' + escapeHtml(avatarKey) + '" src="' + srcAttr + '" alt="' + escapeHtml(workspaceTitle) + '"/>';
+      }
+      else {
+        innerHtml = initial;
+      }
+      return '<button type="button" class="workspace-rail-item' + (isSelected ? ' active' : '') + '" data-workspace-id="' + safeId + '" title="' + escapeHtml(workspaceTitle) + '">'
+        + innerHtml
+        + '</button>';
+    }).join('');
+
+    mobileWorkspaceBar.innerHTML = cachedWorkspaces.map((workspaceRecord) => {
+      const isSelected = workspaceRecord.id === activeWorkspaceId;
+      const safeId = escapeHtml(workspaceRecord.id);
+      const safeName = escapeHtml(workspaceRecord.name || 'Legion');
+      return '<button type="button" class="mobile-ws-chip' + (isSelected ? ' active' : '') + '" data-workspace-id="' + safeId + '">'
+        + safeName
+        + '</button>';
+    }).join('') + '<button type="button" class="mobile-ws-chip" data-mobile-add-ws="1">+</button>';
+
+    const cardsMarkup = buildWorkspaceCardsMarkup(cachedWorkspaces);
+    if (settingsWorkspaceCards) {
+      settingsWorkspaceCards.innerHTML = cardsMarkup;
+    }
+    if (workspaceListDialogGrid) {
+      workspaceListDialogGrid.innerHTML = cardsMarkup;
+    }
+  }
+
+  async function switchWorkspace(nextWorkspaceId) {
+    if (!nextWorkspaceId || nextWorkspaceId === activeWorkspaceId) {
+      return;
+    }
+    activeWorkspaceId = nextWorkspaceId;
+    localStorage.setItem('legion_active_workspace_id', activeWorkspaceId);
+    activeScope = 'all';
+    activeChannel = null;
+    activeDmAgent = null;
+    selectedCallTargets.clear();
+    clearPendingReply();
+    cachedAgents = [];
+    cachedChannels = [];
+    allLogs = [];
+    cachedChannelMessages = [];
+    cachedDmMessages = [];
+    cachedInboxMessages = [];
+    cachedFiles = [];
+    renderedSignature = '';
+    currentLogViewKey = 'all||';
+    await refreshAll();
+  }
+
+  function openWorkspaceDialog(workspaceRecord) {
+    if (workspaceRecord) {
+      editingWorkspaceId = workspaceRecord.id;
+      editWorkspaceNameInput.value = workspaceRecord.name || '';
+      editWorkspaceDescInput.value = workspaceRecord.description || '';
+      workspaceAvatarEditRow.classList.remove('hidden');
+      editWorkspaceAvatarPreview.innerHTML = buildWorkspaceAvatarHtml(workspaceRecord, 'lg');
+      deleteWorkspaceAvatarBtn.classList.toggle('hidden', !workspaceRecord.has_avatar);
+      deleteWorkspaceDialogBtn.classList.toggle('hidden', cachedWorkspaces.length <= 1);
+    }
+    else {
+      editingWorkspaceId = null;
+      editWorkspaceNameInput.value = '';
+      editWorkspaceDescInput.value = '';
+      workspaceAvatarEditRow.classList.add('hidden');
+      deleteWorkspaceDialogBtn.classList.add('hidden');
+    }
+    openDialogModal(workspaceDialog);
+  }
+
+  async function deleteWorkspaceById(workspaceId) {
+    if (cachedWorkspaces.length <= 1) {
+      showStatusError('Cannot delete the last workspace.');
+      return;
+    }
+    if (!confirm(t('confirm_delete_workspace'))) {
+      return;
+    }
+    const response = await fetch('/api/user/workspaces/' + encodeURIComponent(workspaceId), {
+      method: 'DELETE',
+      headers: buildAuthOnlyHeaders()
+    });
+    const data = await response.json();
+    if (!response.ok) {
+      showStatusError(data.error || ('HTTP ' + response.status));
+      return;
+    }
+    if (workspaceId === activeWorkspaceId) {
+      const remaining = cachedWorkspaces.find((workspaceRecord) => {
+        return workspaceRecord.id !== workspaceId;
+      });
+      activeWorkspaceId = remaining ? remaining.id : '';
+      if (activeWorkspaceId) {
+        localStorage.setItem('legion_active_workspace_id', activeWorkspaceId);
+      }
+      else {
+        localStorage.removeItem('legion_active_workspace_id');
+      }
+      activeScope = 'all';
+      activeChannel = null;
+      activeDmAgent = null;
+    }
+    await refreshAll();
+    showInfoToast(t('toast_saved'));
+  }
+
+  async function moveWorkspaceOrder(workspaceId, delta) {
+    const orderedIds = cachedWorkspaces.map((workspaceRecord) => {
+      return workspaceRecord.id;
+    });
+    const currentIndex = orderedIds.indexOf(workspaceId);
+    const nextIndex = currentIndex + delta;
+    if (currentIndex < 0 || nextIndex < 0 || nextIndex >= orderedIds.length) {
+      return;
+    }
+    const swappedValue = orderedIds[currentIndex];
+    orderedIds[currentIndex] = orderedIds[nextIndex];
+    orderedIds[nextIndex] = swappedValue;
+    const response = await fetch('/api/user/workspaces/order', {
+      method: 'PUT',
+      headers: buildHeaders(),
+      body: JSON.stringify({ workspace_ids: orderedIds })
+    });
+    if (response.ok) {
+      await refreshAll();
+    }
+  }
+
   async function openSettingsPage(initialTab) {
     settingsOpen = true;
     mainWorkspace.classList.add('hidden');
@@ -4428,8 +5346,8 @@ catch (ignoredError) {
         editUserNameInput.value = configData.user_name || currentUserName;
         editUserTitleInput.value = configData.user_title || '';
         editUserDescInput.value = configData.user_description || '';
-        editLegionNameInput.value = configData.legion_name || '';
-        editLegionDescInput.value = configData.legion_description || '';
+        editLegionNameInput.value = currentLegionName || configData.legion_name || '';
+        editLegionDescInput.value = currentLegionDescription || configData.legion_description || '';
         passwordEnvNotice.classList.toggle('hidden', !configData.password_from_env);
         passwordEditableFields.classList.toggle('hidden', Boolean(configData.password_from_env));
         savePasswordBtn.disabled = Boolean(configData.password_from_env);
@@ -4463,6 +5381,8 @@ catch (ignoredError) {
       return;
     }
     try {
+      const legionName = editLegionNameInput.value.trim();
+      const legionDescription = editLegionDescInput.value.trim();
       const response = await fetch('/api/user/config', {
         method: 'PUT',
         headers: buildHeaders(),
@@ -4470,10 +5390,20 @@ catch (ignoredError) {
           user_name: trimmedUserName,
           user_title: editUserTitleInput.value.trim(),
           user_description: editUserDescInput.value.trim(),
-          legion_name: editLegionNameInput.value.trim(),
-          legion_description: editLegionDescInput.value.trim()
+          legion_name: legionName,
+          legion_description: legionDescription
         })
       });
+      if (activeWorkspaceId && legionName) {
+        await fetch('/api/user/workspaces/' + encodeURIComponent(activeWorkspaceId), {
+          method: 'PUT',
+          headers: buildHeaders(),
+          body: JSON.stringify({
+            name: legionName,
+            description: legionDescription
+          })
+        });
+      }
       if (response.ok) {
         await refreshAll();
         showInfoToast(t('toast_saved'));
@@ -4542,6 +5472,7 @@ catch (ignoredError) {
     if (fontSizeValueBadge) {
       fontSizeValueBadge.textContent = parsedSize + 'px';
     }
+    renderAppearancePreview();
 
     document.querySelectorAll('[data-color-mode-choice]').forEach((buttonElement) => {
       buttonElement.classList.toggle('active', buttonElement.getAttribute('data-color-mode-choice') === validMode);
@@ -4590,8 +5521,25 @@ catch (ignoredError) {
     applyAppearanceSettings(savedMode, savedTheme, savedStyle, savedCompact, savedFont, savedSize, false);
   }
 
+  function renderAppearancePreview() {
+    if (!appearancePreviewBody) {
+      return;
+    }
+    const fontSizeValue = getComputedStyle(document.documentElement).getPropertyValue('--log-font-size').trim() || '13.5px';
+    appearancePreviewBody.style.fontSize = fontSizeValue;
+  }
+
   function initAppearanceSettings() {
     showAllMsgCountToggle.checked = isAllMessageCountVisible();
+    if (autoScrollToggle) {
+      autoScrollToggle.checked = autoScrollEnabled;
+    }
+    document.querySelectorAll('[data-agent-field]').forEach((checkboxElement) => {
+      const fieldKey = checkboxElement.getAttribute('data-agent-field');
+      if (fieldKey && Object.prototype.hasOwnProperty.call(agentCardFieldPreferences, fieldKey)) {
+        checkboxElement.checked = Boolean(agentCardFieldPreferences[fieldKey]);
+      }
+    });
     applySavedAppearancePreferences();
     if (!appearanceListenersBound) {
       appearanceListenersBound = true;
@@ -4618,31 +5566,115 @@ catch (ignoredError) {
     }
   }
 
+  function saveDockLayoutState() {
+    localStorage.setItem('legion_dock_layout_v1', JSON.stringify(dockLayoutState));
+  }
+
+  function applyDockLayout() {
+    const zoneSlotMap = {
+      left: dockSlotLeft,
+      middle: dockSlotMiddle,
+      right: dockSlotRight
+    };
+    const zoneContainerMap = {
+      left: dockZoneLeft,
+      middle: dockZoneMiddle,
+      right: dockZoneRight
+    };
+    const paneElementMap = {
+      channels: channelsPane,
+      agents: agentsPane
+    };
+
+    for (const zoneName of ['left', 'middle', 'right']) {
+      const targetSlot = zoneSlotMap[zoneName];
+      const paneKeys = Array.isArray(dockLayoutState[zoneName]) ? dockLayoutState[zoneName] : [];
+      for (const paneKey of paneKeys) {
+        const paneElement = paneElementMap[paneKey];
+        if (paneElement && paneElement.parentElement !== targetSlot) {
+          targetSlot.appendChild(paneElement);
+        }
+      }
+      const hasAnyPane = paneKeys.length > 0;
+      const targetContainer = zoneContainerMap[zoneName];
+      if (zoneName === 'left') {
+        targetContainer.classList.remove('empty');
+      }
+      else {
+        targetContainer.classList.toggle('empty', !hasAnyPane);
+      }
+      const allCollapsed = hasAnyPane && paneKeys.every((paneKey) => {
+        const paneElement = paneElementMap[paneKey];
+        return paneElement && paneElement.classList.contains('collapsed');
+      });
+      targetContainer.classList.toggle('has-collapsed-only', zoneName !== 'left' && allCollapsed);
+    }
+
+    const middleVisible = (dockLayoutState.middle || []).length > 0;
+    const rightVisible = (dockLayoutState.right || []).length > 0;
+    resizerLeft.classList.remove('hidden');
+    resizerRight.classList.toggle('hidden', !middleVisible);
+    resizerFarRight.classList.toggle('hidden', !rightVisible);
+  }
+
+  function movePaneToDockZone(paneKey, targetZoneName) {
+    if (!paneKey || (targetZoneName !== 'left' && targetZoneName !== 'middle' && targetZoneName !== 'right')) {
+      return;
+    }
+    for (const zoneName of ['left', 'middle', 'right']) {
+      dockLayoutState[zoneName] = (dockLayoutState[zoneName] || []).filter((existingKey) => {
+        return existingKey !== paneKey;
+      });
+    }
+    dockLayoutState[targetZoneName].push(paneKey);
+    saveDockLayoutState();
+    applyDockLayout();
+  }
+
+  function resetDockLayoutToDefault() {
+    dockLayoutState = defaultDockLayout();
+    saveDockLayoutState();
+    localStorage.removeItem('legion_dock_left_width');
+    localStorage.removeItem('legion_dock_middle_width');
+    localStorage.removeItem('legion_dock_right_width');
+    dockZoneLeft.style.width = '';
+    dockZoneMiddle.style.width = '';
+    dockZoneRight.style.width = '';
+    applyDockLayout();
+    showInfoToast(t('toast_layout_reset'));
+  }
+
   function setupPaneResizers() {
-    const savedAgentsW = Number(localStorage.getItem('legion_agents_width') || 0);
-    const savedChannelsW = Number(localStorage.getItem('legion_channels_width') || 0);
-    if (savedAgentsW >= 190 && savedAgentsW <= 560) {
-      agentsPane.style.width = savedAgentsW + 'px';
+    const savedLeftWidth = Number(localStorage.getItem('legion_dock_left_width') || 0);
+    const savedMiddleWidth = Number(localStorage.getItem('legion_dock_middle_width') || 0);
+    const savedRightWidth = Number(localStorage.getItem('legion_dock_right_width') || 0);
+    if (savedLeftWidth >= 190 && savedLeftWidth <= 560) {
+      dockZoneLeft.style.width = savedLeftWidth + 'px';
     }
-    if (savedChannelsW >= 190 && savedChannelsW <= 560) {
-      channelsPane.style.width = savedChannelsW + 'px';
+    if (savedMiddleWidth >= 190 && savedMiddleWidth <= 560) {
+      dockZoneMiddle.style.width = savedMiddleWidth + 'px';
     }
-    function attachResizer(resizerElement, targetPane, storageKey) {
+    if (savedRightWidth >= 190 && savedRightWidth <= 560) {
+      dockZoneRight.style.width = savedRightWidth + 'px';
+    }
+    function attachResizer(resizerElement, targetZone, storageKey, invertDelta) {
       resizerElement.addEventListener('pointerdown', (downEvent) => {
-        if (window.innerWidth <= 860 || targetPane.classList.contains('collapsed')) {
+        if (window.innerWidth <= 860 || targetZone.classList.contains('empty')) {
           return;
         }
         downEvent.preventDefault();
         const startX = downEvent.clientX;
-        const startWidth = targetPane.getBoundingClientRect().width;
+        const startWidth = targetZone.getBoundingClientRect().width;
         resizerElement.classList.add('dragging');
         const onMove = (moveEvent) => {
-          const nextWidth = Math.max(190, Math.min(540, startWidth + (moveEvent.clientX - startX)));
-          targetPane.style.width = nextWidth + 'px';
+          const deltaX = moveEvent.clientX - startX;
+          const adjustedDelta = invertDelta ? -deltaX : deltaX;
+          const nextWidth = Math.max(190, Math.min(540, startWidth + adjustedDelta));
+          targetZone.style.width = nextWidth + 'px';
         };
         const onUp = () => {
           resizerElement.classList.remove('dragging');
-          localStorage.setItem(storageKey, String(Math.round(targetPane.getBoundingClientRect().width)));
+          localStorage.setItem(storageKey, String(Math.round(targetZone.getBoundingClientRect().width)));
           window.removeEventListener('pointermove', onMove);
           window.removeEventListener('pointerup', onUp);
         };
@@ -4650,38 +5682,140 @@ catch (ignoredError) {
         window.addEventListener('pointerup', onUp);
       });
     }
-    attachResizer(resizerLeft, agentsPane, 'legion_agents_width');
-    attachResizer(resizerRight, channelsPane, 'legion_channels_width');
+    attachResizer(resizerLeft, dockZoneLeft, 'legion_dock_left_width', false);
+    attachResizer(resizerRight, dockZoneMiddle, 'legion_dock_middle_width', false);
+    attachResizer(resizerFarRight, dockZoneRight, 'legion_dock_right_width', true);
   }
 
   function initSidebarPaneControls() {
     const toggleAgentsBtn = document.getElementById('toggleAgentsSectionBtn');
     const toggleChannelsBtn = document.getElementById('toggleChannelsSectionBtn');
-    const setSection = (btn, listEl, key, collapsed, persist) => {
-      btn.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
-      listEl.classList.toggle('collapsed-list', collapsed);
+    const setSection = (buttonElement, listElement, storageKey, collapsed, persist) => {
+      buttonElement.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
+      listElement.classList.toggle('collapsed-list', collapsed);
       if (persist) {
-        localStorage.setItem(key, collapsed ? '1' : '0');
+        localStorage.setItem(storageKey, collapsed ? '1' : '0');
       }
     };
-    const setPane = (pane, resizer, key, collapsed, persist) => {
-      pane.classList.toggle('collapsed', collapsed);
-      resizer.classList.toggle('hidden', collapsed);
+    const setPane = (paneElement, storageKey, collapsed, persist) => {
+      paneElement.classList.toggle('collapsed', collapsed);
       if (persist) {
-        localStorage.setItem(key, collapsed ? '1' : '0');
+        localStorage.setItem(storageKey, collapsed ? '1' : '0');
       }
+      applyDockLayout();
     };
     setSection(toggleAgentsBtn, agentsListElement, 'legion_agents_section_collapsed', localStorage.getItem('legion_agents_section_collapsed') === '1', false);
     setSection(toggleChannelsBtn, channelsListElement, 'legion_channels_section_collapsed', localStorage.getItem('legion_channels_section_collapsed') === '1', false);
-    setPane(agentsPane, resizerLeft, 'legion_agents_pane_collapsed', localStorage.getItem('legion_agents_pane_collapsed') === '1', false);
-    setPane(channelsPane, resizerRight, 'legion_channels_pane_collapsed', localStorage.getItem('legion_channels_pane_collapsed') === '1', false);
+    setPane(agentsPane, 'legion_agents_pane_collapsed', localStorage.getItem('legion_agents_pane_collapsed') === '1', false);
+    setPane(channelsPane, 'legion_channels_pane_collapsed', localStorage.getItem('legion_channels_pane_collapsed') === '1', false);
 
-    toggleAgentsBtn.addEventListener('click', () => setSection(toggleAgentsBtn, agentsListElement, 'legion_agents_section_collapsed', !agentsListElement.classList.contains('collapsed-list'), true));
-    toggleChannelsBtn.addEventListener('click', () => setSection(toggleChannelsBtn, channelsListElement, 'legion_channels_section_collapsed', !channelsListElement.classList.contains('collapsed-list'), true));
-    document.getElementById('collapseAgentsPaneBtn').addEventListener('click', () => setPane(agentsPane, resizerLeft, 'legion_agents_pane_collapsed', true, true));
-    document.getElementById('expandAgentsPaneBtn').addEventListener('click', () => setPane(agentsPane, resizerLeft, 'legion_agents_pane_collapsed', false, true));
-    document.getElementById('collapseChannelsPaneBtn').addEventListener('click', () => setPane(channelsPane, resizerRight, 'legion_channels_pane_collapsed', true, true));
-    document.getElementById('expandChannelsPaneBtn').addEventListener('click', () => setPane(channelsPane, resizerRight, 'legion_channels_pane_collapsed', false, true));
+    toggleAgentsBtn.addEventListener('click', () => {
+      setSection(toggleAgentsBtn, agentsListElement, 'legion_agents_section_collapsed', !agentsListElement.classList.contains('collapsed-list'), true);
+    });
+    toggleChannelsBtn.addEventListener('click', () => {
+      setSection(toggleChannelsBtn, channelsListElement, 'legion_channels_section_collapsed', !channelsListElement.classList.contains('collapsed-list'), true);
+    });
+    document.getElementById('collapseAgentsPaneBtn').addEventListener('click', () => {
+      setPane(agentsPane, 'legion_agents_pane_collapsed', true, true);
+    });
+    document.getElementById('expandAgentsPaneBtn').addEventListener('click', () => {
+      setPane(agentsPane, 'legion_agents_pane_collapsed', false, true);
+    });
+    document.getElementById('collapseChannelsPaneBtn').addEventListener('click', () => {
+      setPane(channelsPane, 'legion_channels_pane_collapsed', true, true);
+    });
+    document.getElementById('expandChannelsPaneBtn').addEventListener('click', () => {
+      setPane(channelsPane, 'legion_channels_pane_collapsed', false, true);
+    });
+
+    [channelsPaneHeader, agentsPaneHeader].forEach((headerElement) => {
+      const parentPane = headerElement.closest('.pane');
+      const paneKey = parentPane ? parentPane.getAttribute('data-pane-key') : '';
+      headerElement.addEventListener('dragstart', (event) => {
+        if (window.innerWidth <= 860 || isCoarsePointer()) {
+          event.preventDefault();
+          return;
+        }
+        dockDraggingPaneKey = paneKey || '';
+        if (parentPane) {
+          parentPane.classList.add('dock-dragging');
+        }
+        if (event.dataTransfer) {
+          event.dataTransfer.setData('text/x-legion-pane', dockDraggingPaneKey);
+          event.dataTransfer.effectAllowed = 'move';
+        }
+      });
+      headerElement.addEventListener('dragend', () => {
+        dockDraggingPaneKey = '';
+        if (parentPane) {
+          parentPane.classList.remove('dock-dragging');
+        }
+        document.querySelectorAll('.dock-drop-active').forEach((zoneElement) => {
+          zoneElement.classList.remove('dock-drop-active');
+        });
+      });
+      headerElement.addEventListener('contextmenu', (event) => {
+        if (window.innerWidth <= 860 || !paneKey) {
+          return;
+        }
+        event.preventDefault();
+        event.stopPropagation();
+        openCardContextMenu(event.clientX, event.clientY, [
+          {
+            icon: 'ico-collapse-left',
+            label: t('ctx_dock_left'),
+            onClick: () => {
+              movePaneToDockZone(paneKey, 'left');
+            }
+          },
+          {
+            icon: 'ico-expand-right',
+            label: t('ctx_dock_middle'),
+            onClick: () => {
+              movePaneToDockZone(paneKey, 'middle');
+            }
+          },
+          {
+            icon: 'ico-expand-right',
+            label: t('ctx_dock_right'),
+            onClick: () => {
+              movePaneToDockZone(paneKey, 'right');
+            }
+          },
+          { separator: true },
+          {
+            icon: 'ico-refresh',
+            label: t('ctx_dock_reset'),
+            onClick: resetDockLayoutToDefault
+          }
+        ]);
+      });
+    });
+
+    [dockZoneLeft, dockZoneMiddle, dockZoneRight].forEach((zoneElement) => {
+      const zoneName = zoneElement.getAttribute('data-dock-zone');
+      zoneElement.addEventListener('dragover', (event) => {
+        if (!dockDraggingPaneKey || window.innerWidth <= 860) {
+          return;
+        }
+        event.preventDefault();
+        zoneElement.classList.add('dock-drop-active');
+      });
+      zoneElement.addEventListener('dragleave', () => {
+        zoneElement.classList.remove('dock-drop-active');
+      });
+      zoneElement.addEventListener('drop', (event) => {
+        if (!dockDraggingPaneKey || window.innerWidth <= 860) {
+          return;
+        }
+        event.preventDefault();
+        zoneElement.classList.remove('dock-drop-active');
+        movePaneToDockZone(dockDraggingPaneKey, zoneName);
+        dockDraggingPaneKey = '';
+      });
+    });
+
+    applyDockLayout();
   }
 
   async function copyText(textValue, buttonElement) {
@@ -4723,7 +5857,41 @@ catch (ignoredError) {
       return;
     }
     pendingImeEnterSubmit = false;
+    lastImeSubmitTimestamp = performance.now();
     sendForm.requestSubmit();
+  }
+
+  function extractClipboardImageFiles(clipboardData) {
+    if (!clipboardData) {
+      return [];
+    }
+    const collectedFiles = [];
+    const itemsList = clipboardData.items ? Array.from(clipboardData.items) : [];
+    for (const clipboardItem of itemsList) {
+      if (clipboardItem.kind === 'file' && String(clipboardItem.type || '').startsWith('image/')) {
+        const rawFile = clipboardItem.getAsFile();
+        if (rawFile) {
+          const extension = (clipboardItem.type.split('/')[1] || 'png').replace(/[^a-z0-9]/gi, '') || 'png';
+          const originalName = rawFile.name || '';
+          const shouldRename = !originalName || originalName === 'image.png' || originalName === 'blob';
+          if (shouldRename) {
+            const generatedName = 'clipboard-' + Date.now() + '-' + collectedFiles.length + '.' + extension;
+            collectedFiles.push(new File([rawFile], generatedName, { type: rawFile.type || 'image/png' }));
+          }
+          else {
+            collectedFiles.push(rawFile);
+          }
+        }
+      }
+    }
+    if (!collectedFiles.length && clipboardData.files && clipboardData.files.length) {
+      for (const fallbackFile of Array.from(clipboardData.files)) {
+        if (String(fallbackFile.type || '').startsWith('image/')) {
+          collectedFiles.push(fallbackFile);
+        }
+      }
+    }
+    return collectedFiles;
   }
 
   function bindAllEventListeners() {
@@ -4732,9 +5900,152 @@ catch (ignoredError) {
       if (!targetElement) {
         return;
       }
-      const allowedTarget = targetElement.closest('input, textarea, [contenteditable="true"], .msg-body, .modal-readonly, pre, code, a.msg-link');
-      if (!allowedTarget) {
-        event.preventDefault();
+      if (targetElement.closest('.agent-card, .channel-card, .pane-header')) {
+        return;
+      }
+      event.preventDefault();
+      if (event.shiftKey) {
+        return;
+      }
+
+      const menuItems = [];
+      const windowSelection = window.getSelection();
+      const selectedText = windowSelection ? windowSelection.toString() : '';
+
+      const inputElement = targetElement.closest('input, textarea');
+      if (inputElement && inputElement.type !== 'password') {
+        const selStart = inputElement.selectionStart || 0;
+        const selEnd = inputElement.selectionEnd || 0;
+        const inputSelection = inputElement.value.slice(selStart, selEnd);
+        if (inputSelection) {
+          menuItems.push({
+            icon: 'ico-copy',
+            label: t('ctx_copy_selection'),
+            onClick: () => {
+              copyText(inputSelection);
+            }
+          });
+          if (!inputElement.readOnly && !inputElement.disabled) {
+            menuItems.push({
+              icon: 'ico-copy',
+              label: t('ctx_cut'),
+              onClick: async () => {
+                await copyText(inputSelection);
+                const fullValue = inputElement.value;
+                inputElement.value = fullValue.slice(0, selStart) + fullValue.slice(selEnd);
+                inputElement.setSelectionRange(selStart, selStart);
+                if (inputElement === composerPayloadInput) {
+                  resizeComposerTextarea();
+                }
+              }
+            });
+          }
+        }
+        if (!inputElement.readOnly && !inputElement.disabled && navigator.clipboard) {
+          menuItems.push({
+            icon: 'ico-doc',
+            label: t('ctx_paste'),
+            onClick: async () => {
+              try {
+                const clipText = await navigator.clipboard.readText();
+                if (clipText) {
+                  const fullValue = inputElement.value;
+                  inputElement.value = fullValue.slice(0, selStart) + clipText + fullValue.slice(selEnd);
+                  const nextCaret = selStart + clipText.length;
+                  inputElement.setSelectionRange(nextCaret, nextCaret);
+                  if (inputElement === composerPayloadInput) {
+                    resizeComposerTextarea();
+                    updateMentionAutocomplete();
+                  }
+                }
+              }
+              catch (ignoredError) {
+              }
+            }
+          });
+        }
+        menuItems.push({
+          icon: 'ico-check',
+          label: t('ctx_select_all'),
+          onClick: () => {
+            inputElement.focus();
+            inputElement.select();
+          }
+        });
+        openCardContextMenu(event.clientX, event.clientY, menuItems);
+        return;
+      }
+
+      const linkElement = targetElement.closest('a.msg-link');
+      const messageItemElement = targetElement.closest('.msg-item');
+      if (selectedText.trim()) {
+        menuItems.push({
+          icon: 'ico-copy',
+          label: t('ctx_copy_selection'),
+          onClick: () => {
+            copyText(selectedText);
+          }
+        });
+      }
+      if (linkElement && linkElement.href) {
+        const hrefValue = linkElement.href;
+        menuItems.push({
+          icon: 'ico-open',
+          label: t('ctx_open_link'),
+          onClick: () => {
+            window.open(hrefValue, '_blank', 'noopener,noreferrer');
+          }
+        });
+        menuItems.push({
+          icon: 'ico-copy',
+          label: t('ctx_copy_link'),
+          onClick: () => {
+            copyText(hrefValue);
+          }
+        });
+      }
+      if (messageItemElement && messageItemElement._messageRecord) {
+        const messageRecord = messageItemElement._messageRecord;
+        if (menuItems.length > 0) {
+          menuItems.push({ separator: true });
+        }
+        menuItems.push({
+          icon: 'ico-copy',
+          label: t('ctx_copy_message'),
+          onClick: () => {
+            copyText(messageRecord.payload || '');
+          }
+        });
+        menuItems.push({
+          icon: 'ico-reply',
+          label: t('ctx_reply'),
+          onClick: () => {
+            startReplyToMessage(messageRecord);
+          }
+        });
+        menuItems.push({
+          icon: 'ico-menu',
+          label: t('msg_info_title'),
+          onClick: () => {
+            openMessageInfoModal(messageRecord);
+          }
+        });
+      }
+      else {
+        const readonlyElement = targetElement.closest('.modal-readonly');
+        if (readonlyElement && !selectedText.trim()) {
+          menuItems.push({
+            icon: 'ico-copy',
+            label: t('ctx_copy_selection'),
+            onClick: () => {
+              copyText(readonlyElement.textContent || '');
+            }
+          });
+        }
+      }
+
+      if (menuItems.length > 0) {
+        openCardContextMenu(event.clientX, event.clientY, menuItems);
       }
     });
 
@@ -4829,6 +6140,204 @@ catch (ignoredError) {
     showAllMsgCountToggle.addEventListener('change', () => {
       localStorage.setItem('legion_show_all_msg_count', showAllMsgCountToggle.checked ? '1' : '0');
       updateAllMessagesCountBadge();
+    });
+    if (autoScrollToggle) {
+      autoScrollToggle.addEventListener('change', () => {
+        autoScrollEnabled = autoScrollToggle.checked;
+        localStorage.setItem('legion_auto_scroll', autoScrollEnabled ? '1' : '0');
+      });
+    }
+    if (resetDockLayoutBtn) {
+      resetDockLayoutBtn.addEventListener('click', resetDockLayoutToDefault);
+    }
+    document.querySelectorAll('[data-agent-field]').forEach((checkboxElement) => {
+      checkboxElement.addEventListener('change', () => {
+        const fieldKey = checkboxElement.getAttribute('data-agent-field');
+        if (fieldKey) {
+          agentCardFieldPreferences[fieldKey] = checkboxElement.checked;
+          saveAgentCardFieldPreferences();
+          renderAgents(cachedAgents);
+        }
+      });
+    });
+
+    workspaceRailList.addEventListener('click', async (event) => {
+      const itemBtn = event.target.closest('.workspace-rail-item');
+      if (!itemBtn) {
+        return;
+      }
+      const nextId = itemBtn.getAttribute('data-workspace-id');
+      if (nextId) {
+        await switchWorkspace(nextId);
+      }
+    });
+    mobileWorkspaceBar.addEventListener('click', async (event) => {
+      const addChip = event.target.closest('[data-mobile-add-ws]');
+      if (addChip) {
+        openWorkspaceDialog(null);
+        return;
+      }
+      const wsChip = event.target.closest('[data-workspace-id]');
+      if (wsChip) {
+        const nextId = wsChip.getAttribute('data-workspace-id');
+        if (nextId) {
+          await switchWorkspace(nextId);
+        }
+      }
+    });
+    addWorkspaceRailBtn.addEventListener('click', () => {
+      openWorkspaceDialog(null);
+    });
+    openWorkspaceListBtn.addEventListener('click', () => {
+      renderWorkspaceNavigation();
+      openDialogModal(workspaceListDialog);
+    });
+    if (settingsAddWorkspaceBtn) {
+      settingsAddWorkspaceBtn.addEventListener('click', () => {
+        openWorkspaceDialog(null);
+      });
+    }
+    document.getElementById('modalAddWorkspaceBtn').addEventListener('click', () => {
+      openWorkspaceDialog(null);
+    });
+    document.getElementById('closeWorkspaceListDialogBtn').addEventListener('click', () => {
+      closeDialogModal(workspaceListDialog);
+    });
+    workspaceProfileHeader.addEventListener('click', (event) => {
+      const editBtn = event.target.closest('#editActiveWorkspaceBtn');
+      const activeWs = getActiveWorkspaceRecord();
+      if (editBtn) {
+        openWorkspaceDialog(activeWs);
+      }
+      else {
+        renderWorkspaceNavigation();
+        openDialogModal(workspaceListDialog);
+      }
+    });
+
+    function handleWorkspaceCardContainerClick(containerElement) {
+      if (!containerElement) {
+        return;
+      }
+      containerElement.addEventListener('click', async (event) => {
+        const actionBtn = event.target.closest('button[data-ws-action]');
+        if (actionBtn) {
+          event.stopPropagation();
+          const wsId = actionBtn.getAttribute('data-workspace-id');
+          const actionName = actionBtn.getAttribute('data-ws-action');
+          if (!wsId) {
+            return;
+          }
+          if (actionName === 'edit') {
+            const targetWs = cachedWorkspaces.find((workspaceRecord) => {
+              return workspaceRecord.id === wsId;
+            });
+            if (targetWs) {
+              openWorkspaceDialog(targetWs);
+            }
+          }
+          else if (actionName === 'move-up') {
+            await moveWorkspaceOrder(wsId, -1);
+          }
+          else if (actionName === 'move-down') {
+            await moveWorkspaceOrder(wsId, 1);
+          }
+          else if (actionName === 'delete') {
+            await deleteWorkspaceById(wsId);
+          }
+          return;
+        }
+        const card = event.target.closest('.workspace-card');
+        if (card) {
+          const wsId = card.getAttribute('data-workspace-id');
+          if (wsId) {
+            await switchWorkspace(wsId);
+            if (workspaceListDialog.open) {
+              closeDialogModal(workspaceListDialog);
+            }
+            if (settingsOpen) {
+              closeSettingsPage();
+            }
+          }
+        }
+      });
+    }
+    handleWorkspaceCardContainerClick(settingsWorkspaceCards);
+    handleWorkspaceCardContainerClick(workspaceListDialogGrid);
+
+    document.getElementById('closeWorkspaceDialogBtn').addEventListener('click', () => {
+      closeDialogModal(workspaceDialog);
+    });
+    document.getElementById('cancelWorkspaceDialogBtn').addEventListener('click', () => {
+      closeDialogModal(workspaceDialog);
+    });
+    document.getElementById('uploadWorkspaceAvatarBtn').addEventListener('click', () => {
+      editWorkspaceAvatarFile.click();
+    });
+    editWorkspaceAvatarFile.addEventListener('change', () => {
+      const selectedFile = editWorkspaceAvatarFile.files && editWorkspaceAvatarFile.files[0];
+      editWorkspaceAvatarFile.value = '';
+      if (selectedFile && editingWorkspaceId) {
+        openAvatarCropModal(selectedFile, 'workspace', editingWorkspaceId);
+      }
+    });
+    deleteWorkspaceAvatarBtn.addEventListener('click', async () => {
+      if (!editingWorkspaceId) {
+        return;
+      }
+      const response = await fetch('/api/user/workspaces/' + encodeURIComponent(editingWorkspaceId) + '/avatar', {
+        method: 'DELETE',
+        headers: buildAuthOnlyHeaders()
+      });
+      if (response.ok) {
+        const updated = await response.json();
+        await refreshAll();
+        openWorkspaceDialog(updated);
+      }
+    });
+    deleteWorkspaceDialogBtn.addEventListener('click', async () => {
+      if (editingWorkspaceId) {
+        const targetId = editingWorkspaceId;
+        closeDialogModal(workspaceDialog);
+        await deleteWorkspaceById(targetId);
+      }
+    });
+    editWorkspaceForm.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      const wsName = editWorkspaceNameInput.value.trim();
+      const wsDesc = editWorkspaceDescInput.value.trim();
+      if (!wsName) {
+        return;
+      }
+      if (editingWorkspaceId) {
+        const response = await fetch('/api/user/workspaces/' + encodeURIComponent(editingWorkspaceId), {
+          method: 'PUT',
+          headers: buildHeaders(),
+          body: JSON.stringify({ name: wsName, description: wsDesc })
+        });
+        const data = await response.json();
+        if (!response.ok) {
+          showStatusError(data.error || ('HTTP ' + response.status));
+          return;
+        }
+        closeDialogModal(workspaceDialog);
+        await refreshAll();
+      }
+      else {
+        const response = await fetch('/api/user/workspaces', {
+          method: 'POST',
+          headers: buildHeaders(),
+          body: JSON.stringify({ name: wsName, description: wsDesc })
+        });
+        const data = await response.json();
+        if (!response.ok) {
+          showStatusError(data.error || ('HTTP ' + response.status));
+          return;
+        }
+        closeDialogModal(workspaceDialog);
+        await switchWorkspace(data.id);
+      }
+      showInfoToast(t('toast_saved'));
     });
 
     [editUserNameInput, editUserTitleInput, editUserDescInput, editLegionNameInput, editLegionDescInput].forEach((inputElement) => {
@@ -5194,10 +6703,18 @@ catch (ignoredError) {
     });
     newMsgPill.addEventListener('click', () => {
       logsElement.scrollTop = logsElement.scrollHeight;
+      const visibleLogs = getVisibleLogsForCurrentScope();
+      const latestId = visibleLogs.length ? visibleLogs[visibleLogs.length - 1].id : 0;
+      lastSeenBottomMessageIdByView.set(currentLogViewKey, latestId);
       newMsgPill.classList.add('hidden');
     });
     logsElement.addEventListener('scroll', () => {
       if ((logsElement.scrollHeight - logsElement.scrollTop - logsElement.clientHeight) < 80) {
+        const visibleLogs = getVisibleLogsForCurrentScope();
+        const latestId = visibleLogs.length ? visibleLogs[visibleLogs.length - 1].id : 0;
+        if (latestId > 0) {
+          lastSeenBottomMessageIdByView.set(currentLogViewKey, latestId);
+        }
         newMsgPill.classList.add('hidden');
       }
     });
@@ -5429,12 +6946,11 @@ catch (ignoredError) {
     });
 
     document.getElementById('cancelComposerReplyBtn').addEventListener('click', clearPendingReply);
-    composerCallAllBtn.addEventListener('click', () => {
-      composerCallAll = !composerCallAll;
-      if (composerCallAll) {
-        selectedCallTargets.clear();
-      }
-      renderComposerCallOptions();
+    composerMentionBtn.addEventListener('click', () => {
+      insertComposerTriggerChar('@');
+    });
+    composerHashBtn.addEventListener('click', () => {
+      insertComposerTriggerChar('#');
     });
     composerNoReplyBtn.addEventListener('click', () => {
       composerNoReply = !composerNoReply;
@@ -5447,19 +6963,55 @@ catch (ignoredError) {
         composerFileInput.value = '';
       }
     });
-    composerPayloadInput.addEventListener('input', resizeComposerTextarea);
+    composerPayloadInput.addEventListener('input', () => {
+      resizeComposerTextarea();
+      updateMentionAutocomplete();
+    });
+    composerPayloadInput.addEventListener('click', updateMentionAutocomplete);
+    composerPayloadInput.addEventListener('blur', () => {
+      setTimeout(closeMentionAutocomplete, 120);
+    });
     composerPayloadInput.addEventListener('compositionstart', () => {
       imeComposing = true;
       pendingImeEnterSubmit = false;
     });
     composerPayloadInput.addEventListener('compositionend', () => {
       imeComposing = false;
+      updateMentionAutocomplete();
       if (pendingImeEnterSubmit) {
         queueMicrotask(submitPendingImeEnter);
       }
     });
     composerPayloadInput.addEventListener('keydown', (event) => {
+      if (!mentionPopup.classList.contains('hidden') && activeMentionItems.length > 0) {
+        if (event.key === 'ArrowDown') {
+          event.preventDefault();
+          activeMentionIndex = (activeMentionIndex + 1) % activeMentionItems.length;
+          renderMentionPopup();
+          return;
+        }
+        if (event.key === 'ArrowUp') {
+          event.preventDefault();
+          activeMentionIndex = (activeMentionIndex - 1 + activeMentionItems.length) % activeMentionItems.length;
+          renderMentionPopup();
+          return;
+        }
+        if (event.key === 'Tab' || (event.key === 'Enter' && !event.shiftKey)) {
+          event.preventDefault();
+          applyMentionSelection(activeMentionIndex);
+          return;
+        }
+        if (event.key === 'Escape') {
+          event.preventDefault();
+          closeMentionAutocomplete();
+          return;
+        }
+      }
       if (event.key === 'Enter' && !event.shiftKey) {
+        if (performance.now() - lastImeSubmitTimestamp < 180) {
+          event.preventDefault();
+          return;
+        }
         if (event.isComposing || imeComposing || event.keyCode === 229) {
           event.preventDefault();
           pendingImeEnterSubmit = true;
@@ -5467,6 +7019,29 @@ catch (ignoredError) {
         }
         event.preventDefault();
         sendForm.requestSubmit();
+      }
+    });
+
+    composerPayloadInput.addEventListener('paste', (event) => {
+      const pastedImages = extractClipboardImageFiles(event.clipboardData);
+      if (pastedImages.length > 0) {
+        event.preventDefault();
+        addPendingFiles(pastedImages);
+      }
+    });
+    document.addEventListener('paste', (event) => {
+      if (sendForm.classList.contains('hidden')) {
+        return;
+      }
+      const targetElement = event.target instanceof Element ? event.target : null;
+      if (targetElement && targetElement.closest('input, textarea, dialog[open]')) {
+        return;
+      }
+      const pastedImages = extractClipboardImageFiles(event.clipboardData);
+      if (pastedImages.length > 0) {
+        event.preventDefault();
+        addPendingFiles(pastedImages);
+        composerPayloadInput.focus();
       }
     });
 
@@ -5488,6 +7063,9 @@ catch (ignoredError) {
     sendForm.addEventListener('submit', async (event) => {
       event.preventDefault();
       pendingImeEnterSubmit = false;
+      if (isSendingMessage) {
+        return;
+      }
       const target = activeScope === 'channel' ? activeChannel : (activeScope === 'dm' ? activeDmAgent : null);
       if (!target) {
         return;
@@ -5496,49 +7074,103 @@ catch (ignoredError) {
       if (!payloadText.trim() && !pendingFiles.length) {
         return;
       }
-      const uploadedFileIds = [];
-      for (const fileItem of pendingFiles) {
-        const authHeaders = buildAuthOnlyHeaders();
-        authHeaders['Content-Type'] = fileItem.type || 'application/octet-stream';
-        const uploadResponse = await fetch('/api/user/files?filename=' + encodeURIComponent(fileItem.name) + '&channel=' + encodeURIComponent(target), { method: 'POST', headers: authHeaders, body: fileItem });
-        const uploadData = await uploadResponse.json();
-        if (!uploadResponse.ok) {
-          showStatusError(uploadData.error || ('HTTP ' + uploadResponse.status));
+
+      isSendingMessage = true;
+      composerSendBtn.disabled = true;
+      try {
+        const uploadedFileIds = [];
+        for (const fileItem of pendingFiles) {
+          const authHeaders = buildAuthOnlyHeaders();
+          authHeaders['Content-Type'] = fileItem.type || 'application/octet-stream';
+          const uploadResponse = await fetch('/api/user/files?filename=' + encodeURIComponent(fileItem.name) + '&channel=' + encodeURIComponent(target), { method: 'POST', headers: authHeaders, body: fileItem });
+          const uploadData = await uploadResponse.json();
+          if (!uploadResponse.ok) {
+            showStatusError(uploadData.error || ('HTTP ' + uploadResponse.status));
+            return;
+          }
+          uploadedFileIds.push(uploadData.id);
+        }
+        const messageBody = {
+          target: target,
+          payload: payloadText,
+          file_ids: uploadedFileIds,
+          reply_to: pendingReplyMessage ? pendingReplyMessage.id : null,
+          call_targets: activeScope === 'channel' ? Array.from(selectedCallTargets) : [],
+          call_all: activeScope === 'channel' ? composerCallAll : false,
+          no_reply: composerNoReply
+        };
+        const sendResponse = await fetch('/api/user/messages', { method: 'POST', headers: buildHeaders(), body: JSON.stringify(messageBody) });
+        const sendData = await sendResponse.json();
+        if (!sendResponse.ok) {
+          showStatusError(sendData.error || ('HTTP ' + sendResponse.status));
           return;
         }
-        uploadedFileIds.push(uploadData.id);
+        composerPayloadInput.value = '';
+        resizeComposerTextarea();
+        closeMentionAutocomplete();
+        pendingFiles = [];
+        renderPendingFiles();
+        clearPendingReply();
+        selectedCallTargets.clear();
+        composerCallAll = false;
+        composerNoReply = false;
+        renderComposerCallOptions();
+        await refreshAll();
       }
-      const messageBody = {
-        target: target,
-        payload: payloadText,
-        file_ids: uploadedFileIds,
-        reply_to: pendingReplyMessage ? pendingReplyMessage.id : null,
-        call_targets: activeScope === 'channel' ? Array.from(selectedCallTargets) : [],
-        call_all: activeScope === 'channel' ? composerCallAll : false,
-        no_reply: composerNoReply
-      };
-      const sendResponse = await fetch('/api/user/messages', { method: 'POST', headers: buildHeaders(), body: JSON.stringify(messageBody) });
-      const sendData = await sendResponse.json();
-      if (!sendResponse.ok) {
-        showStatusError(sendData.error || ('HTTP ' + sendResponse.status));
+      finally {
+        isSendingMessage = false;
+        composerSendBtn.disabled = false;
+      }
+    });
+  }
+
+  function setupMobileViewportSync() {
+    const visualViewport = window.visualViewport;
+    if (!visualViewport) {
+      return;
+    }
+
+    function syncMobileViewportHeight() {
+      const rootStyle = document.documentElement.style;
+      if (window.innerWidth > 860) {
+        rootStyle.removeProperty('--app-viewport-height');
+        document.documentElement.classList.remove('mobile-keyboard-open');
         return;
       }
-      composerPayloadInput.value = '';
-      resizeComposerTextarea();
-      pendingFiles = [];
-      renderPendingFiles();
-      clearPendingReply();
-      selectedCallTargets.clear();
-      composerCallAll = false;
-      composerNoReply = false;
-      renderComposerCallOptions();
-      await refreshAll();
-    });
+
+      const wasNearBottom = logsElement
+        ? (logsElement.scrollHeight - logsElement.scrollTop - logsElement.clientHeight) < 120
+        : false;
+      const viewportHeight = Math.round(visualViewport.height);
+      if (viewportHeight > 120) {
+        rootStyle.setProperty('--app-viewport-height', viewportHeight + 'px');
+      }
+
+      const keyboardLikelyOpen = (window.innerHeight - viewportHeight) > 120;
+      document.documentElement.classList.toggle('mobile-keyboard-open', keyboardLikelyOpen);
+      if (keyboardLikelyOpen) {
+        if (window.scrollY !== 0) {
+          window.scrollTo(0, 0);
+        }
+        if (wasNearBottom && logsElement) {
+          requestAnimationFrame(() => {
+            logsElement.scrollTop = logsElement.scrollHeight;
+          });
+        }
+      }
+    }
+
+    syncMobileViewportHeight();
+    visualViewport.addEventListener('resize', syncMobileViewportHeight);
+    visualViewport.addEventListener('scroll', syncMobileViewportHeight);
+    window.addEventListener('resize', syncMobileViewportHeight);
+    window.addEventListener('orientationchange', syncMobileViewportHeight);
   }
 
   async function init() {
     initAppearanceSettings();
     applyTranslations();
+    setupMobileViewportSync();
     setupPaneResizers();
     initSidebarPaneControls();
     bindAllEventListeners();

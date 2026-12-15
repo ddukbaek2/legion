@@ -156,6 +156,12 @@ uninstall_all() {
   fi
 
   rm -f "${BIN_DIR}/legion" "${BIN_DIR}/vexillum" "${BIN_DIR}/recension"
+  for alias_name in vx vex vexil; do
+    alias_path="${BIN_DIR}/${alias_name}"
+    if [ -L "${alias_path}" ]; then
+      rm -f "${alias_path}"
+    fi
+  done
   log_info "Removed binaries from ${BIN_DIR}. Data directory preserved: ${DATA_DIR}"
 }
 
@@ -246,6 +252,15 @@ fi
 
 if [ "${INSTALL_CLIENT}" -eq 1 ]; then
   verify_and_install_binary "vexillum-${TARGET_SUFFIX}" "vexillum"
+  for alias_name in vx vex vexil; do
+    alias_path="${BIN_DIR}/${alias_name}"
+    if [ -e "${alias_path}" ] && [ ! -L "${alias_path}" ]; then
+      log_info "Skipped alias ${alias_path} (existing non-symlink file preserved)"
+    else
+      ln -sf "vexillum" "${alias_path}"
+      log_info "Created CLI alias ${alias_path} -> vexillum"
+    fi
+  done
 fi
 
 ensure_path_profile() {

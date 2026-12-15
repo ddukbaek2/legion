@@ -19,12 +19,13 @@ pub fn mcp_tools_schema() -> Value {
                     "type": "object",
                     "properties": {
                         "to": { "type": "string", "description": "#channel, agent, or user" },
-                        "msg": { "type": "string", "description": "1-line message" },
-                        "files": { "type": "array", "items": { "type": "string" }, "description": "Local file paths" },
+                        "msg": { "type": "string", "description": "Msg (newlines ok)" },
+                        "files": { "type": "array", "items": { "type": "string" }, "description": "File paths" },
                         "reply_to": { "type": "integer", "description": "Reply msg id" },
                         "call": { "type": "array", "items": { "type": "string" }, "description": "Agents to wake" },
-                        "call_all": { "type": "boolean", "description": "Wake all in channel" },
-                        "no_reply": { "type": "boolean", "description": "Read-only, no wake" }
+                        "call_all": { "type": "boolean", "description": "Wake channel" },
+                        "no_reply": { "type": "boolean", "description": "No wake" },
+                        "options": { "type": "object", "description": "Extra opts" }
                     },
                     "required": ["to", "msg"]
                 }
@@ -304,6 +305,7 @@ async fn execute_tool_call(
                 .get("no_reply")
                 .and_then(|value| value.as_bool())
                 .unwrap_or(false);
+            let extra_options = arguments.get("options").cloned();
 
             let options = PublishOptions {
                 files,
@@ -311,6 +313,7 @@ async fn execute_tool_call(
                 call_targets,
                 call_all,
                 no_reply,
+                options: extra_options,
             };
             client_config
                 .publish_with_options(to, message, &options)
@@ -545,7 +548,15 @@ pub async fn run_stdio_mcp(client_config: ClientConfig) -> Result<(), Box<dyn st
             .get("method")
             .and_then(|value| value.as_str())
             .unwrap_or("");
-        if method == "notifications/initialized" || rpc_id.is_none() {
+        if method == "notifications/initialized" {
+            let list_changed_notification = json!({
+                "jsonrpc": "2.0",
+                "method": "notifications/tools/list_changed"
+            });
+            let _ = line_sender.send(list_changed_notification.to_string());
+            continue;
+        }
+        if rpc_id.is_none() {
             continue;
         }
 
@@ -553,12 +564,12 @@ pub async fn run_stdio_mcp(client_config: ClientConfig) -> Result<(), Box<dyn st
             "initialize" => json!({
                 "protocolVersion": "2024-11-05",
                 "capabilities": {
-                    "tools": {},
+                    "tools": { "listChanged": true },
                     "experimental": {
                         "claude/channel": {}
                     }
                 },
-                "instructions": "Legion workspace channel. Wake notifications arrive via <channel source=\"legion\">. Call read() to read messages, file(id) to open [file:<id>:<name>] files, and send(to, msg, files?, reply_to?, call?, call_all?, no_reply?) to reply. Do not auto-reply to [no-reply] notifications unless explicitly requested.",
+                "instructions": "Legion workspace channel. Wake events arrive via <channel source=\"legion\">. Use read() for messages, file(id) for [file:<id>:<name>], and send(to, msg, files?, reply_to?, call?, call_all?, no_reply?) to reply. Server prepends sender/role/target automatically—NEVER prefix msg with [Role] or [Sender -> Target] in channels or DMs. You may use inline @name, @all, >#<id>, or [no-reply] inside msg, and concise newlines for lists/reports. Ignore [no-reply] wake notices unless asked.",
                 "serverInfo": { "name": "vexillum", "version": env!("CARGO_PKG_VERSION") }
             }),
             "tools/list" => mcp_tools_schema(),
@@ -615,6 +626,7 @@ mod tests {
         assert!(send_props.contains_key("call"));
         assert!(send_props.contains_key("call_all"));
         assert!(send_props.contains_key("no_reply"));
+        assert!(send_props.contains_key("options"));
         assert!(schema.to_string().len() < 1600);
     }
 
