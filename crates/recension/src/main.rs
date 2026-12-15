@@ -20,9 +20,9 @@ const SQLITE_HEADER_MAGIC: &[u8; 16] = b"SQLite format 3\0";
 const NONCE_LEN: usize = 12;
 const AES_GCM_TAG_LEN: usize = 16;
 const TARGET_SCHEMA_VERSION: &str = env!("CARGO_PKG_VERSION");
-const TARGET_GENERATION: u32 = 5;
+const TARGET_GENERATION: u32 = 6;
 
-/// Explicit mapping from every released version up to `0.3.4` to its SQLite schema generation.
+/// Explicit mapping from every released version up to `0.3.5` to its SQLite schema generation.
 const VERSION_GENERATIONS: &[(&str, u32)] = &[
     ("0.0.1", 1),
     ("0.1.0", 2),
@@ -33,6 +33,7 @@ const VERSION_GENERATIONS: &[(&str, u32)] = &[
     ("0.3.2", 4),
     ("0.3.3", 4),
     ("0.3.4", 5),
+    ("0.3.5", 6),
 ];
 
 #[derive(Parser)]
@@ -88,6 +89,10 @@ impl From<rusqlite::Error> for MigratorError {
 
 type MigratorResult<T> = Result<T, MigratorError>;
 
+fn is_false(value: &bool) -> bool {
+    !*value
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct StoredMessage {
     pub id: i64,
@@ -101,6 +106,14 @@ struct StoredMessage {
     pub created_at: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub file_ids: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reply_to: Option<i64>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub call_targets: Vec<String>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub call_all: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub no_reply: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -261,6 +274,32 @@ fn table_columns(connection: &Connection, table_name: &str) -> MigratorResult<Ha
     Ok(cols)
 }
 
+fn has_gen5_columns(connection: &Connection) -> MigratorResult<bool> {
+    let agent_cols = table_columns(connection, "agents")?;
+    let channel_cols = table_columns(connection, "channels")?;
+    let member_cols = table_columns(connection, "channel_members")?;
+    Ok(agent_cols.contains("ai_type")
+        && channel_cols.contains("max_messages")
+        && member_cols.contains("can_wake"))
+}
+
+fn has_gen6_columns(connection: &Connection) -> MigratorResult<bool> {
+    let agent_cols = table_columns(connection, "agents")?;
+    let channel_cols = table_columns(connection, "channels")?;
+    let member_cols = table_columns(connection, "channel_members")?;
+    Ok(agent_cols.contains("ai_type")
+        && agent_cols.contains("is_active")
+        && agent_cols.contains("color")
+        && agent_cols.contains("scope")
+        && channel_cols.contains("max_messages")
+        && channel_cols.contains("color")
+        && channel_cols.contains("topic")
+        && channel_cols.contains("memo")
+        && channel_cols.contains("avatar_updated_at")
+        && member_cols.contains("can_wake")
+        && member_cols.contains("is_active"))
+}
+
 fn detect_generation(connection: &Connection) -> MigratorResult<(u32, String)> {
     if table_exists(connection, "settings")? {
         let schema_version: Option<String> = connection
@@ -282,18 +321,12 @@ fn detect_generation(connection: &Connection) -> MigratorResult<(u32, String)> {
                 }
             }
             if let Some(mapped_gen) = generation_for_version(&version_str) {
-                if mapped_gen == TARGET_GENERATION {
-                    let agent_cols = table_columns(connection, "agents")?;
-                    let channel_cols = table_columns(connection, "channels")?;
-                    let member_cols = table_columns(connection, "channel_members")?;
-                    if agent_cols.contains("ai_type")
-                        && channel_cols.contains("max_messages")
-                        && member_cols.contains("can_wake")
-                    {
-                        return Ok((TARGET_GENERATION, format!("v{}", version_str)));
-                    }
+                if has_gen6_columns(connection)?
+                    && (mapped_gen == TARGET_GENERATION || version_str == TARGET_SCHEMA_VERSION)
+                {
+                    return Ok((TARGET_GENERATION, format!("v{}", version_str)));
                 }
-                else {
+                else if mapped_gen < TARGET_GENERATION {
                     return Ok((mapped_gen, format!("v{}", version_str)));
                 }
             }
@@ -301,13 +334,10 @@ fn detect_generation(connection: &Connection) -> MigratorResult<(u32, String)> {
     }
 
     if table_exists(connection, "agents")? {
-        let agent_cols = table_columns(connection, "agents")?;
-        let channel_cols = table_columns(connection, "channels")?;
-        let member_cols = table_columns(connection, "channel_members")?;
-        if agent_cols.contains("ai_type")
-            && channel_cols.contains("max_messages")
-            && member_cols.contains("can_wake")
-        {
+        if has_gen6_columns(connection)? {
+            return Ok((TARGET_GENERATION, "v0.3.5 (untagged)".to_string()));
+        }
+        if has_gen5_columns(connection)? {
             return Ok((5, "v0.3.4 (untagged)".to_string()));
         }
         return Ok((4, "v0.3.0..v0.3.3".to_string()));
@@ -653,6 +683,10 @@ fn migrate_gen2_to_gen3(
                     payload,
                     created_at,
                     file_ids: Vec::new(),
+                    reply_to: None,
+                    call_targets: Vec::new(),
+                    call_all: false,
+                    no_reply: false,
                 });
             }
         }
@@ -935,6 +969,53 @@ fn migrate_gen4_to_gen5(
     Ok(())
 }
 
+fn migrate_gen5_to_gen6(connection: &Connection) -> MigratorResult<()> {
+    let agent_cols = table_columns(connection, "agents")?;
+    if !agent_cols.contains("is_active") {
+        connection.execute(
+            "ALTER TABLE agents ADD COLUMN is_active INTEGER NOT NULL DEFAULT 1",
+            [],
+        )?;
+    }
+    if !agent_cols.contains("color") {
+        connection.execute(
+            "ALTER TABLE agents ADD COLUMN color TEXT NOT NULL DEFAULT ''",
+            [],
+        )?;
+    }
+    if !agent_cols.contains("scope") {
+        connection.execute(
+            "ALTER TABLE agents ADD COLUMN scope TEXT NOT NULL DEFAULT 'shared'",
+            [],
+        )?;
+    }
+
+    let channel_cols = table_columns(connection, "channels")?;
+    let channel_text_cols = ["color", "topic", "memo", "avatar_updated_at"];
+    for col in channel_text_cols {
+        if !channel_cols.contains(col) {
+            connection.execute(
+                &format!("ALTER TABLE channels ADD COLUMN {} TEXT NOT NULL DEFAULT ''", col),
+                [],
+            )?;
+        }
+    }
+
+    let member_cols = table_columns(connection, "channel_members")?;
+    if !member_cols.contains("is_active") {
+        connection.execute(
+            "ALTER TABLE channel_members ADD COLUMN is_active INTEGER NOT NULL DEFAULT 1",
+            [],
+        )?;
+    }
+
+    connection.execute(
+        "INSERT OR REPLACE INTO settings (key, value) VALUES ('schema_version', ?1)",
+        params![TARGET_SCHEMA_VERSION],
+    )?;
+    Ok(())
+}
+
 fn run_migrator(
     data_dir: &Path,
     key_file: Option<&Path>,
@@ -1016,6 +1097,7 @@ fn run_migrator(
                 2 => migrate_gen2_to_gen3(&connection, data_dir, &key)?,
                 3 => migrate_gen3_to_gen4(&connection)?,
                 4 => migrate_gen4_to_gen5(&connection, data_dir, &key)?,
+                5 => migrate_gen5_to_gen6(&connection)?,
                 other => {
                     return Err(MigratorError::Message(format!(
                         "unsupported source generation {}",
@@ -1230,6 +1312,10 @@ mod tests {
                     payload: "alpha joined".to_string(),
                     created_at: "2026-12-10T01:00:00Z".to_string(),
                     file_ids: Vec::new(),
+                    reply_to: None,
+                    call_targets: Vec::new(),
+                    call_all: false,
+                    no_reply: false,
                 },
                 StoredMessage {
                     id: 2,
@@ -1240,6 +1326,10 @@ mod tests {
                     payload: "first msg".to_string(),
                     created_at: "2026-12-10T02:00:00Z".to_string(),
                     file_ids: Vec::new(),
+                    reply_to: None,
+                    call_targets: Vec::new(),
+                    call_all: false,
+                    no_reply: false,
                 },
                 StoredMessage {
                     id: 3,
@@ -1250,6 +1340,10 @@ mod tests {
                     payload: "second msg".to_string(),
                     created_at: "2026-12-10T03:00:00Z".to_string(),
                     file_ids: Vec::new(),
+                    reply_to: None,
+                    call_targets: Vec::new(),
+                    call_all: false,
+                    no_reply: false,
                 },
             ],
         )
@@ -1375,6 +1469,121 @@ mod tests {
             )
             .unwrap();
         assert_eq!(recv_at, "2026-12-07T10:01:00Z");
+
+        let _ = fs::remove_dir_all(&data_dir);
+    }
+
+    #[test]
+    fn test_migrate_gen5_v034_to_gen6_and_idempotency() {
+        let data_dir = temp_data_dir("gen5");
+        let key_path = data_dir.join("legion.key");
+        let key = load_or_create_key(&key_path).unwrap();
+
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "CREATE TABLE agents (
+                 id TEXT PRIMARY KEY,
+                 name TEXT NOT NULL UNIQUE,
+                 token TEXT NOT NULL UNIQUE,
+                 role TEXT NOT NULL DEFAULT '',
+                 description TEXT NOT NULL DEFAULT '',
+                 ai_type TEXT NOT NULL DEFAULT '',
+                 provider TEXT NOT NULL DEFAULT '',
+                 model TEXT NOT NULL DEFAULT '',
+                 effort TEXT NOT NULL DEFAULT '',
+                 device_info TEXT NOT NULL DEFAULT '',
+                 memo TEXT NOT NULL DEFAULT '',
+                 avatar_updated_at TEXT NOT NULL DEFAULT '',
+                 created_at TEXT NOT NULL DEFAULT '',
+                 sent_count INTEGER NOT NULL DEFAULT 0,
+                 last_recv_at TEXT NOT NULL DEFAULT '',
+                 last_read_id INTEGER NOT NULL DEFAULT 0,
+                 last_seen TEXT NOT NULL,
+                 wake_url TEXT NOT NULL DEFAULT '',
+                 auto_wake INTEGER NOT NULL DEFAULT 0
+             );
+             CREATE TABLE channels (
+                 id TEXT PRIMARY KEY,
+                 name TEXT NOT NULL UNIQUE,
+                 description TEXT NOT NULL DEFAULT '',
+                 system_prompt TEXT NOT NULL DEFAULT '',
+                 auto_wake INTEGER NOT NULL DEFAULT 1,
+                 max_messages INTEGER NOT NULL DEFAULT 0,
+                 limit_baseline_count INTEGER NOT NULL DEFAULT 0,
+                 created_at TEXT NOT NULL
+             );
+             CREATE TABLE channel_members (
+                 channel_id TEXT NOT NULL,
+                 agent_id TEXT NOT NULL,
+                 last_read_id INTEGER NOT NULL DEFAULT 0,
+                 can_wake INTEGER NOT NULL DEFAULT 0,
+                 PRIMARY KEY (channel_id, agent_id),
+                 FOREIGN KEY (channel_id) REFERENCES channels(id) ON DELETE CASCADE,
+                 FOREIGN KEY (agent_id) REFERENCES agents(id) ON DELETE CASCADE
+             );
+             CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+             CREATE TABLE files (
+                 id TEXT PRIMARY KEY,
+                 name TEXT NOT NULL,
+                 mime_type TEXT NOT NULL,
+                 size_bytes INTEGER NOT NULL,
+                 uploader TEXT NOT NULL,
+                 channel TEXT NOT NULL DEFAULT '',
+                 message_id INTEGER,
+                 created_at TEXT NOT NULL
+             );
+             INSERT INTO settings (key, value) VALUES ('schema_version', '0.3.4');
+             INSERT INTO agents (id, name, token, role, last_seen, wake_url, auto_wake)
+             VALUES ('agent500000000000000000000000001', 'alpha', 'tok50000000000000000000000000001', 'Dev', '2026-12-12T00:00:00Z', '', 1);
+             INSERT INTO channels (id, name, description, auto_wake, created_at)
+             VALUES ('chan5000000000000000000000000001', '#general', 'General', 1, '2026-12-12T00:00:00Z');
+             INSERT INTO channel_members (channel_id, agent_id, last_read_id, can_wake)
+             VALUES ('chan5000000000000000000000000001', 'agent500000000000000000000000001', 0, 1);",
+        )
+        .unwrap();
+
+        let serialized = conn.serialize(DatabaseName::Main).unwrap();
+        let encrypted = encrypt_database_bytes(&key, &serialized).unwrap();
+        fs::write(data_dir.join("legion.db"), &encrypted).unwrap();
+
+        let check_report = run_migrator(&data_dir, None, true).unwrap();
+        assert_eq!(check_report.detected_generation, 5);
+        assert!(!check_report.migrated);
+
+        let report = run_migrator(&data_dir, None, false).unwrap();
+        assert_eq!(report.detected_generation, 5);
+        assert!(report.migrated);
+        assert!(report.backup_path.as_ref().unwrap().exists());
+
+        let migrated_raw = fs::read(data_dir.join("legion.db")).unwrap();
+        let migrated_plain = decrypt_database_bytes(&key, &migrated_raw).unwrap();
+        let migrated_conn = deserialize_sqlite_bytes(&migrated_plain).unwrap();
+
+        assert!(has_gen6_columns(&migrated_conn).unwrap());
+        let (is_active, scope, color): (i64, String, String) = migrated_conn
+            .query_row(
+                "SELECT is_active, scope, color FROM agents WHERE name = 'alpha'",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!(is_active, 1);
+        assert_eq!(scope, "shared");
+        assert_eq!(color, "");
+
+        let member_active: i64 = migrated_conn
+            .query_row(
+                "SELECT is_active FROM channel_members WHERE agent_id = 'agent500000000000000000000000001'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(member_active, 1);
+
+        let second = run_migrator(&data_dir, None, false).unwrap();
+        assert_eq!(second.detected_generation, TARGET_GENERATION);
+        assert!(!second.migrated);
+        assert!(second.backup_path.is_none());
 
         let _ = fs::remove_dir_all(&data_dir);
     }

@@ -305,30 +305,76 @@ pub async fn run_self_update(
 
     let staged_path = parent_directory.join(format!("{}.new", file_name));
     fs::write(&staged_path, &binary_bytes)?;
+    install_staged_binary(&staged_path, &current_exe_path)?;
 
+    println!("Updated {} to {} (v{} -> {}).", file_name, latest_tag, current_version, latest_tag);
+    Ok(())
+}
+
+fn install_staged_binary(
+    staged_path: &std::path::Path,
+    target_path: &std::path::Path,
+) -> Result<(), Box<dyn std::error::Error>> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
         let permissions = fs::Permissions::from_mode(0o755);
-        fs::set_permissions(&staged_path, permissions)?;
-        fs::rename(&staged_path, &current_exe_path)?;
+        fs::set_permissions(staged_path, permissions)?;
+        fs::rename(staged_path, target_path)?;
+        return Ok(());
     }
 
     #[cfg(windows)]
     {
-        let backup_path = parent_directory.join(format!("{}.old", file_name));
-        if backup_path.exists() {
-            let _ = fs::remove_file(&backup_path);
+        let parent_directory = target_path
+            .parent()
+            .ok_or("cannot resolve executable directory")?;
+        let file_name = target_path
+            .file_name()
+            .and_then(|value| value.to_str())
+            .ok_or("cannot resolve executable file name")?;
+        let old_prefix = format!("{}.old", file_name);
+        if let Ok(entries) = fs::read_dir(parent_directory) {
+            for entry in entries.flatten() {
+                if let Some(name) = entry.file_name().to_str() {
+                    if name.starts_with(&old_prefix) {
+                        let _ = fs::remove_file(entry.path());
+                    }
+                }
+            }
         }
-        fs::rename(&current_exe_path, &backup_path)?;
-        if let Err(error) = fs::rename(&staged_path, &current_exe_path) {
-            let _ = fs::rename(&backup_path, &current_exe_path);
-            return Err(error.into());
+        if target_path.exists() {
+            let mut backup_path =
+                parent_directory.join(format!("{}.old.{}", file_name, std::process::id()));
+            if backup_path.exists() {
+                let timestamp_ms = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|duration| duration.as_millis())
+                    .unwrap_or(0);
+                backup_path = parent_directory.join(format!(
+                    "{}.old.{}.{}",
+                    file_name,
+                    std::process::id(),
+                    timestamp_ms
+                ));
+            }
+            fs::rename(target_path, &backup_path)?;
+            if let Err(error) = fs::rename(staged_path, target_path) {
+                let _ = fs::rename(&backup_path, target_path);
+                return Err(error.into());
+            }
         }
+        else {
+            fs::rename(staged_path, target_path)?;
+        }
+        Ok(())
     }
 
-    println!("Updated {} to {} (v{} -> {}).", file_name, latest_tag, current_version, latest_tag);
-    Ok(())
+    #[cfg(not(any(unix, windows)))]
+    {
+        fs::rename(staged_path, target_path)?;
+        Ok(())
+    }
 }
 
 #[cfg(test)]

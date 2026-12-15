@@ -5,6 +5,52 @@ use std::io::{self, Read};
 use std::path::Path;
 use std::time::Duration;
 
+#[derive(Clone, Default)]
+pub struct PublishOptions {
+    pub files: Vec<String>,
+    pub reply_to: Option<i64>,
+    pub call_targets: Vec<String>,
+    pub call_all: bool,
+    pub no_reply: bool,
+}
+
+pub fn build_publish_request_body(
+    target: &str,
+    payload: &str,
+    file_ids: &[String],
+    options: &PublishOptions,
+) -> Value {
+    let mut request_map = serde_json::Map::new();
+    request_map.insert("target".to_string(), json!(target));
+    request_map.insert("payload".to_string(), json!(payload));
+    request_map.insert("piggyback".to_string(), json!(true));
+    request_map.insert("file_ids".to_string(), json!(file_ids));
+
+    if let Some(reply_id) = options.reply_to {
+        request_map.insert("reply_to".to_string(), json!(reply_id));
+    }
+
+    let cleaned_targets: Vec<String> = options
+        .call_targets
+        .iter()
+        .map(|raw| raw.trim().to_string())
+        .filter(|value| !value.is_empty())
+        .collect();
+    if !cleaned_targets.is_empty() {
+        request_map.insert("call_targets".to_string(), json!(cleaned_targets));
+    }
+
+    if options.call_all {
+        request_map.insert("call_all".to_string(), json!(true));
+    }
+
+    if options.no_reply {
+        request_map.insert("no_reply".to_string(), json!(true));
+    }
+
+    Value::Object(request_map)
+}
+
 #[derive(Clone)]
 pub struct ClientConfig {
     pub host: String,
@@ -34,12 +80,14 @@ impl ClientConfig {
         Ok(response.text().await?)
     }
 
+    #[allow(dead_code)]
     pub async fn publish(
         &self,
         target: &str,
         payload: &str,
     ) -> Result<String, Box<dyn std::error::Error>> {
-        self.publish_with_files(target, payload, &[]).await
+        self.publish_with_options(target, payload, &PublishOptions::default())
+            .await
     }
 
     pub async fn upload_file(
@@ -85,11 +133,25 @@ impl ClientConfig {
         Ok(file_id.to_string())
     }
 
+    #[allow(dead_code)]
     pub async fn publish_with_files(
         &self,
         target: &str,
         payload: &str,
         files: &[String],
+    ) -> Result<String, Box<dyn std::error::Error>> {
+        let options = PublishOptions {
+            files: files.to_vec(),
+            ..PublishOptions::default()
+        };
+        self.publish_with_options(target, payload, &options).await
+    }
+
+    pub async fn publish_with_options(
+        &self,
+        target: &str,
+        payload: &str,
+        options: &PublishOptions,
     ) -> Result<String, Box<dyn std::error::Error>> {
         let actual_payload = if payload == "-" {
             let mut buffer = String::new();
@@ -100,25 +162,28 @@ impl ClientConfig {
             payload.to_string()
         };
 
-        if actual_payload.trim().is_empty() && files.is_empty() {
+        if actual_payload.trim().is_empty() && options.files.is_empty() {
             return Ok("ERR message or -f <file> is required".to_string());
         }
 
+        let upload_channel = if target.trim().is_empty() {
+            "*"
+        }
+        else {
+            target
+        };
+
         let mut file_ids = Vec::new();
-        for file_path in files {
-            let file_id = self.upload_file(target, file_path).await?;
+        for file_path in &options.files {
+            let file_id = self.upload_file(upload_channel, file_path).await?;
             file_ids.push(file_id);
         }
 
         let client = Client::new();
         let url = format!("{}/api/pub", self.host.trim_end_matches('/'));
+        let request_body = build_publish_request_body(target, &actual_payload, &file_ids, options);
         let response = self
-            .apply_auth(client.post(&url).json(&json!({
-                "target": target,
-                "payload": actual_payload,
-                "piggyback": true,
-                "file_ids": file_ids
-            })))
+            .apply_auth(client.post(&url).json(&request_body))
             .send()
             .await?;
 
@@ -441,5 +506,43 @@ fn guess_mime_from_extension(filename: &str) -> &'static str {
         "txt" | "md" | "log" => "text/plain",
         "json" => "application/json",
         _ => "application/octet-stream",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_build_publish_request_body_options() {
+        let default_body = build_publish_request_body(
+            "#dev",
+            "hello",
+            &[],
+            &PublishOptions::default(),
+        );
+        assert_eq!(default_body["target"], "#dev");
+        assert_eq!(default_body["payload"], "hello");
+        assert_eq!(default_body["piggyback"], true);
+        assert_eq!(default_body["file_ids"], json!([]));
+        assert!(default_body.get("reply_to").is_none());
+        assert!(default_body.get("call_targets").is_none());
+        assert!(default_body.get("call_all").is_none());
+        assert!(default_body.get("no_reply").is_none());
+
+        let rich_options = PublishOptions {
+            files: Vec::new(),
+            reply_to: Some(42),
+            call_targets: vec![" alpha ".to_string(), "".to_string(), "beta".to_string()],
+            call_all: true,
+            no_reply: true,
+        };
+        let file_ids = vec!["f1".to_string()];
+        let rich_body = build_publish_request_body("#dev", "hi", &file_ids, &rich_options);
+        assert_eq!(rich_body["reply_to"], 42);
+        assert_eq!(rich_body["call_targets"], json!(["alpha", "beta"]));
+        assert_eq!(rich_body["call_all"], true);
+        assert_eq!(rich_body["no_reply"], true);
+        assert_eq!(rich_body["file_ids"], json!(["f1"]));
     }
 }

@@ -15,6 +15,10 @@ const NONCE_LEN: usize = 12;
 const AES_GCM_TAG_LEN: usize = 16;
 const TAIL_CACHE_LIMIT: usize = 200;
 
+fn is_false(value: &bool) -> bool {
+    !*value
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct StoredMessage {
     pub id: i64,
@@ -28,6 +32,14 @@ pub struct StoredMessage {
     pub created_at: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub file_ids: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reply_to: Option<i64>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub call_targets: Vec<String>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub call_all: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub no_reply: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -397,6 +409,48 @@ impl SegmentStore {
             }
         }
         Ok(())
+    }
+
+    /// Looks up a single message by ID across all streams (tail cache first, then older segments on disk).
+    pub fn find_message_by_id(&self, message_id: i64) -> StoreResult<Option<(String, StoredMessage)>> {
+        if message_id <= 0 {
+            return Ok(None);
+        }
+        let mut older_streams_to_scan: Vec<(String, Vec<SegmentMeta>)> = Vec::new();
+        {
+            let streams_guard = self.streams.lock().unwrap();
+            for (stream_key, stream_state) in streams_guard.iter() {
+                if stream_state.max_id < message_id {
+                    continue;
+                }
+                for message in &stream_state.tail_cache {
+                    if message.id == message_id {
+                        return Ok(Some((stream_key.clone(), message.clone())));
+                    }
+                }
+                if stream_state.has_older_segments {
+                    older_streams_to_scan.push((stream_key.clone(), stream_state.segments.clone()));
+                }
+            }
+        }
+
+        let Some(ref disk_config) = self.disk else {
+            return Ok(None);
+        };
+
+        for (stream_key, segments) in older_streams_to_scan {
+            for segment in segments {
+                let (records, _) = read_segment_file(&segment.path, &disk_config.key, false)?;
+                for mut record in records {
+                    if record.id == message_id {
+                        fill_missing_channel_target_id(&stream_key, &mut record);
+                        return Ok(Some((stream_key, record)));
+                    }
+                }
+            }
+        }
+
+        Ok(None)
     }
 
     /// Returns all known stream keys sorted ascending.
