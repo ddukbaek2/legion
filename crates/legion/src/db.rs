@@ -125,9 +125,42 @@ fn is_false(value: &bool) -> bool {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WorkspaceInfo {
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    #[serde(default)]
+    pub color: String,
+    #[serde(default)]
+    pub has_avatar: bool,
+    #[serde(default)]
+    pub avatar_updated_at: String,
+    #[serde(default)]
+    pub sort_order: i64,
+    #[serde(default)]
+    pub agent_count: i64,
+    #[serde(default)]
+    pub channel_count: i64,
+    #[serde(default)]
+    pub unread_count: i64,
+    #[serde(default)]
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct WorkspaceUpdateFields<'a> {
+    pub name: Option<&'a str>,
+    pub description: Option<&'a str>,
+    pub color: Option<&'a str>,
+    pub sort_order: Option<i64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AgentInfo {
     #[serde(default, skip_serializing)]
     pub id: String,
+    #[serde(default)]
+    pub workspace_id: String,
     pub name: String,
     pub token: String,
     pub role: String,
@@ -143,6 +176,8 @@ pub struct AgentInfo {
     pub effort: String,
     #[serde(default)]
     pub device_info: String,
+    #[serde(default)]
+    pub client_version: String,
     #[serde(default)]
     pub memo: String,
     #[serde(default)]
@@ -239,6 +274,8 @@ pub struct HistoryQuery {
 pub struct ChannelInfo {
     #[serde(default, skip_serializing)]
     pub id: String,
+    #[serde(default)]
+    pub workspace_id: String,
     pub name: String,
     pub description: String,
     #[serde(default)]
@@ -318,6 +355,15 @@ pub struct MessageSendOptions<'a> {
     pub file_ids: &'a [String],
     pub reply_to: Option<i64>,
     pub call_targets: &'a [String],
+    pub call_all: bool,
+    pub no_reply: bool,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct OwnedMessageSendOptions {
+    pub file_ids: Vec<String>,
+    pub reply_to: Option<i64>,
+    pub call_targets: Vec<String>,
     pub call_all: bool,
     pub no_reply: bool,
 }
@@ -452,6 +498,21 @@ impl Store {
         };
 
         let columns_present = if found_version.as_deref() == Some(CURRENT_SCHEMA_VERSION) {
+            let has_workspaces_table: bool = connection
+                .query_row(
+                    "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'workspaces'",
+                    [],
+                    |row| row.get::<_, i64>(0),
+                )
+                .map(|count| count > 0)?;
+            let workspace_count: i64 = if has_workspaces_table {
+                connection
+                    .query_row("SELECT COUNT(*) FROM workspaces", [], |row| row.get(0))
+                    .unwrap_or(0)
+            }
+            else {
+                0
+            };
             let mut agent_stmt = connection.prepare("PRAGMA table_info(\"agents\")")?;
             let agent_cols: Vec<String> = agent_stmt
                 .query_map([], |row| row.get(1))?
@@ -464,17 +525,27 @@ impl Store {
             let member_cols: Vec<String> = member_stmt
                 .query_map([], |row| row.get(1))?
                 .collect::<rusqlite::Result<Vec<String>>>()?;
-            agent_cols.iter().any(|c| c == "ai_type")
+            let mut file_stmt = connection.prepare("PRAGMA table_info(\"files\")")?;
+            let file_cols: Vec<String> = file_stmt
+                .query_map([], |row| row.get(1))?
+                .collect::<rusqlite::Result<Vec<String>>>()?;
+            has_workspaces_table
+                && workspace_count > 0
+                && agent_cols.iter().any(|c| c == "ai_type")
                 && agent_cols.iter().any(|c| c == "is_active")
                 && agent_cols.iter().any(|c| c == "color")
                 && agent_cols.iter().any(|c| c == "scope")
+                && agent_cols.iter().any(|c| c == "workspace_id")
+                && agent_cols.iter().any(|c| c == "client_version")
                 && channel_cols.iter().any(|c| c == "max_messages")
                 && channel_cols.iter().any(|c| c == "color")
                 && channel_cols.iter().any(|c| c == "topic")
                 && channel_cols.iter().any(|c| c == "memo")
                 && channel_cols.iter().any(|c| c == "avatar_updated_at")
+                && channel_cols.iter().any(|c| c == "workspace_id")
                 && member_cols.iter().any(|c| c == "can_wake")
                 && member_cols.iter().any(|c| c == "is_active")
+                && file_cols.iter().any(|c| c == "workspace_id")
         }
         else {
             false
@@ -495,9 +566,19 @@ impl Store {
 
     fn ensure_schema(connection: &Connection) -> rusqlite::Result<()> {
         connection.execute_batch(
-            "CREATE TABLE IF NOT EXISTS agents (
+            "CREATE TABLE IF NOT EXISTS workspaces (
                  id TEXT PRIMARY KEY,
                  name TEXT NOT NULL UNIQUE,
+                 description TEXT NOT NULL DEFAULT '',
+                 color TEXT NOT NULL DEFAULT '',
+                 avatar_updated_at TEXT NOT NULL DEFAULT '',
+                 sort_order INTEGER NOT NULL DEFAULT 0,
+                 created_at TEXT NOT NULL
+             );
+             CREATE TABLE IF NOT EXISTS agents (
+                 id TEXT PRIMARY KEY,
+                 workspace_id TEXT NOT NULL DEFAULT '',
+                 name TEXT NOT NULL,
                  token TEXT NOT NULL UNIQUE,
                  role TEXT NOT NULL DEFAULT '',
                  description TEXT NOT NULL DEFAULT '',
@@ -506,6 +587,7 @@ impl Store {
                  model TEXT NOT NULL DEFAULT '',
                  effort TEXT NOT NULL DEFAULT '',
                  device_info TEXT NOT NULL DEFAULT '',
+                 client_version TEXT NOT NULL DEFAULT '',
                  memo TEXT NOT NULL DEFAULT '',
                  avatar_updated_at TEXT NOT NULL DEFAULT '',
                  is_active INTEGER NOT NULL DEFAULT 1,
@@ -517,11 +599,13 @@ impl Store {
                  last_read_id INTEGER NOT NULL DEFAULT 0,
                  last_seen TEXT NOT NULL,
                  wake_url TEXT NOT NULL DEFAULT '',
-                 auto_wake INTEGER NOT NULL DEFAULT 0
+                 auto_wake INTEGER NOT NULL DEFAULT 0,
+                 UNIQUE(workspace_id, name)
              );
              CREATE TABLE IF NOT EXISTS channels (
                  id TEXT PRIMARY KEY,
-                 name TEXT NOT NULL UNIQUE,
+                 workspace_id TEXT NOT NULL DEFAULT '',
+                 name TEXT NOT NULL,
                  description TEXT NOT NULL DEFAULT '',
                  color TEXT NOT NULL DEFAULT '',
                  topic TEXT NOT NULL DEFAULT '',
@@ -531,7 +615,8 @@ impl Store {
                  auto_wake INTEGER NOT NULL DEFAULT 0,
                  max_messages INTEGER NOT NULL DEFAULT 0,
                  limit_baseline_count INTEGER NOT NULL DEFAULT 0,
-                 created_at TEXT NOT NULL
+                 created_at TEXT NOT NULL,
+                 UNIQUE(workspace_id, name)
              );
              CREATE TABLE IF NOT EXISTS channel_members (
                  channel_id TEXT NOT NULL,
@@ -549,6 +634,7 @@ impl Store {
              );
              CREATE TABLE IF NOT EXISTS files (
                  id TEXT PRIMARY KEY,
+                 workspace_id TEXT NOT NULL DEFAULT '',
                  name TEXT NOT NULL,
                  mime_type TEXT NOT NULL,
                  size_bytes INTEGER NOT NULL,
@@ -558,8 +644,48 @@ impl Store {
                  created_at TEXT NOT NULL
              );
              CREATE INDEX IF NOT EXISTS idx_files_message_id ON files(message_id);
-             CREATE INDEX IF NOT EXISTS idx_files_channel ON files(channel);",
+             CREATE INDEX IF NOT EXISTS idx_files_channel ON files(channel);
+             CREATE INDEX IF NOT EXISTS idx_files_workspace_id ON files(workspace_id);",
         )?;
+        let workspace_count: i64 = connection.query_row(
+            "SELECT COUNT(*) FROM workspaces",
+            [],
+            |row| row.get(0),
+        )?;
+        if workspace_count == 0 {
+            let stored_name: String = connection
+                .query_row(
+                    "SELECT value FROM settings WHERE key = 'legion_name'",
+                    [],
+                    |row| row.get(0),
+                )
+                .unwrap_or_default();
+            let trimmed_name = stored_name.trim();
+            let default_name = if trimmed_name.is_empty() {
+                "Legion".to_string()
+            }
+            else {
+                trimmed_name.to_string()
+            };
+            let default_desc: String = connection
+                .query_row(
+                    "SELECT value FROM settings WHERE key = 'legion_description'",
+                    [],
+                    |row| row.get(0),
+                )
+                .unwrap_or_default();
+            let default_ws_id = generate_workspace_id();
+            let now = Utc::now().to_rfc3339();
+            connection.execute(
+                "INSERT INTO workspaces (id, name, description, color, avatar_updated_at, sort_order, created_at)
+                 VALUES (?1, ?2, ?3, '', '', 0, ?4)",
+                params![default_ws_id, default_name, default_desc.trim(), now],
+            )?;
+            connection.execute(
+                "INSERT OR REPLACE INTO settings (key, value) VALUES ('default_workspace_id', ?1)",
+                params![default_ws_id],
+            )?;
+        }
         connection.execute(
             "INSERT OR REPLACE INTO settings (key, value) VALUES ('schema_version', ?1)",
             params![CURRENT_SCHEMA_VERSION],
@@ -570,6 +696,489 @@ impl Store {
     fn persist_locked(&self, connection: &Connection) -> StoreResult<()> {
         if let Some(persistence) = &self.persistence {
             save_locked(connection, persistence)?;
+        }
+        Ok(())
+    }
+
+    fn default_workspace_id_locked(&self, connection: &Connection) -> StoreResult<String> {
+        let configured: Option<String> = connection
+            .query_row(
+                "SELECT value FROM settings WHERE key = 'default_workspace_id'",
+                [],
+                |row| row.get(0),
+            )
+            .ok();
+        if let Some(ws_id) = configured.map(|value| value.trim().to_string()).filter(|value| !value.is_empty()) {
+            let exists = connection
+                .query_row(
+                    "SELECT 1 FROM workspaces WHERE id = ?1",
+                    params![ws_id],
+                    |row| row.get::<_, i64>(0),
+                )
+                .is_ok();
+            if exists {
+                return Ok(ws_id);
+            }
+        }
+        let fallback: Option<String> = connection
+            .query_row(
+                "SELECT id FROM workspaces ORDER BY sort_order ASC, created_at ASC LIMIT 1",
+                [],
+                |row| row.get(0),
+            )
+            .ok();
+        fallback.ok_or_else(|| StoreError::NotFound("no workspace configured".to_string()))
+    }
+
+    fn resolve_workspace_id_locked(
+        &self,
+        connection: &Connection,
+        workspace_id: Option<&str>,
+    ) -> StoreResult<String> {
+        if let Some(trimmed) = workspace_id.map(str::trim).filter(|value| !value.is_empty()) {
+            let exists = connection
+                .query_row(
+                    "SELECT 1 FROM workspaces WHERE id = ?1",
+                    params![trimmed],
+                    |row| row.get::<_, i64>(0),
+                )
+                .is_ok();
+            if !exists {
+                return Err(StoreError::NotFound("workspace not found".to_string()));
+            }
+            return Ok(trimmed.to_string());
+        }
+        self.default_workspace_id_locked(connection)
+    }
+
+    pub fn default_workspace_id(&self) -> StoreResult<String> {
+        let connection = self.connection.lock().unwrap();
+        self.default_workspace_id_locked(&connection)
+    }
+
+    pub fn resolve_workspace_id(&self, workspace_id: Option<&str>) -> StoreResult<String> {
+        let connection = self.connection.lock().unwrap();
+        self.resolve_workspace_id_locked(&connection, workspace_id)
+    }
+
+    fn get_workspace_locked(&self, connection: &Connection, workspace_id: &str) -> StoreResult<WorkspaceInfo> {
+        let row_data = connection.query_row(
+            "SELECT id, name, description, color, avatar_updated_at, sort_order, created_at
+             FROM workspaces WHERE id = ?1",
+            params![workspace_id],
+            |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, String>(3)?,
+                    row.get::<_, String>(4)?,
+                    row.get::<_, i64>(5)?,
+                    row.get::<_, String>(6)?,
+                ))
+            },
+        );
+        let (id, name, description, color, avatar_updated_at, sort_order, created_at) = match row_data {
+            Ok(data) => data,
+            Err(rusqlite::Error::QueryReturnedNoRows) => {
+                return Err(StoreError::NotFound("workspace not found".to_string()));
+            }
+            Err(error) => {
+                return Err(StoreError::Sqlite(error));
+            }
+        };
+        let agent_count: i64 = connection
+            .query_row(
+                "SELECT COUNT(*) FROM agents WHERE workspace_id = ?1",
+                params![id],
+                |row| row.get(0),
+            )
+            .unwrap_or(0);
+        let channel_count: i64 = connection
+            .query_row(
+                "SELECT COUNT(*) FROM channels WHERE workspace_id = ?1",
+                params![id],
+                |row| row.get(0),
+            )
+            .unwrap_or(0);
+        let unread_count = self
+            .count_user_inbox_unread_in_workspace_locked(connection, &id)
+            .unwrap_or(0);
+        let has_avatar = !avatar_updated_at.trim().is_empty();
+        Ok(WorkspaceInfo {
+            id,
+            name,
+            description,
+            color,
+            has_avatar,
+            avatar_updated_at,
+            sort_order,
+            agent_count,
+            channel_count,
+            unread_count,
+            created_at,
+        })
+    }
+
+    pub fn list_workspaces(&self) -> StoreResult<Vec<WorkspaceInfo>> {
+        let connection = self.connection.lock().unwrap();
+        let mut statement = connection.prepare(
+            "SELECT id FROM workspaces ORDER BY sort_order ASC, created_at ASC",
+        )?;
+        let ids: rusqlite::Result<Vec<String>> = statement.query_map([], |row| row.get(0))?.collect();
+        let mut workspaces = Vec::new();
+        for workspace_id in ids? {
+            workspaces.push(self.get_workspace_locked(&connection, &workspace_id)?);
+        }
+        Ok(workspaces)
+    }
+
+    pub fn get_workspace(&self, workspace_id: &str) -> StoreResult<WorkspaceInfo> {
+        let connection = self.connection.lock().unwrap();
+        self.get_workspace_locked(&connection, workspace_id.trim())
+    }
+
+    pub fn create_workspace(
+        &self,
+        raw_name: &str,
+        description: &str,
+        color: Option<&str>,
+    ) -> StoreResult<WorkspaceInfo> {
+        let trimmed_name = raw_name.trim();
+        if trimmed_name.is_empty() {
+            return Err(StoreError::Validation(
+                "workspace name cannot be empty".to_string(),
+            ));
+        }
+        let resolved_color = match color {
+            Some(raw_color) => {
+                let trimmed = raw_color.trim();
+                if trimmed.len() > 32 {
+                    return Err(StoreError::Validation(
+                        "workspace color exceeds 32 characters".to_string(),
+                    ));
+                }
+                trimmed.to_string()
+            }
+            None => String::new(),
+        };
+        let connection = self.connection.lock().unwrap();
+        let duplicate = connection
+            .query_row(
+                "SELECT 1 FROM workspaces WHERE name = ?1",
+                params![trimmed_name],
+                |row| row.get::<_, i64>(0),
+            )
+            .is_ok();
+        if duplicate {
+            return Err(StoreError::Validation(
+                "workspace name already exists".to_string(),
+            ));
+        }
+        let next_order: i64 = connection
+            .query_row(
+                "SELECT COALESCE(MAX(sort_order), -1) + 1 FROM workspaces",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap_or(0);
+        let workspace_id = generate_workspace_id();
+        let now = Utc::now().to_rfc3339();
+        connection.execute(
+            "INSERT INTO workspaces (id, name, description, color, avatar_updated_at, sort_order, created_at)
+             VALUES (?1, ?2, ?3, ?4, '', ?5, ?6)",
+            params![
+                workspace_id,
+                trimmed_name,
+                description.trim(),
+                resolved_color,
+                next_order,
+                now
+            ],
+        )?;
+        self.persist_locked(&connection)?;
+        self.get_workspace_locked(&connection, &workspace_id)
+    }
+
+    pub fn update_workspace(
+        &self,
+        workspace_id: &str,
+        fields: WorkspaceUpdateFields<'_>,
+    ) -> StoreResult<WorkspaceInfo> {
+        let connection = self.connection.lock().unwrap();
+        let existing = self.get_workspace_locked(&connection, workspace_id.trim())?;
+        let resolved_name = match fields.name {
+            Some(raw_name) => {
+                let trimmed = raw_name.trim();
+                if trimmed.is_empty() {
+                    return Err(StoreError::Validation(
+                        "workspace name cannot be empty".to_string(),
+                    ));
+                }
+                if trimmed != existing.name {
+                    let duplicate = connection
+                        .query_row(
+                            "SELECT 1 FROM workspaces WHERE name = ?1 AND id != ?2",
+                            params![trimmed, existing.id],
+                            |row| row.get::<_, i64>(0),
+                        )
+                        .is_ok();
+                    if duplicate {
+                        return Err(StoreError::Validation(
+                            "workspace name already exists".to_string(),
+                        ));
+                    }
+                }
+                trimmed.to_string()
+            }
+            None => existing.name.clone(),
+        };
+        let resolved_description = fields
+            .description
+            .map(|value| value.trim().to_string())
+            .unwrap_or(existing.description);
+        let resolved_color = match fields.color {
+            Some(raw_color) => {
+                let trimmed = raw_color.trim();
+                if trimmed.len() > 32 {
+                    return Err(StoreError::Validation(
+                        "workspace color exceeds 32 characters".to_string(),
+                    ));
+                }
+                trimmed.to_string()
+            }
+            None => existing.color,
+        };
+        let resolved_order = fields.sort_order.unwrap_or(existing.sort_order);
+
+        connection.execute(
+            "UPDATE workspaces
+             SET name = ?1, description = ?2, color = ?3, sort_order = ?4
+             WHERE id = ?5",
+            params![
+                resolved_name,
+                resolved_description,
+                resolved_color,
+                resolved_order,
+                existing.id
+            ],
+        )?;
+        let default_ws_id = self.default_workspace_id_locked(&connection).unwrap_or_default();
+        if existing.id == default_ws_id {
+            self.set_setting_locked(&connection, "legion_name", &resolved_name)?;
+            self.set_setting_locked(&connection, "legion_description", &resolved_description)?;
+        }
+        self.persist_locked(&connection)?;
+        self.get_workspace_locked(&connection, &existing.id)
+    }
+
+    pub fn reorder_workspaces(&self, ordered_ids: &[String]) -> StoreResult<Vec<WorkspaceInfo>> {
+        let connection = self.connection.lock().unwrap();
+        let mut all_ids: Vec<String> = {
+            let mut stmt = connection.prepare(
+                "SELECT id FROM workspaces ORDER BY sort_order ASC, created_at ASC",
+            )?;
+            let rows = stmt.query_map([], |row| row.get::<_, String>(0))?;
+            rows.collect::<rusqlite::Result<Vec<String>>>()?
+        };
+        let mut final_order: Vec<String> = Vec::with_capacity(all_ids.len());
+        for candidate in ordered_ids {
+            let trimmed = candidate.trim();
+            if let Some(pos) = all_ids.iter().position(|id| id == trimmed) {
+                final_order.push(all_ids.remove(pos));
+            }
+        }
+        final_order.extend(all_ids);
+        for (index, ws_id) in final_order.iter().enumerate() {
+            connection.execute(
+                "UPDATE workspaces SET sort_order = ?1 WHERE id = ?2",
+                params![index as i64, ws_id],
+            )?;
+        }
+        self.persist_locked(&connection)?;
+        drop(connection);
+        self.list_workspaces()
+    }
+
+    pub fn delete_workspace(&self, workspace_id: &str) -> StoreResult<()> {
+        let trimmed_id = workspace_id.trim();
+        let connection = self.connection.lock().unwrap();
+        let _existing = self.get_workspace_locked(&connection, trimmed_id)?;
+        let total_workspaces: i64 = connection.query_row(
+            "SELECT COUNT(*) FROM workspaces",
+            [],
+            |row| row.get(0),
+        )?;
+        if total_workspaces <= 1 {
+            return Err(StoreError::Validation(
+                "cannot delete the last workspace".to_string(),
+            ));
+        }
+
+        let agent_ids: Vec<String> = {
+            let mut stmt = connection.prepare("SELECT id FROM agents WHERE workspace_id = ?1")?;
+            let rows = stmt.query_map(params![trimmed_id], |row| row.get(0))?;
+            rows.collect::<rusqlite::Result<Vec<String>>>()?
+        };
+        let channel_ids: Vec<String> = {
+            let mut stmt = connection.prepare("SELECT id FROM channels WHERE workspace_id = ?1")?;
+            let rows = stmt.query_map(params![trimmed_id], |row| row.get(0))?;
+            rows.collect::<rusqlite::Result<Vec<String>>>()?
+        };
+        let file_ids: Vec<String> = {
+            let mut stmt = connection.prepare("SELECT id FROM files WHERE workspace_id = ?1")?;
+            let rows = stmt.query_map(params![trimmed_id], |row| row.get(0))?;
+            rows.collect::<rusqlite::Result<Vec<String>>>()?
+        };
+
+        connection.execute("DELETE FROM files WHERE workspace_id = ?1", params![trimmed_id])?;
+        connection.execute("DELETE FROM channels WHERE workspace_id = ?1", params![trimmed_id])?;
+        connection.execute("DELETE FROM agents WHERE workspace_id = ?1", params![trimmed_id])?;
+        connection.execute("DELETE FROM workspaces WHERE id = ?1", params![trimmed_id])?;
+
+        for agent_id in &agent_ids {
+            let _ = connection.execute(
+                "DELETE FROM settings WHERE key IN (?1, ?2)",
+                params![
+                    format!("avatar_mime:{}", agent_id),
+                    format!("user_dm_read:{}", agent_id)
+                ],
+            );
+        }
+        for channel_id in &channel_ids {
+            let _ = connection.execute(
+                "DELETE FROM settings WHERE key = ?1",
+                params![format!("avatar_mime:ch:{}", channel_id)],
+            );
+        }
+        let _ = connection.execute(
+            "DELETE FROM settings WHERE key IN (?1, ?2)",
+            params![
+                format!("avatar_mime:ws:{}", trimmed_id),
+                format!("user_inbox_last_read_id:{}", trimmed_id)
+            ],
+        );
+
+        let current_default = self.get_setting_locked(&connection, "default_workspace_id");
+        if current_default == trimmed_id {
+            if let Ok(next_default) = connection.query_row(
+                "SELECT id FROM workspaces ORDER BY sort_order ASC, created_at ASC LIMIT 1",
+                [],
+                |row| row.get::<_, String>(0),
+            ) {
+                self.set_setting_locked(&connection, "default_workspace_id", &next_default)?;
+                if let Ok(next_ws) = self.get_workspace_locked(&connection, &next_default) {
+                    self.set_setting_locked(&connection, "legion_name", &next_ws.name)?;
+                    self.set_setting_locked(&connection, "legion_description", &next_ws.description)?;
+                }
+            }
+        }
+        self.persist_locked(&connection)?;
+        drop(connection);
+
+        self.remove_avatar_blob_files(&format!("ws_{}", trimmed_id));
+        for agent_id in &agent_ids {
+            self.remove_avatar_blob_files(agent_id);
+        }
+        for channel_id in &channel_ids {
+            self.remove_avatar_blob_files(&format!("ch_{}", channel_id));
+        }
+
+        if let Some(persistence) = &self.persistence {
+            for file_id in &file_ids {
+                let file_path = persistence.files_dir.join(file_id);
+                if file_path.exists() {
+                    let _ = fs::remove_file(file_path);
+                }
+            }
+        }
+        else {
+            let mut memory_map = self.memory_files.lock().unwrap();
+            for file_id in &file_ids {
+                memory_map.remove(file_id);
+            }
+        }
+
+        for channel_id in &channel_ids {
+            let _ = self.segments.delete_stream(channel_id);
+        }
+        Ok(())
+    }
+
+    pub fn save_workspace_avatar(
+        &self,
+        workspace_id: &str,
+        mime_type: &str,
+        bytes: &[u8],
+    ) -> StoreResult<WorkspaceInfo> {
+        let resolved_mime = Self::validate_avatar_upload(mime_type, bytes)?;
+        let connection = self.connection.lock().unwrap();
+        let existing = self.get_workspace_locked(&connection, workspace_id.trim())?;
+        let storage_key = format!("ws_{}", existing.id);
+        let mime_key = format!("avatar_mime:ws:{}", existing.id);
+        self.store_avatar_blob_locked(&connection, &storage_key, &mime_key, &resolved_mime, bytes)?;
+        let now = Utc::now().to_rfc3339();
+        connection.execute(
+            "UPDATE workspaces SET avatar_updated_at = ?1 WHERE id = ?2",
+            params![now, existing.id],
+        )?;
+        self.persist_locked(&connection)?;
+        self.get_workspace_locked(&connection, &existing.id)
+    }
+
+    pub fn get_workspace_avatar(&self, workspace_id: &str) -> StoreResult<(String, Vec<u8>)> {
+        let connection = self.connection.lock().unwrap();
+        let existing = self.get_workspace_locked(&connection, workspace_id.trim())?;
+        if !existing.has_avatar {
+            return Err(StoreError::NotFound("workspace avatar not found".to_string()));
+        }
+        let storage_key = format!("ws_{}", existing.id);
+        let mime_key = format!("avatar_mime:ws:{}", existing.id);
+        self.load_avatar_blob_locked(
+            &connection,
+            &storage_key,
+            &mime_key,
+            "workspace avatar payload missing",
+        )
+    }
+
+    pub fn delete_workspace_avatar(&self, workspace_id: &str) -> StoreResult<WorkspaceInfo> {
+        let connection = self.connection.lock().unwrap();
+        let existing = self.get_workspace_locked(&connection, workspace_id.trim())?;
+        let storage_key = format!("ws_{}", existing.id);
+        let mime_key = format!("avatar_mime:ws:{}", existing.id);
+        connection.execute("DELETE FROM settings WHERE key = ?1", params![mime_key])?;
+        connection.execute(
+            "UPDATE workspaces SET avatar_updated_at = '' WHERE id = ?1",
+            params![existing.id],
+        )?;
+        self.persist_locked(&connection)?;
+        self.remove_avatar_blob_files(&storage_key);
+        self.get_workspace_locked(&connection, &existing.id)
+    }
+
+    pub fn record_agent_client_version(&self, agent_id: &str, raw_version: &str) -> StoreResult<()> {
+        let trimmed = raw_version.trim();
+        if trimmed.is_empty() || trimmed.len() > 64 {
+            return Ok(());
+        }
+        let connection = self.connection.lock().unwrap();
+        let current: Option<String> = connection
+            .query_row(
+                "SELECT client_version FROM agents WHERE id = ?1",
+                params![agent_id],
+                |row| row.get(0),
+            )
+            .ok();
+        if current.as_deref() == Some(trimmed) {
+            return Ok(());
+        }
+        let updated = connection.execute(
+            "UPDATE agents SET client_version = ?1 WHERE id = ?2",
+            params![trimmed, agent_id],
+        )?;
+        if updated > 0 {
+            self.persist_locked(&connection)?;
         }
         Ok(())
     }
@@ -611,6 +1220,41 @@ impl Store {
     #[allow(clippy::too_many_arguments)]
     pub fn create_agent_with_options(
         &self,
+        raw_name: &str,
+        role: &str,
+        description: Option<&str>,
+        ai_type: Option<&str>,
+        provider: Option<&str>,
+        model: Option<&str>,
+        effort: Option<&str>,
+        device_info: Option<&str>,
+        memo: Option<&str>,
+        color: Option<&str>,
+        scope: Option<&str>,
+        is_active: Option<bool>,
+    ) -> StoreResult<AgentInfo> {
+        let workspace_id = self.default_workspace_id()?;
+        self.create_agent_in_workspace(
+            &workspace_id,
+            raw_name,
+            role,
+            description,
+            ai_type,
+            provider,
+            model,
+            effort,
+            device_info,
+            memo,
+            color,
+            scope,
+            is_active,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn create_agent_in_workspace(
+        &self,
+        raw_workspace_id: &str,
         raw_name: &str,
         role: &str,
         description: Option<&str>,
@@ -666,20 +1310,22 @@ impl Store {
         };
 
         let connection = self.connection.lock().unwrap();
+        let workspace_id = self.resolve_workspace_id_locked(&connection, Some(raw_workspace_id))?;
         let now = Utc::now().to_rfc3339();
         let agent_id = generate_agent_id();
         let agent_token = generate_agent_token();
 
         connection.execute(
             "INSERT INTO agents (
-                 id, name, token, role, description, ai_type, provider, model, effort,
-                 device_info, memo, avatar_updated_at, is_active, color, scope,
+                 id, workspace_id, name, token, role, description, ai_type, provider, model, effort,
+                 device_info, client_version, memo, avatar_updated_at, is_active, color, scope,
                  created_at, sent_count, last_recv_at, last_read_id, last_seen
              )
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, '', ?12, ?13, ?14, ?15, 0, '', 0, ?15)
-             ON CONFLICT(name) DO UPDATE SET role = excluded.role, last_seen = excluded.last_seen",
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, '', ?12, '', ?13, ?14, ?15, ?16, 0, '', 0, ?16)
+             ON CONFLICT(workspace_id, name) DO UPDATE SET role = excluded.role, last_seen = excluded.last_seen",
             params![
                 agent_id,
+                workspace_id,
                 trimmed_name,
                 agent_token,
                 role.trim(),
@@ -698,7 +1344,7 @@ impl Store {
         )?;
         self.persist_locked(&connection)?;
 
-        self.get_agent_locked(&connection, trimmed_name)
+        self.get_agent_in_workspace_locked(&connection, &workspace_id, trimmed_name)
     }
 
     #[cfg(test)]
@@ -763,9 +1409,20 @@ impl Store {
         current_name: &str,
         fields: AgentUpdateFields<'_>,
     ) -> StoreResult<AgentInfo> {
+        let workspace_id = self.default_workspace_id()?;
+        self.update_agent_in_workspace(&workspace_id, current_name, fields)
+    }
+
+    pub fn update_agent_in_workspace(
+        &self,
+        raw_workspace_id: &str,
+        current_name: &str,
+        fields: AgentUpdateFields<'_>,
+    ) -> StoreResult<AgentInfo> {
         let trimmed_current_name = current_name.trim();
         let mut connection = self.connection.lock().unwrap();
-        let existing = match self.get_agent_locked(&connection, trimmed_current_name) {
+        let workspace_id = self.resolve_workspace_id_locked(&connection, Some(raw_workspace_id))?;
+        let existing = match self.get_agent_in_workspace_locked(&connection, &workspace_id, trimmed_current_name) {
             Ok(agent) => agent,
             Err(StoreError::Sqlite(rusqlite::Error::QueryReturnedNoRows)) => {
                 return Err(StoreError::NotFound("agent not found".to_string()));
@@ -883,13 +1540,13 @@ impl Store {
                 ],
             )?;
             self.persist_locked(&connection)?;
-            return self.get_agent_locked(&connection, trimmed_current_name);
+            return self.get_agent_by_id_locked(&connection, &existing.id);
         }
 
         let target_exists = connection
             .query_row(
-                "SELECT 1 FROM agents WHERE name = ?1 AND id != ?2",
-                params![trimmed_new_name, existing.id],
+                "SELECT 1 FROM agents WHERE workspace_id = ?1 AND name = ?2 AND id != ?3",
+                params![workspace_id, trimmed_new_name, existing.id],
                 |row| row.get::<_, i64>(0),
             )
             .is_ok();
@@ -926,12 +1583,12 @@ impl Store {
             ],
         )?;
         transaction.execute(
-            "UPDATE files SET uploader = ?1 WHERE uploader = ?2",
-            params![trimmed_new_name, trimmed_current_name],
+            "UPDATE files SET uploader = ?1 WHERE uploader = ?2 AND workspace_id = ?3",
+            params![trimmed_new_name, trimmed_current_name, workspace_id],
         )?;
         transaction.execute(
-            "UPDATE files SET channel = ?1 WHERE channel = ?2",
-            params![trimmed_new_name, trimmed_current_name],
+            "UPDATE files SET channel = ?1 WHERE channel = ?2 AND workspace_id = ?3",
+            params![trimmed_new_name, trimmed_current_name, workspace_id],
         )?;
         transaction.commit()?;
 
@@ -979,7 +1636,7 @@ impl Store {
 
         self.persist_locked(&connection)?;
 
-        self.get_agent_locked(&connection, &trimmed_new_name)
+        self.get_agent_by_id_locked(&connection, &existing.id)
     }
 
     pub fn clone_agent(
@@ -987,9 +1644,20 @@ impl Store {
         source_name: &str,
         requested_new_name: Option<&str>,
     ) -> StoreResult<AgentInfo> {
+        let workspace_id = self.default_workspace_id()?;
+        self.clone_agent_in_workspace(&workspace_id, source_name, requested_new_name)
+    }
+
+    pub fn clone_agent_in_workspace(
+        &self,
+        raw_workspace_id: &str,
+        source_name: &str,
+        requested_new_name: Option<&str>,
+    ) -> StoreResult<AgentInfo> {
         let trimmed_source = source_name.trim();
         let connection = self.connection.lock().unwrap();
-        let source = match self.get_agent_locked(&connection, trimmed_source) {
+        let workspace_id = self.resolve_workspace_id_locked(&connection, Some(raw_workspace_id))?;
+        let source = match self.get_agent_in_workspace_locked(&connection, &workspace_id, trimmed_source) {
             Ok(agent) => agent,
             Err(StoreError::Sqlite(rusqlite::Error::QueryReturnedNoRows)) => {
                 return Err(StoreError::NotFound("agent not found".to_string()));
@@ -1013,8 +1681,8 @@ impl Store {
                 }
                 let duplicate = connection
                     .query_row(
-                        "SELECT 1 FROM agents WHERE name = ?1",
-                        params![explicit_name],
+                        "SELECT 1 FROM agents WHERE workspace_id = ?1 AND name = ?2",
+                        params![workspace_id, explicit_name],
                         |row| row.get::<_, i64>(0),
                     )
                     .is_ok();
@@ -1036,8 +1704,8 @@ impl Store {
                     };
                     let exists = connection
                         .query_row(
-                            "SELECT 1 FROM agents WHERE name = ?1",
-                            params![candidate],
+                            "SELECT 1 FROM agents WHERE workspace_id = ?1 AND name = ?2",
+                            params![workspace_id, candidate],
                             |row| row.get::<_, i64>(0),
                         )
                         .is_ok();
@@ -1079,14 +1747,15 @@ impl Store {
 
         connection.execute(
             "INSERT INTO agents (
-                 id, name, token, role, description, ai_type, provider, model, effort,
-                 device_info, memo, avatar_updated_at, is_active, color, scope,
+                 id, workspace_id, name, token, role, description, ai_type, provider, model, effort,
+                 device_info, client_version, memo, avatar_updated_at, is_active, color, scope,
                  created_at, sent_count, last_recv_at, last_read_id, last_seen,
                  wake_url, auto_wake
              )
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, 0, '', ?17, ?16, ?18, ?19)",
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, '', ?12, ?13, ?14, ?15, ?16, ?17, 0, '', ?18, ?17, ?19, ?20)",
             params![
                 new_id,
+                workspace_id,
                 clone_name,
                 new_token,
                 source.role,
@@ -1157,7 +1826,7 @@ impl Store {
         }
 
         self.persist_locked(&connection)?;
-        self.get_agent_locked(&connection, &clone_name)
+        self.get_agent_by_id_locked(&connection, &new_id)
     }
 
     fn validate_avatar_upload(mime_type: &str, bytes: &[u8]) -> StoreResult<String> {
@@ -1257,9 +1926,21 @@ impl Store {
         mime_type: &str,
         bytes: &[u8],
     ) -> StoreResult<AgentInfo> {
+        let workspace_id = self.default_workspace_id()?;
+        self.save_agent_avatar_in_workspace(&workspace_id, agent_name, mime_type, bytes)
+    }
+
+    pub fn save_agent_avatar_in_workspace(
+        &self,
+        raw_workspace_id: &str,
+        agent_name: &str,
+        mime_type: &str,
+        bytes: &[u8],
+    ) -> StoreResult<AgentInfo> {
         let resolved_mime = Self::validate_avatar_upload(mime_type, bytes)?;
         let connection = self.connection.lock().unwrap();
-        let existing = match self.get_agent_locked(&connection, agent_name.trim()) {
+        let workspace_id = self.resolve_workspace_id_locked(&connection, Some(raw_workspace_id))?;
+        let existing = match self.get_agent_in_workspace_locked(&connection, &workspace_id, agent_name.trim()) {
             Ok(agent) => agent,
             Err(StoreError::Sqlite(rusqlite::Error::QueryReturnedNoRows)) => {
                 return Err(StoreError::NotFound("agent not found".to_string()));
@@ -1276,12 +1957,22 @@ impl Store {
             params![now, existing.id],
         )?;
         self.persist_locked(&connection)?;
-        self.get_agent_locked(&connection, &existing.name)
+        self.get_agent_by_id_locked(&connection, &existing.id)
     }
 
     pub fn get_agent_avatar(&self, agent_name: &str) -> StoreResult<(String, Vec<u8>)> {
+        let workspace_id = self.default_workspace_id()?;
+        self.get_agent_avatar_in_workspace(&workspace_id, agent_name)
+    }
+
+    pub fn get_agent_avatar_in_workspace(
+        &self,
+        raw_workspace_id: &str,
+        agent_name: &str,
+    ) -> StoreResult<(String, Vec<u8>)> {
         let connection = self.connection.lock().unwrap();
-        let existing = match self.get_agent_locked(&connection, agent_name.trim()) {
+        let workspace_id = self.resolve_workspace_id_locked(&connection, Some(raw_workspace_id))?;
+        let existing = match self.get_agent_in_workspace_locked(&connection, &workspace_id, agent_name.trim()) {
             Ok(agent) => agent,
             Err(StoreError::Sqlite(rusqlite::Error::QueryReturnedNoRows)) => {
                 return Err(StoreError::NotFound("agent not found".to_string()));
@@ -1296,8 +1987,18 @@ impl Store {
     }
 
     pub fn delete_agent_avatar(&self, agent_name: &str) -> StoreResult<AgentInfo> {
+        let workspace_id = self.default_workspace_id()?;
+        self.delete_agent_avatar_in_workspace(&workspace_id, agent_name)
+    }
+
+    pub fn delete_agent_avatar_in_workspace(
+        &self,
+        raw_workspace_id: &str,
+        agent_name: &str,
+    ) -> StoreResult<AgentInfo> {
         let connection = self.connection.lock().unwrap();
-        let existing = match self.get_agent_locked(&connection, agent_name.trim()) {
+        let workspace_id = self.resolve_workspace_id_locked(&connection, Some(raw_workspace_id))?;
+        let existing = match self.get_agent_in_workspace_locked(&connection, &workspace_id, agent_name.trim()) {
             Ok(agent) => agent,
             Err(StoreError::Sqlite(rusqlite::Error::QueryReturnedNoRows)) => {
                 return Err(StoreError::NotFound("agent not found".to_string()));
@@ -1312,13 +2013,23 @@ impl Store {
         )?;
         self.persist_locked(&connection)?;
         self.remove_avatar_blob_files(&existing.id);
-        self.get_agent_locked(&connection, &existing.name)
+        self.get_agent_by_id_locked(&connection, &existing.id)
     }
 
     pub fn rotate_agent_token(&self, agent_name: &str) -> StoreResult<AgentInfo> {
+        let workspace_id = self.default_workspace_id()?;
+        self.rotate_agent_token_in_workspace(&workspace_id, agent_name)
+    }
+
+    pub fn rotate_agent_token_in_workspace(
+        &self,
+        raw_workspace_id: &str,
+        agent_name: &str,
+    ) -> StoreResult<AgentInfo> {
         let trimmed_name = agent_name.trim();
         let connection = self.connection.lock().unwrap();
-        let existing = match self.get_agent_locked(&connection, trimmed_name) {
+        let workspace_id = self.resolve_workspace_id_locked(&connection, Some(raw_workspace_id))?;
+        let existing = match self.get_agent_in_workspace_locked(&connection, &workspace_id, trimmed_name) {
             Ok(agent) => agent,
             Err(StoreError::Sqlite(rusqlite::Error::QueryReturnedNoRows)) => {
                 return Err(StoreError::NotFound("agent not found".to_string()));
@@ -1333,28 +2044,39 @@ impl Store {
             params![new_token, existing.id],
         )?;
         self.persist_locked(&connection)?;
-        self.get_agent_locked(&connection, trimmed_name)
+        self.get_agent_by_id_locked(&connection, &existing.id)
     }
 
     pub fn delete_agent(&self, agent_name: &str) -> StoreResult<()> {
+        let workspace_id = self.default_workspace_id()?;
+        self.delete_agent_in_workspace(&workspace_id, agent_name)
+    }
+
+    pub fn delete_agent_in_workspace(
+        &self,
+        raw_workspace_id: &str,
+        agent_name: &str,
+    ) -> StoreResult<()> {
         let connection = self.connection.lock().unwrap();
-        let removed_id = self.agent_id_locked(&connection, agent_name.trim())?;
+        let workspace_id = self.resolve_workspace_id_locked(&connection, Some(raw_workspace_id))?;
+        let removed_id = self.agent_id_in_workspace_locked(&connection, &workspace_id, agent_name.trim())?;
+        let Some(ref agent_id) = removed_id else {
+            return Err(StoreError::NotFound("agent not found".to_string()));
+        };
         let affected = connection.execute(
-            "DELETE FROM agents WHERE name = ?1",
-            params![agent_name.trim()],
+            "DELETE FROM agents WHERE id = ?1",
+            params![agent_id],
         )?;
         if affected == 0 {
             return Err(StoreError::NotFound("agent not found".to_string()));
         }
-        if let Some(ref agent_id) = removed_id {
-            let _ = connection.execute(
-                "DELETE FROM settings WHERE key IN (?1, ?2)",
-                params![
-                    format!("avatar_mime:{}", agent_id),
-                    format!("user_dm_read:{}", agent_id)
-                ],
-            );
-        }
+        let _ = connection.execute(
+            "DELETE FROM settings WHERE key IN (?1, ?2)",
+            params![
+                format!("avatar_mime:{}", agent_id),
+                format!("user_dm_read:{}", agent_id)
+            ],
+        );
         self.persist_locked(&connection)?;
         drop(connection);
 
@@ -1379,28 +2101,38 @@ impl Store {
             return Ok(None);
         }
         let connection = self.connection.lock().unwrap();
-        let found_name: Option<String> = connection
+        let found_id: Option<String> = connection
             .query_row(
-                "SELECT name FROM agents WHERE token = ?1",
+                "SELECT id FROM agents WHERE token = ?1",
                 params![trimmed_token],
                 |row| row.get(0),
             )
             .ok();
-        let Some(agent_name) = found_name else {
+        let Some(agent_id) = found_id else {
             return Ok(None);
         };
         let now = Utc::now().to_rfc3339();
         let _ = connection.execute(
-            "UPDATE agents SET last_seen = ?1 WHERE name = ?2",
-            params![now, agent_name],
+            "UPDATE agents SET last_seen = ?1 WHERE id = ?2",
+            params![now, agent_id],
         );
-        let agent = self.get_agent_locked(&connection, &agent_name)?;
+        let agent = self.get_agent_by_id_locked(&connection, &agent_id)?;
         Ok(Some(agent))
     }
 
     pub fn get_agent_by_name(&self, agent_name: &str) -> StoreResult<AgentInfo> {
+        let workspace_id = self.default_workspace_id()?;
+        self.get_agent_in_workspace(&workspace_id, agent_name)
+    }
+
+    pub fn get_agent_in_workspace(
+        &self,
+        raw_workspace_id: &str,
+        agent_name: &str,
+    ) -> StoreResult<AgentInfo> {
         let connection = self.connection.lock().unwrap();
-        match self.get_agent_locked(&connection, agent_name.trim()) {
+        let workspace_id = self.resolve_workspace_id_locked(&connection, Some(raw_workspace_id))?;
+        match self.get_agent_in_workspace_locked(&connection, &workspace_id, agent_name.trim()) {
             Ok(agent) => Ok(agent),
             Err(StoreError::Sqlite(rusqlite::Error::QueryReturnedNoRows)) => {
                 Err(StoreError::NotFound("agent not found".to_string()))
@@ -1409,15 +2141,16 @@ impl Store {
         }
     }
 
-    fn agent_id_locked(
+    fn agent_id_in_workspace_locked(
         &self,
         connection: &Connection,
+        workspace_id: &str,
         agent_name: &str,
     ) -> rusqlite::Result<Option<String>> {
         let found: Option<String> = connection
             .query_row(
-                "SELECT id FROM agents WHERE name = ?1",
-                params![agent_name],
+                "SELECT id FROM agents WHERE workspace_id = ?1 AND name = ?2",
+                params![workspace_id, agent_name],
                 |row| row.get(0),
             )
             .ok();
@@ -1438,15 +2171,35 @@ impl Store {
         }
     }
 
-    fn user_dm_unread_map_locked(&self, connection: &Connection) -> StoreResult<HashMap<String, i64>> {
+    fn user_dm_unread_map_locked(
+        &self,
+        connection: &Connection,
+        workspace_filter: Option<&str>,
+    ) -> StoreResult<HashMap<String, i64>> {
         let user_name = self.get_user_name_locked(connection);
+        let default_ws_id = self.default_workspace_id_locked(connection).unwrap_or_default();
         let mut agent_name_by_id: HashMap<String, String> = HashMap::new();
         {
-            let mut stmt = connection.prepare("SELECT id, name FROM agents")?;
-            let rows = stmt.query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)))?;
-            for row in rows {
-                let (id, name) = row?;
-                agent_name_by_id.insert(id, name);
+            fn map_id_and_name(row: &rusqlite::Row<'_>) -> rusqlite::Result<(String, String)> {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            }
+            if let Some(ws_id) = workspace_filter {
+                let mut stmt = connection.prepare(
+                    "SELECT id, name FROM agents WHERE workspace_id = ?1",
+                )?;
+                let rows = stmt.query_map(params![ws_id], map_id_and_name)?;
+                for row in rows {
+                    let (id, name) = row?;
+                    agent_name_by_id.insert(id, name);
+                }
+            }
+            else {
+                let mut stmt = connection.prepare("SELECT id, name FROM agents")?;
+                let rows = stmt.query_map([], map_id_and_name)?;
+                for row in rows {
+                    let (id, name) = row?;
+                    agent_name_by_id.insert(id, name);
+                }
             }
         }
         let mut agent_id_by_name: HashMap<String, String> = HashMap::new();
@@ -1472,16 +2225,25 @@ impl Store {
 
         let dm_messages = self.segments.read_stream_all(STREAM_DM)?;
         let mut counts: HashMap<String, i64> = HashMap::new();
+        let allow_name_fallback = workspace_filter.map_or(true, |ws_id| ws_id == default_ws_id);
         for message in dm_messages {
             if message.target_id.is_some() || !message.target.eq_ignore_ascii_case(&user_name) {
                 continue;
             }
-            let sender_id = message
-                .sender_id
-                .as_deref()
-                .filter(|id| agent_name_by_id.contains_key(*id))
-                .map(str::to_string)
-                .or_else(|| agent_id_by_name.get(&message.sender).cloned());
+            let sender_id = if let Some(ref sid) = message.sender_id {
+                if agent_name_by_id.contains_key(sid) {
+                    Some(sid.clone())
+                }
+                else {
+                    None
+                }
+            }
+            else if allow_name_fallback {
+                agent_id_by_name.get(&message.sender).cloned()
+            }
+            else {
+                None
+            };
             if let Some(agent_id) = sender_id {
                 let cursor = cursors.get(&agent_id).copied().unwrap_or(0);
                 if message.id > cursor {
@@ -1492,18 +2254,32 @@ impl Store {
         Ok(counts)
     }
 
-    fn get_agent_locked(
+    fn get_agent_in_workspace_locked(
         &self,
         connection: &Connection,
+        workspace_id: &str,
         agent_name: &str,
     ) -> StoreResult<AgentInfo> {
+        let agent_id: String = connection.query_row(
+            "SELECT id FROM agents WHERE workspace_id = ?1 AND name = ?2",
+            params![workspace_id, agent_name],
+            |row| row.get(0),
+        )?;
+        self.get_agent_by_id_locked(connection, &agent_id)
+    }
+
+    fn get_agent_by_id_locked(
+        &self,
+        connection: &Connection,
+        agent_id: &str,
+    ) -> StoreResult<AgentInfo> {
         let row_data = connection.query_row(
-            "SELECT id, name, token, role, description, ai_type, provider, model, effort,
-                    device_info, memo, avatar_updated_at, is_active, color, scope,
+            "SELECT id, workspace_id, name, token, role, description, ai_type, provider, model, effort,
+                    device_info, client_version, memo, avatar_updated_at, is_active, color, scope,
                     created_at, sent_count, last_recv_at, last_read_id, last_seen,
                     wake_url, auto_wake
-             FROM agents WHERE name = ?1",
-            params![agent_name],
+             FROM agents WHERE id = ?1",
+            params![agent_id],
             |row| {
                 Ok((
                     row.get::<_, String>(0)?,
@@ -1518,21 +2294,60 @@ impl Store {
                     row.get::<_, String>(9)?,
                     row.get::<_, String>(10)?,
                     row.get::<_, String>(11)?,
-                    row.get::<_, i64>(12)?,
+                    row.get::<_, String>(12)?,
                     row.get::<_, String>(13)?,
-                    row.get::<_, String>(14)?,
+                    row.get::<_, i64>(14)?,
                     row.get::<_, String>(15)?,
-                    row.get::<_, i64>(16)?,
+                    row.get::<_, String>(16)?,
                     row.get::<_, String>(17)?,
                     row.get::<_, i64>(18)?,
                     row.get::<_, String>(19)?,
-                    row.get::<_, String>(20)?,
-                    row.get::<_, i64>(21)?,
+                    row.get::<_, i64>(20)?,
+                    row.get::<_, String>(21)?,
+                    row.get::<_, String>(22)?,
+                    row.get::<_, i64>(23)?,
                 ))
             },
         )?;
+        let dm_unread_map = self.user_dm_unread_map_locked(connection, Some(&row_data.1))?;
+        self.build_agent_info_locked(connection, row_data, &dm_unread_map)
+    }
+
+    #[allow(clippy::type_complexity)]
+    fn build_agent_info_locked(
+        &self,
+        connection: &Connection,
+        row_data: (
+            String,
+            String,
+            String,
+            String,
+            String,
+            String,
+            String,
+            String,
+            String,
+            String,
+            String,
+            String,
+            String,
+            String,
+            i64,
+            String,
+            String,
+            String,
+            i64,
+            String,
+            i64,
+            String,
+            String,
+            i64,
+        ),
+        dm_unread_map: &HashMap<String, i64>,
+    ) -> StoreResult<AgentInfo> {
         let (
             agent_id,
+            workspace_id,
             resolved_name,
             token,
             role,
@@ -1542,6 +2357,7 @@ impl Store {
             model,
             effort,
             device_info,
+            client_version,
             memo,
             avatar_updated_at,
             is_active_int,
@@ -1558,11 +2374,11 @@ impl Store {
         let channels = self.agent_channels_locked(connection, &agent_id)?;
         let inactive_channels = self.agent_inactive_channels_locked(connection, &agent_id)?;
         let channel_unread = self.channel_unread_map_locked(connection, &agent_id, &resolved_name)?;
-        let dm_unread_map = self.user_dm_unread_map_locked(connection)?;
         let user_dm_unread = dm_unread_map.get(&agent_id).copied().unwrap_or(0);
         let has_avatar = !avatar_updated_at.trim().is_empty();
         Ok(AgentInfo {
             id: agent_id,
+            workspace_id,
             name: resolved_name,
             token,
             role,
@@ -1572,6 +2388,7 @@ impl Store {
             model,
             effort,
             device_info,
+            client_version,
             memo,
             has_avatar,
             avatar_updated_at,
@@ -1669,20 +2486,30 @@ impl Store {
     }
 
     pub fn list_agents(&self) -> StoreResult<Vec<AgentInfo>> {
-        let connection = self.connection.lock().unwrap();
-        self.list_agents_locked(&connection)
+        let workspace_id = self.default_workspace_id()?;
+        self.list_agents_in_workspace(&workspace_id)
     }
 
-    fn list_agents_locked(&self, connection: &Connection) -> StoreResult<Vec<AgentInfo>> {
-        let dm_unread_map = self.user_dm_unread_map_locked(connection)?;
+    pub fn list_agents_in_workspace(&self, raw_workspace_id: &str) -> StoreResult<Vec<AgentInfo>> {
+        let connection = self.connection.lock().unwrap();
+        let workspace_id = self.resolve_workspace_id_locked(&connection, Some(raw_workspace_id))?;
+        self.list_agents_in_workspace_locked(&connection, &workspace_id)
+    }
+
+    fn list_agents_in_workspace_locked(
+        &self,
+        connection: &Connection,
+        workspace_id: &str,
+    ) -> StoreResult<Vec<AgentInfo>> {
+        let dm_unread_map = self.user_dm_unread_map_locked(connection, Some(workspace_id))?;
         let mut statement = connection.prepare(
-            "SELECT id, name, token, role, description, ai_type, provider, model, effort,
-                    device_info, memo, avatar_updated_at, is_active, color, scope,
+            "SELECT id, workspace_id, name, token, role, description, ai_type, provider, model, effort,
+                    device_info, client_version, memo, avatar_updated_at, is_active, color, scope,
                     created_at, sent_count, last_recv_at, last_read_id, last_seen,
                     wake_url, auto_wake
-             FROM agents ORDER BY name ASC",
+             FROM agents WHERE workspace_id = ?1 ORDER BY name ASC",
         )?;
-        let rows = statement.query_map([], |row| {
+        let rows = statement.query_map(params![workspace_id], |row| {
             Ok((
                 row.get::<_, String>(0)?,
                 row.get::<_, String>(1)?,
@@ -1696,92 +2523,40 @@ impl Store {
                 row.get::<_, String>(9)?,
                 row.get::<_, String>(10)?,
                 row.get::<_, String>(11)?,
-                row.get::<_, i64>(12)?,
+                row.get::<_, String>(12)?,
                 row.get::<_, String>(13)?,
-                row.get::<_, String>(14)?,
+                row.get::<_, i64>(14)?,
                 row.get::<_, String>(15)?,
-                row.get::<_, i64>(16)?,
+                row.get::<_, String>(16)?,
                 row.get::<_, String>(17)?,
                 row.get::<_, i64>(18)?,
                 row.get::<_, String>(19)?,
-                row.get::<_, String>(20)?,
-                row.get::<_, i64>(21)?,
+                row.get::<_, i64>(20)?,
+                row.get::<_, String>(21)?,
+                row.get::<_, String>(22)?,
+                row.get::<_, i64>(23)?,
             ))
         })?;
         let mut agents = Vec::new();
         for row_result in rows {
-            let (
-                id,
-                name,
-                token,
-                role,
-                description,
-                ai_type,
-                provider,
-                model,
-                effort,
-                device_info,
-                memo,
-                avatar_updated_at,
-                is_active_int,
-                color,
-                scope,
-                created_at,
-                sent_count,
-                last_recv_at,
-                last_read_id,
-                last_seen,
-                wake_url,
-                auto_wake_int,
-            ) = row_result?;
-            let channels = self.agent_channels_locked(connection, &id)?;
-            let inactive_channels = self.agent_inactive_channels_locked(connection, &id)?;
-            let channel_unread = self.channel_unread_map_locked(connection, &id, &name)?;
-            let user_dm_unread = dm_unread_map.get(&id).copied().unwrap_or(0);
-            let has_avatar = !avatar_updated_at.trim().is_empty();
-            agents.push(AgentInfo {
-                id,
-                name,
-                token,
-                role,
-                description,
-                ai_type,
-                provider,
-                model,
-                effort,
-                device_info,
-                memo,
-                has_avatar,
-                avatar_updated_at,
-                is_active: is_active_int != 0,
-                color,
-                scope: if scope.trim().is_empty() {
-                    "shared".to_string()
-                }
-                else {
-                    scope
-                },
-                inactive_channels,
-                created_at,
-                sent_count,
-                last_recv_at,
-                user_dm_unread,
-                channels,
-                channel_unread,
-                last_read_id,
-                last_seen,
-                wake_url,
-                auto_wake: auto_wake_int != 0,
-                wake_mode: wake_mode_from_int(auto_wake_int),
-                wake_connected: false,
-            });
+            agents.push(self.build_agent_info_locked(connection, row_result?, &dm_unread_map)?);
         }
         Ok(agents)
     }
 
     pub fn list_channel_peers(&self, agent_name: &str) -> StoreResult<Vec<AgentInfo>> {
+        let workspace_id = self.default_workspace_id()?;
+        self.list_channel_peers_in_workspace(&workspace_id, agent_name)
+    }
+
+    pub fn list_channel_peers_in_workspace(
+        &self,
+        raw_workspace_id: &str,
+        agent_name: &str,
+    ) -> StoreResult<Vec<AgentInfo>> {
         let connection = self.connection.lock().unwrap();
-        let me = match self.get_agent_locked(&connection, agent_name.trim()) {
+        let workspace_id = self.resolve_workspace_id_locked(&connection, Some(raw_workspace_id))?;
+        let me = match self.get_agent_in_workspace_locked(&connection, &workspace_id, agent_name.trim()) {
             Ok(agent) => agent,
             Err(StoreError::Sqlite(rusqlite::Error::QueryReturnedNoRows)) => {
                 return Err(StoreError::NotFound("agent not found".to_string()));
@@ -1795,7 +2570,7 @@ impl Store {
             return Ok(Vec::new());
         }
         let my_channel_set: std::collections::HashSet<String> = me.channels.into_iter().collect();
-        let all_agents = self.list_agents_locked(&connection)?;
+        let all_agents = self.list_agents_in_workspace_locked(&connection, &workspace_id)?;
         let mut peers = Vec::new();
         for mut candidate in all_agents {
             if candidate.id == me.id {
@@ -1819,9 +2594,10 @@ impl Store {
         Ok(peers)
     }
 
-    fn resolve_channel_locked(
+    fn resolve_channel_in_workspace_locked(
         &self,
         connection: &Connection,
+        workspace_id: &str,
         id_or_name: &str,
     ) -> rusqlite::Result<Option<(String, String)>> {
         let trimmed = id_or_name.trim();
@@ -1830,8 +2606,8 @@ impl Store {
         }
         let by_id: Option<(String, String)> = connection
             .query_row(
-                "SELECT id, name FROM channels WHERE id = ?1",
-                params![trimmed],
+                "SELECT id, name FROM channels WHERE id = ?1 AND workspace_id = ?2",
+                params![trimmed, workspace_id],
                 |row| Ok((row.get(0)?, row.get(1)?)),
             )
             .ok();
@@ -1843,21 +2619,22 @@ impl Store {
         };
         let by_name: Option<(String, String)> = connection
             .query_row(
-                "SELECT id, name FROM channels WHERE name = ?1",
-                params![normalized],
+                "SELECT id, name FROM channels WHERE workspace_id = ?1 AND name = ?2",
+                params![workspace_id, normalized],
                 |row| Ok((row.get(0)?, row.get(1)?)),
             )
             .ok();
         Ok(by_name)
     }
 
-    fn resolve_channel_name_locked(
+    fn resolve_channel_name_in_workspace_locked(
         &self,
         connection: &Connection,
+        workspace_id: &str,
         id_or_name: &str,
     ) -> rusqlite::Result<Option<String>> {
         Ok(self
-            .resolve_channel_locked(connection, id_or_name)?
+            .resolve_channel_in_workspace_locked(connection, workspace_id, id_or_name)?
             .map(|(_, channel_name)| channel_name))
     }
 
@@ -1868,6 +2645,19 @@ impl Store {
 
     pub fn create_channel_with_options(
         &self,
+        raw_name: &str,
+        description: &str,
+        color: Option<&str>,
+        topic: Option<&str>,
+        memo: Option<&str>,
+    ) -> StoreResult<ChannelInfo> {
+        let workspace_id = self.default_workspace_id()?;
+        self.create_channel_in_workspace(&workspace_id, raw_name, description, color, topic, memo)
+    }
+
+    pub fn create_channel_in_workspace(
+        &self,
+        raw_workspace_id: &str,
         raw_name: &str,
         description: &str,
         color: Option<&str>,
@@ -1894,14 +2684,16 @@ impl Store {
         let resolved_topic = topic.unwrap_or("").trim().to_string();
         let resolved_memo = memo.unwrap_or("").trim().to_string();
         let connection = self.connection.lock().unwrap();
+        let workspace_id = self.resolve_workspace_id_locked(&connection, Some(raw_workspace_id))?;
         let channel_id = generate_channel_id();
         let now = Utc::now().to_rfc3339();
         connection.execute(
-            "INSERT INTO channels (id, name, description, color, topic, memo, avatar_updated_at, auto_wake, created_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, '', 1, ?7)
-             ON CONFLICT(name) DO UPDATE SET description = excluded.description",
+            "INSERT INTO channels (id, workspace_id, name, description, color, topic, memo, avatar_updated_at, auto_wake, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, '', 1, ?8)
+             ON CONFLICT(workspace_id, name) DO UPDATE SET description = excluded.description",
             params![
                 channel_id,
+                workspace_id,
                 name,
                 description.trim(),
                 resolved_color,
@@ -1911,11 +2703,31 @@ impl Store {
             ],
         )?;
         self.persist_locked(&connection)?;
-        Ok(self.get_channel_locked(&connection, &name)?)
+        Ok(self.get_channel_in_workspace_locked(&connection, &workspace_id, &name)?)
     }
 
     pub fn update_channel(
         &self,
+        id_or_name: &str,
+        new_name: Option<&str>,
+        description: Option<&str>,
+        auto_wake: Option<bool>,
+        system_prompt: Option<&str>,
+    ) -> StoreResult<ChannelInfo> {
+        let workspace_id = self.default_workspace_id()?;
+        self.update_channel_in_workspace(
+            &workspace_id,
+            id_or_name,
+            new_name,
+            description,
+            auto_wake,
+            system_prompt,
+        )
+    }
+
+    pub fn update_channel_in_workspace(
+        &self,
+        workspace_id: &str,
         id_or_name: &str,
         new_name: Option<&str>,
         description: Option<&str>,
@@ -1930,12 +2742,16 @@ impl Store {
                 0
             }
         });
-        self.update_channel_with_wake_mode(
+        self.update_channel_full_in_workspace(
+            workspace_id,
             id_or_name,
-            new_name,
-            description,
-            mode_int,
-            system_prompt,
+            ChannelUpdateFields {
+                new_name,
+                description,
+                wake_mode: mode_int,
+                system_prompt,
+                ..ChannelUpdateFields::default()
+            },
         )
     }
 
@@ -1964,11 +2780,24 @@ impl Store {
         id_or_name: &str,
         fields: ChannelUpdateFields<'_>,
     ) -> StoreResult<ChannelInfo> {
+        let workspace_id = self.default_workspace_id()?;
+        self.update_channel_full_in_workspace(&workspace_id, id_or_name, fields)
+    }
+
+    pub fn update_channel_full_in_workspace(
+        &self,
+        raw_workspace_id: &str,
+        id_or_name: &str,
+        fields: ChannelUpdateFields<'_>,
+    ) -> StoreResult<ChannelInfo> {
         let mut connection = self.connection.lock().unwrap();
-        let Some((_, current_name)) = self.resolve_channel_locked(&connection, id_or_name)? else {
+        let workspace_id = self.resolve_workspace_id_locked(&connection, Some(raw_workspace_id))?;
+        let Some((existing_id, current_name)) =
+            self.resolve_channel_in_workspace_locked(&connection, &workspace_id, id_or_name)?
+        else {
             return Err(StoreError::NotFound("channel not found".to_string()));
         };
-        let existing = match self.get_channel_locked(&connection, &current_name) {
+        let existing = match self.get_channel_by_id_locked(&connection, &existing_id) {
             Ok(channel) => channel,
             Err(rusqlite::Error::QueryReturnedNoRows) => {
                 return Err(StoreError::NotFound("channel not found".to_string()));
@@ -2041,8 +2870,8 @@ impl Store {
         if target_name != current_name {
             let duplicate = connection
                 .query_row(
-                    "SELECT 1 FROM channels WHERE name = ?1 AND id != ?2",
-                    params![target_name, existing.id],
+                    "SELECT 1 FROM channels WHERE workspace_id = ?1 AND name = ?2 AND id != ?3",
+                    params![workspace_id, target_name, existing.id],
                     |row| row.get::<_, i64>(0),
                 )
                 .is_ok();
@@ -2072,8 +2901,8 @@ impl Store {
                 ],
             )?;
             transaction.execute(
-                "UPDATE files SET channel = ?1 WHERE channel = ?2",
-                params![target_name, current_name],
+                "UPDATE files SET channel = ?1 WHERE channel = ?2 AND workspace_id = ?3",
+                params![target_name, current_name, workspace_id],
             )?;
             transaction.commit()?;
 
@@ -2117,16 +2946,17 @@ impl Store {
         }
 
         if let Some(speaker_names) = fields.speakers {
-            self.set_channel_speakers_locked(&connection, &existing.id, speaker_names)?;
+            self.set_channel_speakers_locked(&connection, &workspace_id, &existing.id, speaker_names)?;
         }
 
         self.persist_locked(&connection)?;
-        Ok(self.get_channel_locked(&connection, &target_name)?)
+        Ok(self.get_channel_by_id_locked(&connection, &existing.id)?)
     }
 
     fn set_channel_speakers_locked(
         &self,
         connection: &Connection,
+        workspace_id: &str,
         channel_id: &str,
         speaker_names: &[String],
     ) -> StoreResult<()> {
@@ -2139,7 +2969,7 @@ impl Store {
             if trimmed.is_empty() {
                 continue;
             }
-            if let Some(agent_id) = self.agent_id_locked(connection, trimmed)? {
+            if let Some(agent_id) = self.agent_id_in_workspace_locked(connection, workspace_id, trimmed)? {
                 connection.execute(
                     "UPDATE channel_members SET can_wake = 1 WHERE channel_id = ?1 AND agent_id = ?2",
                     params![channel_id, agent_id],
@@ -2154,15 +2984,26 @@ impl Store {
         channel_id_or_name: &str,
         speaker_names: &[String],
     ) -> StoreResult<ChannelInfo> {
+        let workspace_id = self.default_workspace_id()?;
+        self.set_channel_speakers_in_workspace(&workspace_id, channel_id_or_name, speaker_names)
+    }
+
+    pub fn set_channel_speakers_in_workspace(
+        &self,
+        raw_workspace_id: &str,
+        channel_id_or_name: &str,
+        speaker_names: &[String],
+    ) -> StoreResult<ChannelInfo> {
         let connection = self.connection.lock().unwrap();
-        let Some((channel_id, channel_name)) =
-            self.resolve_channel_locked(&connection, channel_id_or_name)?
+        let workspace_id = self.resolve_workspace_id_locked(&connection, Some(raw_workspace_id))?;
+        let Some((channel_id, _channel_name)) =
+            self.resolve_channel_in_workspace_locked(&connection, &workspace_id, channel_id_or_name)?
         else {
             return Err(StoreError::NotFound("channel not found".to_string()));
         };
-        self.set_channel_speakers_locked(&connection, &channel_id, speaker_names)?;
+        self.set_channel_speakers_locked(&connection, &workspace_id, &channel_id, speaker_names)?;
         self.persist_locked(&connection)?;
-        Ok(self.get_channel_locked(&connection, &channel_name)?)
+        Ok(self.get_channel_by_id_locked(&connection, &channel_id)?)
     }
 
     pub fn set_channel_member_speaker(
@@ -2171,13 +3012,25 @@ impl Store {
         agent_name: &str,
         can_wake: bool,
     ) -> StoreResult<ChannelInfo> {
+        let workspace_id = self.default_workspace_id()?;
+        self.set_channel_member_speaker_in_workspace(&workspace_id, channel_id_or_name, agent_name, can_wake)
+    }
+
+    pub fn set_channel_member_speaker_in_workspace(
+        &self,
+        raw_workspace_id: &str,
+        channel_id_or_name: &str,
+        agent_name: &str,
+        can_wake: bool,
+    ) -> StoreResult<ChannelInfo> {
         let connection = self.connection.lock().unwrap();
-        let Some((channel_id, channel_name)) =
-            self.resolve_channel_locked(&connection, channel_id_or_name)?
+        let workspace_id = self.resolve_workspace_id_locked(&connection, Some(raw_workspace_id))?;
+        let Some((channel_id, _channel_name)) =
+            self.resolve_channel_in_workspace_locked(&connection, &workspace_id, channel_id_or_name)?
         else {
             return Err(StoreError::NotFound("channel not found".to_string()));
         };
-        let Some(agent_id) = self.agent_id_locked(&connection, agent_name.trim())? else {
+        let Some(agent_id) = self.agent_id_in_workspace_locked(&connection, &workspace_id, agent_name.trim())? else {
             return Err(StoreError::NotFound("agent not found".to_string()));
         };
         let flag = if can_wake { 1 } else { 0 };
@@ -2191,7 +3044,7 @@ impl Store {
             ));
         }
         self.persist_locked(&connection)?;
-        Ok(self.get_channel_locked(&connection, &channel_name)?)
+        Ok(self.get_channel_by_id_locked(&connection, &channel_id)?)
     }
 
     pub fn set_channel_member_active(
@@ -2200,13 +3053,25 @@ impl Store {
         agent_name: &str,
         active: bool,
     ) -> StoreResult<ChannelInfo> {
+        let workspace_id = self.default_workspace_id()?;
+        self.set_channel_member_active_in_workspace(&workspace_id, channel_id_or_name, agent_name, active)
+    }
+
+    pub fn set_channel_member_active_in_workspace(
+        &self,
+        raw_workspace_id: &str,
+        channel_id_or_name: &str,
+        agent_name: &str,
+        active: bool,
+    ) -> StoreResult<ChannelInfo> {
         let connection = self.connection.lock().unwrap();
-        let Some((channel_id, channel_name)) =
-            self.resolve_channel_locked(&connection, channel_id_or_name)?
+        let workspace_id = self.resolve_workspace_id_locked(&connection, Some(raw_workspace_id))?;
+        let Some((channel_id, _channel_name)) =
+            self.resolve_channel_in_workspace_locked(&connection, &workspace_id, channel_id_or_name)?
         else {
             return Err(StoreError::NotFound("channel not found".to_string()));
         };
-        let Some(agent_id) = self.agent_id_locked(&connection, agent_name.trim())? else {
+        let Some(agent_id) = self.agent_id_in_workspace_locked(&connection, &workspace_id, agent_name.trim())? else {
             return Err(StoreError::NotFound("agent not found".to_string()));
         };
         let flag: i64 = if active {
@@ -2225,7 +3090,7 @@ impl Store {
             ));
         }
         self.persist_locked(&connection)?;
-        Ok(self.get_channel_locked(&connection, &channel_name)?)
+        Ok(self.get_channel_by_id_locked(&connection, &channel_id)?)
     }
 
     pub fn save_channel_avatar(
@@ -2234,10 +3099,22 @@ impl Store {
         mime_type: &str,
         bytes: &[u8],
     ) -> StoreResult<ChannelInfo> {
+        let workspace_id = self.default_workspace_id()?;
+        self.save_channel_avatar_in_workspace(&workspace_id, channel_id_or_name, mime_type, bytes)
+    }
+
+    pub fn save_channel_avatar_in_workspace(
+        &self,
+        raw_workspace_id: &str,
+        channel_id_or_name: &str,
+        mime_type: &str,
+        bytes: &[u8],
+    ) -> StoreResult<ChannelInfo> {
         let resolved_mime = Self::validate_avatar_upload(mime_type, bytes)?;
         let connection = self.connection.lock().unwrap();
-        let Some((channel_id, channel_name)) =
-            self.resolve_channel_locked(&connection, channel_id_or_name)?
+        let workspace_id = self.resolve_workspace_id_locked(&connection, Some(raw_workspace_id))?;
+        let Some((channel_id, _channel_name)) =
+            self.resolve_channel_in_workspace_locked(&connection, &workspace_id, channel_id_or_name)?
         else {
             return Err(StoreError::NotFound("channel not found".to_string()));
         };
@@ -2250,17 +3127,27 @@ impl Store {
             params![now, channel_id],
         )?;
         self.persist_locked(&connection)?;
-        Ok(self.get_channel_locked(&connection, &channel_name)?)
+        Ok(self.get_channel_by_id_locked(&connection, &channel_id)?)
     }
 
     pub fn get_channel_avatar(&self, channel_id_or_name: &str) -> StoreResult<(String, Vec<u8>)> {
+        let workspace_id = self.default_workspace_id()?;
+        self.get_channel_avatar_in_workspace(&workspace_id, channel_id_or_name)
+    }
+
+    pub fn get_channel_avatar_in_workspace(
+        &self,
+        raw_workspace_id: &str,
+        channel_id_or_name: &str,
+    ) -> StoreResult<(String, Vec<u8>)> {
         let connection = self.connection.lock().unwrap();
-        let Some((_, channel_name)) =
-            self.resolve_channel_locked(&connection, channel_id_or_name)?
+        let workspace_id = self.resolve_workspace_id_locked(&connection, Some(raw_workspace_id))?;
+        let Some((channel_id, _)) =
+            self.resolve_channel_in_workspace_locked(&connection, &workspace_id, channel_id_or_name)?
         else {
             return Err(StoreError::NotFound("channel not found".to_string()));
         };
-        let existing = self.get_channel_locked(&connection, &channel_name)?;
+        let existing = self.get_channel_by_id_locked(&connection, &channel_id)?;
         if !existing.has_avatar {
             return Err(StoreError::NotFound("channel avatar not found".to_string()));
         }
@@ -2275,9 +3162,19 @@ impl Store {
     }
 
     pub fn delete_channel_avatar(&self, channel_id_or_name: &str) -> StoreResult<ChannelInfo> {
+        let workspace_id = self.default_workspace_id()?;
+        self.delete_channel_avatar_in_workspace(&workspace_id, channel_id_or_name)
+    }
+
+    pub fn delete_channel_avatar_in_workspace(
+        &self,
+        raw_workspace_id: &str,
+        channel_id_or_name: &str,
+    ) -> StoreResult<ChannelInfo> {
         let connection = self.connection.lock().unwrap();
-        let Some((channel_id, channel_name)) =
-            self.resolve_channel_locked(&connection, channel_id_or_name)?
+        let workspace_id = self.resolve_workspace_id_locked(&connection, Some(raw_workspace_id))?;
+        let Some((channel_id, _channel_name)) =
+            self.resolve_channel_in_workspace_locked(&connection, &workspace_id, channel_id_or_name)?
         else {
             return Err(StoreError::NotFound("channel not found".to_string()));
         };
@@ -2290,15 +3187,27 @@ impl Store {
         )?;
         self.persist_locked(&connection)?;
         self.remove_avatar_blob_files(&storage_key);
-        Ok(self.get_channel_locked(&connection, &channel_name)?)
+        Ok(self.get_channel_by_id_locked(&connection, &channel_id)?)
     }
 
     pub fn check_channel_agent_send_limit(
         &self,
         target: &str,
     ) -> StoreResult<Option<(String, i64, i64)>> {
+        let workspace_id = self.default_workspace_id()?;
+        self.check_channel_agent_send_limit_in_workspace(&workspace_id, target)
+    }
+
+    pub fn check_channel_agent_send_limit_in_workspace(
+        &self,
+        raw_workspace_id: &str,
+        target: &str,
+    ) -> StoreResult<Option<(String, i64, i64)>> {
         let connection = self.connection.lock().unwrap();
-        let Some((channel_id, channel_name)) = self.resolve_channel_locked(&connection, target.trim())? else {
+        let workspace_id = self.resolve_workspace_id_locked(&connection, Some(raw_workspace_id))?;
+        let Some((channel_id, channel_name)) =
+            self.resolve_channel_in_workspace_locked(&connection, &workspace_id, target.trim())?
+        else {
             return Ok(None);
         };
         let (max_messages, baseline): (i64, i64) = connection.query_row(
@@ -2324,20 +3233,41 @@ impl Store {
             .is_some()
     }
 
+    pub fn is_channel_limit_reached_in_workspace(&self, workspace_id: &str, channel_name: &str) -> bool {
+        self.check_channel_agent_send_limit_in_workspace(workspace_id, channel_name)
+            .ok()
+            .flatten()
+            .is_some()
+    }
+
     pub fn delete_channel(&self, id_or_name: &str) -> StoreResult<()> {
+        let workspace_id = self.default_workspace_id()?;
+        self.delete_channel_in_workspace(&workspace_id, id_or_name)
+    }
+
+    pub fn delete_channel_in_workspace(
+        &self,
+        raw_workspace_id: &str,
+        id_or_name: &str,
+    ) -> StoreResult<()> {
         let connection = self.connection.lock().unwrap();
-        let resolved = self.resolve_channel_locked(&connection, id_or_name)?;
+        let workspace_id = self.resolve_workspace_id_locked(&connection, Some(raw_workspace_id))?;
+        let resolved = self.resolve_channel_in_workspace_locked(&connection, &workspace_id, id_or_name)?;
         let Some((channel_id, channel_name)) = resolved else {
             return Err(StoreError::NotFound("channel not found".to_string()));
         };
 
-        let mut file_statement = connection.prepare("SELECT id FROM files WHERE channel = ?1")?;
+        let mut file_statement =
+            connection.prepare("SELECT id FROM files WHERE channel = ?1 AND workspace_id = ?2")?;
         let file_ids: Vec<String> = file_statement
-            .query_map(params![channel_name], |row| row.get(0))?
+            .query_map(params![channel_name, workspace_id], |row| row.get(0))?
             .collect::<rusqlite::Result<Vec<String>>>()?;
         drop(file_statement);
 
-        connection.execute("DELETE FROM files WHERE channel = ?1", params![channel_name])?;
+        connection.execute(
+            "DELETE FROM files WHERE channel = ?1 AND workspace_id = ?2",
+            params![channel_name, workspace_id],
+        )?;
         connection.execute("DELETE FROM channels WHERE id = ?1", params![channel_id])?;
         let avatar_mime_key = format!("avatar_mime:ch:{}", channel_id);
         let _ = connection.execute("DELETE FROM settings WHERE key = ?1", params![avatar_mime_key]);
@@ -2365,9 +3295,24 @@ impl Store {
         Ok(())
     }
 
-    fn get_channel_locked(&self, connection: &Connection, name: &str) -> rusqlite::Result<ChannelInfo> {
+    fn get_channel_in_workspace_locked(
+        &self,
+        connection: &Connection,
+        workspace_id: &str,
+        name: &str,
+    ) -> rusqlite::Result<ChannelInfo> {
+        let channel_id: String = connection.query_row(
+            "SELECT id FROM channels WHERE workspace_id = ?1 AND name = ?2",
+            params![workspace_id, name],
+            |row| row.get(0),
+        )?;
+        self.get_channel_by_id_locked(connection, &channel_id)
+    }
+
+    fn get_channel_by_id_locked(&self, connection: &Connection, id: &str) -> rusqlite::Result<ChannelInfo> {
         let (
             channel_id,
+            workspace_id,
             channel_name,
             description,
             color,
@@ -2387,16 +3332,17 @@ impl Store {
             String,
             String,
             String,
+            String,
             i64,
             String,
             i64,
             i64,
             String,
         ) = connection.query_row(
-            "SELECT id, name, description, color, topic, memo, avatar_updated_at,
+            "SELECT id, workspace_id, name, description, color, topic, memo, avatar_updated_at,
                     auto_wake, system_prompt, max_messages, limit_baseline_count, created_at
-             FROM channels WHERE name = ?1",
-            params![name],
+             FROM channels WHERE id = ?1",
+            params![id],
             |row| {
                 Ok((
                     row.get(0)?,
@@ -2411,6 +3357,7 @@ impl Store {
                     row.get(9)?,
                     row.get(10)?,
                     row.get(11)?,
+                    row.get(12)?,
                 ))
             },
         )?;
@@ -2447,6 +3394,7 @@ impl Store {
         let has_avatar = !avatar_updated_at.trim().is_empty();
         Ok(ChannelInfo {
             id: channel_id,
+            workspace_id,
             name: channel_name,
             description,
             color,
@@ -2469,21 +3417,41 @@ impl Store {
     }
 
     pub fn list_channels(&self) -> StoreResult<Vec<ChannelInfo>> {
+        let workspace_id = self.default_workspace_id()?;
+        self.list_channels_in_workspace(&workspace_id)
+    }
+
+    pub fn list_channels_in_workspace(&self, raw_workspace_id: &str) -> StoreResult<Vec<ChannelInfo>> {
         let connection = self.connection.lock().unwrap();
-        let mut statement = connection.prepare("SELECT name FROM channels ORDER BY name ASC")?;
-        let names: rusqlite::Result<Vec<String>> = statement.query_map([], |row| row.get(0))?.collect();
+        let workspace_id = self.resolve_workspace_id_locked(&connection, Some(raw_workspace_id))?;
+        let mut statement =
+            connection.prepare("SELECT id FROM channels WHERE workspace_id = ?1 ORDER BY name ASC")?;
+        let ids: rusqlite::Result<Vec<String>> =
+            statement.query_map(params![workspace_id], |row| row.get(0))?.collect();
         let mut channels = Vec::new();
-        for channel_name in names? {
-            channels.push(self.get_channel_locked(&connection, &channel_name)?);
+        for channel_id in ids? {
+            channels.push(self.get_channel_by_id_locked(&connection, &channel_id)?);
         }
         Ok(channels)
     }
 
     pub fn channel_system_prompts(&self) -> StoreResult<HashMap<String, String>> {
+        let workspace_id = self.default_workspace_id()?;
+        self.channel_system_prompts_in_workspace(&workspace_id)
+    }
+
+    pub fn channel_system_prompts_in_workspace(
+        &self,
+        raw_workspace_id: &str,
+    ) -> StoreResult<HashMap<String, String>> {
         let connection = self.connection.lock().unwrap();
-        let mut statement =
-            connection.prepare("SELECT name, system_prompt FROM channels WHERE system_prompt != ''")?;
-        let rows = statement.query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)))?;
+        let workspace_id = self.resolve_workspace_id_locked(&connection, Some(raw_workspace_id))?;
+        let mut statement = connection.prepare(
+            "SELECT name, system_prompt FROM channels WHERE workspace_id = ?1 AND system_prompt != ''",
+        )?;
+        let rows = statement.query_map(params![workspace_id], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })?;
         let mut prompts = HashMap::new();
         for row_result in rows {
             let (channel_name, prompt) = row_result?;
@@ -2496,6 +3464,16 @@ impl Store {
     }
 
     pub fn assign_agent_channel(&self, raw_channel: &str, agent_name: &str) -> StoreResult<Option<i64>> {
+        let workspace_id = self.default_workspace_id()?;
+        self.assign_agent_channel_in_workspace(&workspace_id, raw_channel, agent_name)
+    }
+
+    pub fn assign_agent_channel_in_workspace(
+        &self,
+        raw_workspace_id: &str,
+        raw_channel: &str,
+        agent_name: &str,
+    ) -> StoreResult<Option<i64>> {
         let trimmed_agent = agent_name.trim();
         if trimmed_agent.is_empty() {
             return Err(StoreError::Validation(
@@ -2503,10 +3481,15 @@ impl Store {
             ));
         }
         let connection = self.connection.lock().unwrap();
-        let Some((channel_id, channel_name)) = self.resolve_channel_locked(&connection, raw_channel)? else {
+        let workspace_id = self.resolve_workspace_id_locked(&connection, Some(raw_workspace_id))?;
+        let Some((channel_id, channel_name)) =
+            self.resolve_channel_in_workspace_locked(&connection, &workspace_id, raw_channel)?
+        else {
             return Err(StoreError::NotFound("channel not found".to_string()));
         };
-        let Some(agent_id) = self.agent_id_locked(&connection, trimmed_agent)? else {
+        let Some(agent_id) =
+            self.agent_id_in_workspace_locked(&connection, &workspace_id, trimmed_agent)?
+        else {
             return Err(StoreError::NotFound("agent not found".to_string()));
         };
         let initial_cursor = self.segments.stream_max_id(&channel_id);
@@ -2547,13 +3530,27 @@ impl Store {
     }
 
     pub fn remove_agent_channel(&self, raw_channel: &str, agent_name: &str) -> StoreResult<Option<i64>> {
+        let workspace_id = self.default_workspace_id()?;
+        self.remove_agent_channel_in_workspace(&workspace_id, raw_channel, agent_name)
+    }
+
+    pub fn remove_agent_channel_in_workspace(
+        &self,
+        raw_workspace_id: &str,
+        raw_channel: &str,
+        agent_name: &str,
+    ) -> StoreResult<Option<i64>> {
         let connection = self.connection.lock().unwrap();
-        let resolved = self.resolve_channel_locked(&connection, raw_channel)?;
+        let workspace_id = self.resolve_workspace_id_locked(&connection, Some(raw_workspace_id))?;
+        let resolved =
+            self.resolve_channel_in_workspace_locked(&connection, &workspace_id, raw_channel)?;
         let Some((channel_id, channel_name)) = resolved else {
             return Err(StoreError::NotFound("channel not found".to_string()));
         };
         let trimmed_agent = agent_name.trim();
-        let Some(agent_id) = self.agent_id_locked(&connection, trimmed_agent)? else {
+        let Some(agent_id) =
+            self.agent_id_in_workspace_locked(&connection, &workspace_id, trimmed_agent)?
+        else {
             return Err(StoreError::NotFound("agent not found".to_string()));
         };
         let removed = connection.execute(
@@ -2588,7 +3585,17 @@ impl Store {
     }
 
     pub fn set_agent_channels(&self, agent_name: &str, raw_channels: &[String]) -> StoreResult<AgentInfo> {
-        let current = self.get_agent_by_name(agent_name)?;
+        let workspace_id = self.default_workspace_id()?;
+        self.set_agent_channels_in_workspace(&workspace_id, agent_name, raw_channels)
+    }
+
+    pub fn set_agent_channels_in_workspace(
+        &self,
+        workspace_id: &str,
+        agent_name: &str,
+        raw_channels: &[String],
+    ) -> StoreResult<AgentInfo> {
+        let current = self.get_agent_in_workspace(workspace_id, agent_name)?;
         let mut desired: Vec<String> = Vec::new();
         for raw_channel in raw_channels {
             if let Some(normalized) = normalize_channel(raw_channel) {
@@ -2599,15 +3606,15 @@ impl Store {
         }
         for existing_channel in &current.channels {
             if !desired.iter().any(|wanted| wanted == existing_channel) {
-                let _ = self.remove_agent_channel(existing_channel, &current.name)?;
+                let _ = self.remove_agent_channel_in_workspace(workspace_id, existing_channel, &current.name)?;
             }
         }
         for wanted_channel in &desired {
             if !current.channels.iter().any(|existing| existing == wanted_channel) {
-                let _ = self.assign_agent_channel(wanted_channel, &current.name)?;
+                let _ = self.assign_agent_channel_in_workspace(workspace_id, wanted_channel, &current.name)?;
             }
         }
-        self.get_agent_by_name(&current.name)
+        self.get_agent_in_workspace(workspace_id, &current.name)
     }
 
     #[cfg_attr(not(test), allow(dead_code))]
@@ -2641,6 +3648,18 @@ impl Store {
         payload: &str,
         options: &MessageSendOptions<'_>,
     ) -> StoreResult<MessageRecord> {
+        let workspace_id = self.default_workspace_id()?;
+        self.insert_message_in_workspace(&workspace_id, sender, target, payload, options)
+    }
+
+    pub fn insert_message_in_workspace(
+        &self,
+        raw_workspace_id: &str,
+        sender: &str,
+        target: &str,
+        payload: &str,
+        options: &MessageSendOptions<'_>,
+    ) -> StoreResult<MessageRecord> {
         if payload.trim().is_empty() && options.file_ids.is_empty() {
             return Err(StoreError::Validation(
                 "message payload or file is required".to_string(),
@@ -2650,8 +3669,12 @@ impl Store {
         let trimmed_sender = sender.trim();
         let initial_target = target.trim();
 
+        let (prefix_reply_id, _) = strip_leading_reply_directive(payload);
+        let effective_reply_to = options.reply_to.or(prefix_reply_id);
+
         let connection = self.connection.lock().unwrap();
-        let reply_parent: Option<(String, StoredMessage)> = match options.reply_to {
+        let workspace_id = self.resolve_workspace_id_locked(&connection, Some(raw_workspace_id))?;
+        let reply_parent: Option<(String, StoredMessage)> = match effective_reply_to {
             Some(reply_id) => {
                 let found = self.segments.find_message_by_id(reply_id)?;
                 if found.is_none() {
@@ -2710,13 +3733,13 @@ impl Store {
         };
         let trimmed_target = effective_target.trim();
 
-        let sender_id = self.agent_id_locked(&connection, trimmed_sender)?;
+        let sender_id = self.agent_id_in_workspace_locked(&connection, &workspace_id, trimmed_sender)?;
 
         let (stream_key, resolved_target, target_id) = if trimmed_target == "*" {
             (STREAM_BROADCAST.to_string(), "*".to_string(), None)
         }
         else if let Some((channel_id, channel_name)) =
-            self.resolve_channel_locked(&connection, trimmed_target)?
+            self.resolve_channel_in_workspace_locked(&connection, &workspace_id, trimmed_target)?
         {
             (channel_id.clone(), channel_name, Some(channel_id))
         }
@@ -2725,7 +3748,7 @@ impl Store {
             (STREAM_MISC.to_string(), normalized, None)
         }
         else {
-            let dm_target_id = self.agent_id_locked(&connection, trimmed_target)?;
+            let dm_target_id = self.agent_id_in_workspace_locked(&connection, &workspace_id, trimmed_target)?;
             if let (Some(ref sender_agent_id), Some(ref target_agent_id)) = (&sender_id, &dm_target_id) {
                 if sender_agent_id != target_agent_id {
                     let sender_scope: String = connection
@@ -2782,7 +3805,27 @@ impl Store {
             (STREAM_DM.to_string(), trimmed_target.to_string(), dm_target_id)
         };
 
-        let normalized_file_ids: Vec<String> = options
+        let channel_members: Vec<String> = if stream_key != STREAM_DM
+            && stream_key != STREAM_BROADCAST
+            && stream_key != STREAM_MISC
+        {
+            let mut stmt = connection.prepare(
+                "SELECT a.name
+                 FROM channel_members cm
+                 JOIN agents a ON a.id = cm.agent_id
+                 WHERE cm.channel_id = ?1",
+            )?;
+            let rows = stmt.query_map(params![stream_key], |row| row.get::<_, String>(0))?;
+            rows.collect::<rusqlite::Result<Vec<String>>>()?
+        }
+        else {
+            Vec::new()
+        };
+
+        let (final_payload, parsed_options) =
+            parse_inline_message_directives(payload, &channel_members, options);
+
+        let normalized_file_ids: Vec<String> = parsed_options
             .file_ids
             .iter()
             .take(10)
@@ -2791,7 +3834,7 @@ impl Store {
             .collect();
 
         let mut normalized_call_targets: Vec<String> = Vec::new();
-        for raw_target in options.call_targets {
+        for raw_target in &parsed_options.call_targets {
             let trimmed_call = raw_target.trim();
             if trimmed_call.is_empty() {
                 continue;
@@ -2813,13 +3856,13 @@ impl Store {
                 sender_id: sender_id.clone(),
                 target: resolved_target.clone(),
                 target_id: target_id.clone(),
-                payload: payload.to_string(),
+                payload: final_payload,
                 created_at: now.clone(),
                 file_ids: normalized_file_ids.clone(),
-                reply_to: options.reply_to,
+                reply_to: parsed_options.reply_to.or(effective_reply_to),
                 call_targets: normalized_call_targets,
-                call_all: options.call_all,
-                no_reply: options.no_reply,
+                call_all: parsed_options.call_all,
+                no_reply: parsed_options.no_reply,
             },
         )?;
 
@@ -2859,9 +3902,10 @@ impl Store {
             else if stream_key == STREAM_BROADCAST {
                 connection.execute(
                     "UPDATE agents SET last_recv_at = ?1
-                     WHERE id IN (SELECT DISTINCT agent_id FROM channel_members)
-                       AND id != ?2",
-                    params![now, sender_exclude],
+                     WHERE workspace_id = ?2
+                       AND id IN (SELECT DISTINCT agent_id FROM channel_members)
+                       AND id != ?3",
+                    params![now, workspace_id, sender_exclude],
                 )?;
                 db_dirty = true;
             }
@@ -3045,12 +4089,58 @@ impl Store {
         limit: Option<usize>,
         advance_cursor: bool,
     ) -> StoreResult<Vec<MessageRecord>> {
+        let workspace_id = self.default_workspace_id()?;
+        self.fetch_unread_scoped_in_workspace(
+            &workspace_id,
+            agent_name,
+            channel_filter,
+            limit,
+            advance_cursor,
+        )
+    }
+
+    fn workspace_entity_sets_locked(
+        &self,
+        connection: &Connection,
+        workspace_id: &str,
+    ) -> StoreResult<(std::collections::HashSet<String>, std::collections::HashSet<String>)> {
+        let mut agent_ids = std::collections::HashSet::new();
+        {
+            let mut stmt = connection.prepare("SELECT id FROM agents WHERE workspace_id = ?1")?;
+            let rows = stmt.query_map(params![workspace_id], |row| row.get::<_, String>(0))?;
+            for row in rows {
+                agent_ids.insert(row?);
+            }
+        }
+        let mut channel_ids = std::collections::HashSet::new();
+        {
+            let mut stmt = connection.prepare("SELECT id FROM channels WHERE workspace_id = ?1")?;
+            let rows = stmt.query_map(params![workspace_id], |row| row.get::<_, String>(0))?;
+            for row in rows {
+                channel_ids.insert(row?);
+            }
+        }
+        Ok((agent_ids, channel_ids))
+    }
+
+    pub fn fetch_unread_scoped_in_workspace(
+        &self,
+        raw_workspace_id: &str,
+        agent_name: &str,
+        channel_filter: Option<&str>,
+        limit: Option<usize>,
+        advance_cursor: bool,
+    ) -> StoreResult<Vec<MessageRecord>> {
         let connection = self.connection.lock().unwrap();
-        let agent = self.get_agent_locked(&connection, agent_name.trim())?;
+        let workspace_id = self.resolve_workspace_id_locked(&connection, Some(raw_workspace_id))?;
+        let default_ws_id = self.default_workspace_id_locked(&connection).unwrap_or_default();
+        let agent = self.get_agent_in_workspace_locked(&connection, &workspace_id, agent_name.trim())?;
         let effective_limit = limit.unwrap_or(DEFAULT_UNREAD_LIMIT).clamp(1, 500);
 
         if let Some(raw_channel) = channel_filter.map(str::trim).filter(|value| !value.is_empty()) {
-            let Some((channel_id, channel_name)) = self.resolve_channel_locked(&connection, raw_channel)? else {
+            let Some((channel_id, channel_name)) =
+                self.resolve_channel_in_workspace_locked(&connection, &workspace_id, raw_channel)?
+            else {
                 let maybe_valid = normalize_channel(raw_channel);
                 if maybe_valid.is_none() {
                     return Err(StoreError::Validation("invalid channel name".to_string()));
@@ -3129,9 +4219,15 @@ impl Store {
         }
 
         if is_assigned {
+            let (ws_agent_ids, _) = self.workspace_entity_sets_locked(&connection, &workspace_id)?;
+            let is_default_ws = workspace_id == default_ws_id;
             let broadcast_messages = self.segments.read_stream_after(STREAM_BROADCAST, dm_cursor, None)?;
             for message in broadcast_messages {
-                if !is_message_from_agent(&message, &agent.id, &agent.name) {
+                let in_ws = message
+                    .sender_id
+                    .as_deref()
+                    .map_or(is_default_ws, |sid| ws_agent_ids.contains(sid));
+                if in_ws && !is_message_from_agent(&message, &agent.id, &agent.name) {
                     candidates.push((CandidateKind::DirectOrBroadcast, message));
                 }
             }
@@ -3190,12 +4286,25 @@ impl Store {
         agent_name: &str,
         history_query: &HistoryQuery,
     ) -> StoreResult<Vec<MessageRecord>> {
+        let workspace_id = self.default_workspace_id()?;
+        self.search_history_in_workspace(&workspace_id, agent_name, history_query)
+    }
+
+    pub fn search_history_in_workspace(
+        &self,
+        raw_workspace_id: &str,
+        agent_name: &str,
+        history_query: &HistoryQuery,
+    ) -> StoreResult<Vec<MessageRecord>> {
         let connection = self.connection.lock().unwrap();
-        let agent = self.get_agent_locked(&connection, agent_name.trim())?;
+        let workspace_id = self.resolve_workspace_id_locked(&connection, Some(raw_workspace_id))?;
+        let default_ws_id = self.default_workspace_id_locked(&connection).unwrap_or_default();
+        let agent = self.get_agent_in_workspace_locked(&connection, &workspace_id, agent_name.trim())?;
 
         let target_channel: Option<(String, String)> = match history_query.channel.as_deref().map(str::trim) {
             Some(raw_channel) if !raw_channel.is_empty() => {
-                let resolved = self.resolve_channel_locked(&connection, raw_channel)?;
+                let resolved =
+                    self.resolve_channel_in_workspace_locked(&connection, &workspace_id, raw_channel)?;
                 let Some((channel_id, channel_name)) = resolved else {
                     let fallback = normalize_channel(raw_channel);
                     let Some(invalid_or_missing_name) = fallback else {
@@ -3258,7 +4367,9 @@ impl Store {
         }
         else {
             for channel_name in &agent.channels {
-                if let Some((channel_id, _)) = self.resolve_channel_locked(&connection, channel_name)? {
+                if let Some((channel_id, _)) =
+                    self.resolve_channel_in_workspace_locked(&connection, &workspace_id, channel_name)?
+                {
                     raw_candidates.extend(self.segments.read_stream_all(&channel_id)?);
                 }
             }
@@ -3271,7 +4382,17 @@ impl Store {
                 }
             }
             if is_assigned {
-                raw_candidates.extend(self.segments.read_stream_all(STREAM_BROADCAST)?);
+                let (ws_agent_ids, _) = self.workspace_entity_sets_locked(&connection, &workspace_id)?;
+                let is_default_ws = workspace_id == default_ws_id;
+                for message in self.segments.read_stream_all(STREAM_BROADCAST)? {
+                    let in_ws = message
+                        .sender_id
+                        .as_deref()
+                        .map_or(is_default_ws, |sid| ws_agent_ids.contains(sid));
+                    if in_ws {
+                        raw_candidates.push(message);
+                    }
+                }
             }
         }
 
@@ -3337,15 +4458,28 @@ impl Store {
     }
 
     pub fn recent_logs(&self, limit: i64, after_id: i64) -> StoreResult<Vec<MessageRecord>> {
-        let clamped_limit = limit.max(0) as usize;
-        let stored_messages = if after_id > 0 {
-            self.segments.read_all_streams_after(after_id, clamped_limit)?
-        }
-        else {
-            self.segments.read_all_streams_recent(clamped_limit)?
-        };
+        let workspace_id = self.default_workspace_id()?;
+        self.recent_logs_in_workspace(&workspace_id, limit, after_id)
+    }
+
+    pub fn recent_logs_in_workspace(
+        &self,
+        raw_workspace_id: &str,
+        limit: i64,
+        after_id: i64,
+    ) -> StoreResult<Vec<MessageRecord>> {
+        let clamped_limit = limit.clamp(0, 50_000) as usize;
         let connection = self.connection.lock().unwrap();
-        self.hydrate_messages_locked(&connection, stored_messages)
+        let workspace_id = self.resolve_workspace_id_locked(&connection, Some(raw_workspace_id))?;
+        let mut combined = self.collect_workspace_messages_locked(&connection, &workspace_id)?;
+        if after_id > 0 {
+            combined.retain(|message| message.id > after_id);
+        }
+        if combined.len() > clamped_limit {
+            let drain_count = combined.len() - clamped_limit;
+            combined.drain(0..drain_count);
+        }
+        self.hydrate_messages_locked(&connection, combined)
     }
 
     pub fn list_dm_messages_for_agent(
@@ -3353,8 +4487,19 @@ impl Store {
         agent_name: &str,
         limit: usize,
     ) -> StoreResult<Vec<MessageRecord>> {
+        let workspace_id = self.default_workspace_id()?;
+        self.list_dm_messages_for_agent_in_workspace(&workspace_id, agent_name, limit)
+    }
+
+    pub fn list_dm_messages_for_agent_in_workspace(
+        &self,
+        raw_workspace_id: &str,
+        agent_name: &str,
+        limit: usize,
+    ) -> StoreResult<Vec<MessageRecord>> {
         let connection = self.connection.lock().unwrap();
-        let agent = match self.get_agent_locked(&connection, agent_name.trim()) {
+        let workspace_id = self.resolve_workspace_id_locked(&connection, Some(raw_workspace_id))?;
+        let agent = match self.get_agent_in_workspace_locked(&connection, &workspace_id, agent_name.trim()) {
             Ok(found) => found,
             Err(StoreError::Sqlite(rusqlite::Error::QueryReturnedNoRows)) => {
                 return Err(StoreError::NotFound("agent not found".to_string()));
@@ -3384,9 +4529,20 @@ impl Store {
         channel_id_or_name: &str,
         limit: usize,
     ) -> StoreResult<Vec<MessageRecord>> {
+        let workspace_id = self.default_workspace_id()?;
+        self.list_channel_messages_in_workspace(&workspace_id, channel_id_or_name, limit)
+    }
+
+    pub fn list_channel_messages_in_workspace(
+        &self,
+        raw_workspace_id: &str,
+        channel_id_or_name: &str,
+        limit: usize,
+    ) -> StoreResult<Vec<MessageRecord>> {
         let connection = self.connection.lock().unwrap();
+        let workspace_id = self.resolve_workspace_id_locked(&connection, Some(raw_workspace_id))?;
         let Some((channel_id, _channel_name)) =
-            self.resolve_channel_locked(&connection, channel_id_or_name)?
+            self.resolve_channel_in_workspace_locked(&connection, &workspace_id, channel_id_or_name)?
         else {
             return Err(StoreError::NotFound("channel not found".to_string()));
         };
@@ -3400,39 +4556,114 @@ impl Store {
     }
 
     pub fn list_all_messages(&self, limit: usize) -> StoreResult<Vec<MessageRecord>> {
-        let clamped_limit = limit.clamp(1, 50_000);
+        let workspace_id = self.default_workspace_id()?;
+        self.list_all_messages_in_workspace(&workspace_id, limit)
+    }
+
+    fn collect_workspace_messages_locked(
+        &self,
+        connection: &Connection,
+        workspace_id: &str,
+    ) -> StoreResult<Vec<StoredMessage>> {
+        let default_ws_id = self.default_workspace_id_locked(connection).unwrap_or_default();
+        let is_default_ws = workspace_id == default_ws_id;
+        let (ws_agent_ids, ws_channel_ids) =
+            self.workspace_entity_sets_locked(connection, workspace_id)?;
         let mut combined = Vec::new();
         for stream_key in self.segments.stream_keys() {
-            combined.extend(self.segments.read_stream_all(&stream_key)?);
+            if stream_key == STREAM_DM {
+                for message in self.segments.read_stream_all(&stream_key)? {
+                    let sender_in_ws = message
+                        .sender_id
+                        .as_deref()
+                        .map_or(false, |sid| ws_agent_ids.contains(sid));
+                    let target_in_ws = message
+                        .target_id
+                        .as_deref()
+                        .map_or(false, |tid| ws_agent_ids.contains(tid));
+                    let legacy_untagged =
+                        message.sender_id.is_none() && message.target_id.is_none() && is_default_ws;
+                    if sender_in_ws || target_in_ws || legacy_untagged {
+                        combined.push(message);
+                    }
+                }
+            }
+            else if stream_key == STREAM_BROADCAST || stream_key == STREAM_MISC {
+                for message in self.segments.read_stream_all(&stream_key)? {
+                    let in_ws = message
+                        .sender_id
+                        .as_deref()
+                        .map_or(is_default_ws, |sid| ws_agent_ids.contains(sid));
+                    if in_ws {
+                        combined.push(message);
+                    }
+                }
+            }
+            else if ws_channel_ids.contains(&stream_key) {
+                combined.extend(self.segments.read_stream_all(&stream_key)?);
+            }
         }
         combined.sort_by_key(|message| message.id);
+        Ok(combined)
+    }
+
+    pub fn list_all_messages_in_workspace(
+        &self,
+        raw_workspace_id: &str,
+        limit: usize,
+    ) -> StoreResult<Vec<MessageRecord>> {
+        let clamped_limit = limit.clamp(1, 50_000);
+        let connection = self.connection.lock().unwrap();
+        let workspace_id = self.resolve_workspace_id_locked(&connection, Some(raw_workspace_id))?;
+        let mut combined = self.collect_workspace_messages_locked(&connection, &workspace_id)?;
         if combined.len() > clamped_limit {
             let drain_count = combined.len() - clamped_limit;
             combined.drain(0..drain_count);
         }
-        let connection = self.connection.lock().unwrap();
         self.hydrate_messages_locked(&connection, combined)
     }
 
-    fn collect_user_inbox_stored(&self, user_name: &str) -> StoreResult<Vec<StoredMessage>> {
+    fn collect_user_inbox_stored_in_workspace(
+        &self,
+        connection: &Connection,
+        workspace_id: &str,
+        user_name: &str,
+    ) -> StoreResult<Vec<StoredMessage>> {
+        let default_ws_id = self.default_workspace_id_locked(connection).unwrap_or_default();
+        let is_default_ws = workspace_id == default_ws_id;
+        let (ws_agent_ids, ws_channel_ids) =
+            self.workspace_entity_sets_locked(connection, workspace_id)?;
         let mut matched: Vec<StoredMessage> = Vec::new();
         for stream_key in self.segments.stream_keys() {
-            let items = self.segments.read_stream_all(&stream_key)?;
-            for message in items {
-                if stream_key == STREAM_DM {
-                    let to_user =
-                        message.target_id.is_none() && message.target.eq_ignore_ascii_case(user_name);
-                    let from_user =
-                        message.sender_id.is_none() && message.sender.eq_ignore_ascii_case(user_name);
+            if stream_key == STREAM_DM {
+                for message in self.segments.read_stream_all(&stream_key)? {
+                    let to_user = message.target_id.is_none()
+                        && message.target.eq_ignore_ascii_case(user_name)
+                        && message
+                            .sender_id
+                            .as_deref()
+                            .map_or(is_default_ws, |sid| ws_agent_ids.contains(sid));
+                    let from_user = message.sender_id.is_none()
+                        && message.sender.eq_ignore_ascii_case(user_name)
+                        && message
+                            .target_id
+                            .as_deref()
+                            .map_or(is_default_ws, |tid| ws_agent_ids.contains(tid));
                     if to_user || from_user {
                         matched.push(message);
                     }
                 }
-                else if message.sender != SYSTEM_SENDER
-                    && !message.sender.eq_ignore_ascii_case(user_name)
-                    && payload_mentions_user(&message.payload, user_name)
-                {
-                    matched.push(message);
+            }
+            else if ws_channel_ids.contains(&stream_key)
+                || ((stream_key == STREAM_BROADCAST || stream_key == STREAM_MISC) && is_default_ws)
+            {
+                for message in self.segments.read_stream_all(&stream_key)? {
+                    if message.sender != SYSTEM_SENDER
+                        && !message.sender.eq_ignore_ascii_case(user_name)
+                        && payload_mentions_user(&message.payload, user_name)
+                    {
+                        matched.push(message);
+                    }
                 }
             }
         }
@@ -3441,9 +4672,20 @@ impl Store {
     }
 
     pub fn list_user_inbox_messages(&self, limit: usize) -> StoreResult<Vec<MessageRecord>> {
+        let workspace_id = self.default_workspace_id()?;
+        self.list_user_inbox_messages_in_workspace(&workspace_id, limit)
+    }
+
+    pub fn list_user_inbox_messages_in_workspace(
+        &self,
+        raw_workspace_id: &str,
+        limit: usize,
+    ) -> StoreResult<Vec<MessageRecord>> {
         let connection = self.connection.lock().unwrap();
+        let workspace_id = self.resolve_workspace_id_locked(&connection, Some(raw_workspace_id))?;
         let user_name = self.get_user_name_locked(&connection);
-        let mut matched = self.collect_user_inbox_stored(&user_name)?;
+        let mut matched =
+            self.collect_user_inbox_stored_in_workspace(&connection, &workspace_id, &user_name)?;
         let clamped_limit = limit.clamp(1, 50_000);
         if matched.len() > clamped_limit {
             let drain_count = matched.len() - clamped_limit;
@@ -3452,19 +4694,36 @@ impl Store {
         self.hydrate_messages_locked(&connection, matched)
     }
 
-    pub fn count_user_inbox_unread(&self) -> StoreResult<i64> {
-        let connection = self.connection.lock().unwrap();
-        let user_name = self.get_user_name_locked(&connection);
-        let cursor: i64 = connection
+    fn count_user_inbox_unread_in_workspace_locked(
+        &self,
+        connection: &Connection,
+        workspace_id: &str,
+    ) -> StoreResult<i64> {
+        let user_name = self.get_user_name_locked(connection);
+        let default_ws_id = self.default_workspace_id_locked(connection).unwrap_or_default();
+        let ws_key = format!("user_inbox_last_read_id:{}", workspace_id);
+        let mut cursor: i64 = connection
             .query_row(
-                "SELECT value FROM settings WHERE key = 'user_inbox_last_read_id'",
-                [],
+                "SELECT value FROM settings WHERE key = ?1",
+                params![ws_key],
                 |row| row.get::<_, String>(0),
             )
             .ok()
             .and_then(|v| v.parse::<i64>().ok())
             .unwrap_or(0);
-        let items = self.collect_user_inbox_stored(&user_name)?;
+        if cursor == 0 && workspace_id == default_ws_id {
+            cursor = connection
+                .query_row(
+                    "SELECT value FROM settings WHERE key = 'user_inbox_last_read_id'",
+                    [],
+                    |row| row.get::<_, String>(0),
+                )
+                .ok()
+                .and_then(|v| v.parse::<i64>().ok())
+                .unwrap_or(0);
+        }
+        let items =
+            self.collect_user_inbox_stored_in_workspace(connection, workspace_id, &user_name)?;
         let count = items
             .into_iter()
             .filter(|msg| {
@@ -3476,29 +4735,65 @@ impl Store {
         Ok(count)
     }
 
-    pub fn ack_user_inbox(&self) -> StoreResult<i64> {
+    pub fn count_user_inbox_unread(&self) -> StoreResult<i64> {
+        let workspace_id = self.default_workspace_id()?;
+        self.count_user_inbox_unread_in_workspace(&workspace_id)
+    }
+
+    pub fn count_user_inbox_unread_in_workspace(&self, raw_workspace_id: &str) -> StoreResult<i64> {
         let connection = self.connection.lock().unwrap();
+        let workspace_id = self.resolve_workspace_id_locked(&connection, Some(raw_workspace_id))?;
+        self.count_user_inbox_unread_in_workspace_locked(&connection, &workspace_id)
+    }
+
+    pub fn ack_user_inbox(&self) -> StoreResult<i64> {
+        let workspace_id = self.default_workspace_id()?;
+        self.ack_user_inbox_in_workspace(&workspace_id)
+    }
+
+    pub fn ack_user_inbox_in_workspace(&self, raw_workspace_id: &str) -> StoreResult<i64> {
+        let connection = self.connection.lock().unwrap();
+        let workspace_id = self.resolve_workspace_id_locked(&connection, Some(raw_workspace_id))?;
+        let default_ws_id = self.default_workspace_id_locked(&connection).unwrap_or_default();
         let user_name = self.get_user_name_locked(&connection);
         let max_id = self
-            .collect_user_inbox_stored(&user_name)?
+            .collect_user_inbox_stored_in_workspace(&connection, &workspace_id, &user_name)?
             .into_iter()
             .map(|msg| msg.id)
             .max()
             .unwrap_or(0);
         if max_id > 0 {
+            let ws_key = format!("user_inbox_last_read_id:{}", workspace_id);
             connection.execute(
-                "INSERT INTO settings (key, value) VALUES ('user_inbox_last_read_id', ?1)
+                "INSERT INTO settings (key, value) VALUES (?1, ?2)
                  ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-                params![max_id.to_string()],
+                params![ws_key, max_id.to_string()],
             )?;
+            if workspace_id == default_ws_id {
+                connection.execute(
+                    "INSERT INTO settings (key, value) VALUES ('user_inbox_last_read_id', ?1)
+                     ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                    params![max_id.to_string()],
+                )?;
+            }
             self.persist_locked(&connection)?;
         }
         Ok(max_id)
     }
 
     pub fn ack_user_dm_for_agent(&self, agent_name: &str) -> StoreResult<i64> {
+        let workspace_id = self.default_workspace_id()?;
+        self.ack_user_dm_for_agent_in_workspace(&workspace_id, agent_name)
+    }
+
+    pub fn ack_user_dm_for_agent_in_workspace(
+        &self,
+        raw_workspace_id: &str,
+        agent_name: &str,
+    ) -> StoreResult<i64> {
         let connection = self.connection.lock().unwrap();
-        let agent = match self.get_agent_locked(&connection, agent_name.trim()) {
+        let workspace_id = self.resolve_workspace_id_locked(&connection, Some(raw_workspace_id))?;
+        let agent = match self.get_agent_in_workspace_locked(&connection, &workspace_id, agent_name.trim()) {
             Ok(found) => found,
             Err(StoreError::Sqlite(rusqlite::Error::QueryReturnedNoRows)) => {
                 return Err(StoreError::NotFound("agent not found".to_string()));
@@ -3531,6 +4826,11 @@ impl Store {
 
     pub fn get_legion_info(&self) -> StoreResult<(String, String)> {
         let connection = self.connection.lock().unwrap();
+        if let Ok(default_ws_id) = self.default_workspace_id_locked(&connection) {
+            if let Ok(ws) = self.get_workspace_locked(&connection, &default_ws_id) {
+                return Ok((ws.name, ws.description));
+            }
+        }
         let name: String = connection
             .query_row(
                 "SELECT value FROM settings WHERE key = 'legion_name'",
@@ -3568,6 +4868,23 @@ impl Store {
                 params![desc.trim()],
             )?;
         }
+        if let Ok(default_ws_id) = self.default_workspace_id_locked(&connection) {
+            if let Some(name) = legion_name {
+                let trimmed = name.trim();
+                if !trimmed.is_empty() {
+                    let _ = connection.execute(
+                        "UPDATE workspaces SET name = ?1 WHERE id = ?2",
+                        params![trimmed, default_ws_id],
+                    );
+                }
+            }
+            if let Some(desc) = legion_description {
+                let _ = connection.execute(
+                    "UPDATE workspaces SET description = ?1 WHERE id = ?2",
+                    params![desc.trim(), default_ws_id],
+                );
+            }
+        }
         self.persist_locked(&connection)?;
         drop(connection);
         self.get_legion_info()
@@ -3575,6 +4892,26 @@ impl Store {
 
     pub fn create_file(
         &self,
+        uploader: &str,
+        raw_channel: &str,
+        raw_filename: &str,
+        header_mime: Option<&str>,
+        data: &[u8],
+    ) -> StoreResult<FileInfo> {
+        let workspace_id = self.default_workspace_id()?;
+        self.create_file_in_workspace(
+            &workspace_id,
+            uploader,
+            raw_channel,
+            raw_filename,
+            header_mime,
+            data,
+        )
+    }
+
+    pub fn create_file_in_workspace(
+        &self,
+        raw_workspace_id: &str,
         uploader: &str,
         raw_channel: &str,
         raw_filename: &str,
@@ -3606,7 +4943,10 @@ impl Store {
         let size_bytes = data.len() as i64;
 
         let connection = self.connection.lock().unwrap();
-        let trimmed_channel = if let Some(resolved) = self.resolve_channel_name_locked(&connection, trimmed_raw_channel)? {
+        let workspace_id = self.resolve_workspace_id_locked(&connection, Some(raw_workspace_id))?;
+        let trimmed_channel = if let Some(resolved) =
+            self.resolve_channel_name_in_workspace_locked(&connection, &workspace_id, trimmed_raw_channel)?
+        {
             resolved
         }
         else {
@@ -3628,10 +4968,11 @@ impl Store {
         }
 
         connection.execute(
-            "INSERT INTO files (id, name, mime_type, size_bytes, uploader, channel, message_id, created_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, NULL, ?7)",
+            "INSERT INTO files (id, workspace_id, name, mime_type, size_bytes, uploader, channel, message_id, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, NULL, ?8)",
             params![
                 file_id,
+                workspace_id,
                 filename,
                 mime_type,
                 size_bytes,
@@ -3655,19 +4996,29 @@ impl Store {
     }
 
     pub fn list_files(&self, channel_filter: Option<&str>) -> StoreResult<Vec<FileInfo>> {
+        let workspace_id = self.default_workspace_id()?;
+        self.list_files_in_workspace(&workspace_id, channel_filter)
+    }
+
+    pub fn list_files_in_workspace(
+        &self,
+        raw_workspace_id: &str,
+        channel_filter: Option<&str>,
+    ) -> StoreResult<Vec<FileInfo>> {
         let connection = self.connection.lock().unwrap();
+        let workspace_id = self.resolve_workspace_id_locked(&connection, Some(raw_workspace_id))?;
         if let Some(raw_channel) = channel_filter {
             let normalized = self
-                .resolve_channel_name_locked(&connection, raw_channel)?
+                .resolve_channel_name_in_workspace_locked(&connection, &workspace_id, raw_channel)?
                 .unwrap_or_else(|| normalize_channel_or_target(raw_channel));
             if !normalized.is_empty() {
                 let mut statement = connection.prepare(
                     "SELECT id, message_id, channel, uploader, name, mime_type, size_bytes, created_at
                      FROM files
-                     WHERE message_id IS NOT NULL AND channel = ?1
+                     WHERE workspace_id = ?1 AND message_id IS NOT NULL AND channel = ?2
                      ORDER BY created_at DESC, rowid DESC",
                 )?;
-                let rows = statement.query_map(params![normalized], map_file_row)?;
+                let rows = statement.query_map(params![workspace_id, normalized], map_file_row)?;
                 let collected: rusqlite::Result<Vec<FileInfo>> = rows.collect();
                 return Ok(collected?);
             }
@@ -3675,12 +5026,27 @@ impl Store {
         let mut statement = connection.prepare(
             "SELECT id, message_id, channel, uploader, name, mime_type, size_bytes, created_at
              FROM files
-             WHERE message_id IS NOT NULL
+             WHERE workspace_id = ?1 AND message_id IS NOT NULL
              ORDER BY created_at DESC, rowid DESC",
         )?;
-        let rows = statement.query_map([], map_file_row)?;
+        let rows = statement.query_map(params![workspace_id], map_file_row)?;
         let collected: rusqlite::Result<Vec<FileInfo>> = rows.collect();
         Ok(collected?)
+    }
+
+    pub fn is_file_in_workspace(&self, file_id: &str, workspace_id: &str) -> bool {
+        let connection = self.connection.lock().unwrap();
+        let found: Option<String> = connection
+            .query_row(
+                "SELECT workspace_id FROM files WHERE id = ?1",
+                params![file_id.trim()],
+                |row| row.get(0),
+            )
+            .ok();
+        match found {
+            Some(ws_id) => ws_id.is_empty() || ws_id == workspace_id,
+            None => false,
+        }
     }
 
     pub fn get_file_with_bytes(&self, file_id: &str) -> StoreResult<(FileInfo, Vec<u8>)> {
@@ -3783,8 +5149,19 @@ impl Store {
     }
 
     pub fn count_unread_for_agent(&self, agent_name: &str) -> StoreResult<i64> {
+        let workspace_id = self.default_workspace_id()?;
+        self.count_unread_for_agent_in_workspace(&workspace_id, agent_name)
+    }
+
+    pub fn count_unread_for_agent_in_workspace(
+        &self,
+        raw_workspace_id: &str,
+        agent_name: &str,
+    ) -> StoreResult<i64> {
         let connection = self.connection.lock().unwrap();
-        let agent = self.get_agent_locked(&connection, agent_name.trim())?;
+        let workspace_id = self.resolve_workspace_id_locked(&connection, Some(raw_workspace_id))?;
+        let default_ws_id = self.default_workspace_id_locked(&connection).unwrap_or_default();
+        let agent = self.get_agent_in_workspace_locked(&connection, &workspace_id, agent_name.trim())?;
         let channel_total: i64 = agent.channel_unread.values().sum();
         let is_assigned = !agent.channels.is_empty();
 
@@ -3795,12 +5172,20 @@ impl Store {
             .count() as i64;
 
         if is_assigned {
+            let (ws_agent_ids, _) = self.workspace_entity_sets_locked(&connection, &workspace_id)?;
+            let is_default_ws = workspace_id == default_ws_id;
             let broadcast_messages = self
                 .segments
                 .read_stream_after(STREAM_BROADCAST, agent.last_read_id, None)?;
             dm_count += broadcast_messages
                 .into_iter()
-                .filter(|message| !is_message_from_agent(message, &agent.id, &agent.name))
+                .filter(|message| {
+                    let in_ws = message
+                        .sender_id
+                        .as_deref()
+                        .map_or(is_default_ws, |sid| ws_agent_ids.contains(sid));
+                    in_ws && !is_message_from_agent(message, &agent.id, &agent.name)
+                })
                 .count() as i64;
         }
 
@@ -3812,12 +5197,27 @@ impl Store {
         agent_name: &str,
         channel_id_or_name: &str,
     ) -> StoreResult<i64> {
+        let workspace_id = self.default_workspace_id()?;
+        self.count_unread_for_channel_in_workspace(&workspace_id, agent_name, channel_id_or_name)
+    }
+
+    pub fn count_unread_for_channel_in_workspace(
+        &self,
+        raw_workspace_id: &str,
+        agent_name: &str,
+        channel_id_or_name: &str,
+    ) -> StoreResult<i64> {
         let connection = self.connection.lock().unwrap();
-        let Some((channel_id, _channel_name)) = self.resolve_channel_locked(&connection, channel_id_or_name)? else {
+        let workspace_id = self.resolve_workspace_id_locked(&connection, Some(raw_workspace_id))?;
+        let Some((channel_id, _channel_name)) =
+            self.resolve_channel_in_workspace_locked(&connection, &workspace_id, channel_id_or_name)?
+        else {
             return Ok(0);
         };
         let trimmed_agent = agent_name.trim();
-        let Some(agent_id) = self.agent_id_locked(&connection, trimmed_agent)? else {
+        let Some(agent_id) =
+            self.agent_id_in_workspace_locked(&connection, &workspace_id, trimmed_agent)?
+        else {
             return Ok(0);
         };
         let member_cursor: Option<i64> = connection
@@ -4088,38 +5488,136 @@ impl Store {
     }
 }
 
+fn find_mention_token(lower_payload: &str, token_without_at_lower: &str) -> bool {
+    if token_without_at_lower.is_empty() {
+        return false;
+    }
+    let needle = format!("@{}", token_without_at_lower);
+    let mut search_from = 0usize;
+    while let Some(rel_idx) = lower_payload[search_from..].find(&needle) {
+        let start_idx = search_from + rel_idx;
+        let prev_ok = if start_idx == 0 {
+            true
+        }
+        else {
+            lower_payload[..start_idx]
+                .chars()
+                .next_back()
+                .map_or(true, |ch| !ch.is_alphanumeric() && ch != '_')
+        };
+        let end_idx = start_idx + needle.len();
+        let next_ok = lower_payload[end_idx..]
+            .chars()
+            .next()
+            .map_or(true, |ch| !ch.is_alphanumeric() && ch != '_');
+        if prev_ok && next_ok {
+            return true;
+        }
+        search_from = start_idx + needle.len();
+    }
+    false
+}
+
 fn payload_mentions_user(payload: &str, user_name: &str) -> bool {
     let lower_payload = payload.to_lowercase();
     let targets = [user_name.to_lowercase(), "human".to_string()];
     for name_lower in targets {
-        if name_lower.is_empty() {
-            continue;
-        }
-        let needle = format!("@{}", name_lower);
-        let mut search_from = 0usize;
-        while let Some(rel_idx) = lower_payload[search_from..].find(&needle) {
-            let start_idx = search_from + rel_idx;
-            let prev_ok = if start_idx == 0 {
-                true
-            }
-            else {
-                lower_payload[..start_idx]
-                    .chars()
-                    .next_back()
-                    .map_or(true, |ch| !ch.is_alphanumeric() && ch != '_')
-            };
-            let end_idx = start_idx + needle.len();
-            let next_ok = lower_payload[end_idx..]
-                .chars()
-                .next()
-                .map_or(true, |ch| !ch.is_alphanumeric() && ch != '_');
-            if prev_ok && next_ok {
-                return true;
-            }
-            search_from = start_idx + needle.len();
+        if find_mention_token(&lower_payload, &name_lower) {
+            return true;
         }
     }
     false
+}
+
+fn strip_leading_reply_directive(raw_payload: &str) -> (Option<i64>, String) {
+    let trimmed_start = raw_payload.trim_start();
+    if let Some(after_gt) = trimmed_start.strip_prefix('>') {
+        let after_hash = after_gt.strip_prefix('#').unwrap_or(after_gt);
+        let digits_len = after_hash
+            .bytes()
+            .take_while(|byte| byte.is_ascii_digit())
+            .count();
+        if digits_len > 0 {
+            let (digits_part, remainder) = after_hash.split_at(digits_len);
+            let boundary_ok = remainder
+                .chars()
+                .next()
+                .map_or(false, |ch| ch.is_whitespace());
+            if boundary_ok {
+                if let Ok(parsed_id) = digits_part.parse::<i64>() {
+                    if parsed_id > 0 {
+                        let cleaned = remainder.trim_start().to_string();
+                        if !cleaned.is_empty() {
+                            return (Some(parsed_id), cleaned);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    (None, raw_payload.to_string())
+}
+
+fn strip_edge_no_reply_directive(payload: &str) -> (bool, String) {
+    let trimmed = payload.trim();
+    let lower = trimmed.to_ascii_lowercase();
+    if lower.starts_with("[no-reply]") {
+        let rest = trimmed["[no-reply]".len()..].trim_start();
+        if !rest.is_empty() {
+            return (true, rest.to_string());
+        }
+    }
+    if lower.ends_with("[no-reply]") {
+        let prefix_len = trimmed.len() - "[no-reply]".len();
+        let rest = trimmed[..prefix_len].trim_end();
+        if !rest.is_empty() {
+            return (true, rest.to_string());
+        }
+    }
+    (false, payload.to_string())
+}
+
+pub fn parse_inline_message_directives(
+    raw_payload: &str,
+    channel_members: &[String],
+    options: &MessageSendOptions<'_>,
+) -> (String, OwnedMessageSendOptions) {
+    let (parsed_reply_id, after_reply) = strip_leading_reply_directive(raw_payload);
+    let (parsed_no_reply, cleaned_payload) = strip_edge_no_reply_directive(&after_reply);
+
+    let mut owned = OwnedMessageSendOptions {
+        file_ids: options.file_ids.to_vec(),
+        reply_to: options.reply_to.or(parsed_reply_id),
+        call_targets: options.call_targets.to_vec(),
+        call_all: options.call_all,
+        no_reply: options.no_reply || parsed_no_reply,
+    };
+
+    let lower_payload = cleaned_payload.to_lowercase();
+    for all_token in ["all", "everyone", "전체"] {
+        if find_mention_token(&lower_payload, all_token) {
+            owned.call_all = true;
+            break;
+        }
+    }
+
+    if !channel_members.is_empty() {
+        let mut sorted_members: Vec<&String> = channel_members.iter().collect();
+        sorted_members.sort_by(|left, right| right.chars().count().cmp(&left.chars().count()));
+        for member_name in sorted_members {
+            let trimmed_member = member_name.trim();
+            if trimmed_member.is_empty() {
+                continue;
+            }
+            if find_mention_token(&lower_payload, &trimmed_member.to_lowercase())
+                && !owned.call_targets.iter().any(|existing| existing == trimmed_member)
+            {
+                owned.call_targets.push(trimmed_member.to_string());
+            }
+        }
+    }
+
+    (cleaned_payload, owned)
 }
 
 fn is_message_from_agent(message: &StoredMessage, agent_id: &str, agent_name: &str) -> bool {
@@ -4280,6 +5778,10 @@ pub fn detect_mime_type(filename: &str, header_mime: Option<&str>) -> String {
 
 fn generate_unique_id() -> String {
     Uuid::new_v4().simple().to_string()
+}
+
+fn generate_workspace_id() -> String {
+    generate_unique_id()
 }
 
 fn generate_agent_id() -> String {
@@ -6142,5 +7644,135 @@ pub(crate) mod tests {
         assert!(wire.contains("[call:specialist]"));
         assert!(wire.contains("[call:all]"));
         assert!(wire.contains("[no-reply]"));
+    }
+
+    #[test]
+    fn test_v036_multi_workspace_isolation_same_names_and_delete_guard() {
+        let store = Store::open_memory().unwrap();
+        let initial_list = store.list_workspaces().unwrap();
+        assert_eq!(initial_list.len(), 1);
+        let ws1 = initial_list[0].clone();
+
+        // Cannot delete the last remaining workspace.
+        assert!(store.delete_workspace(&ws1.id).is_err());
+
+        let ws2 = store
+            .create_workspace("Second Studio", "Game 2", Some("#3b82f6"))
+            .unwrap();
+        assert_eq!(ws2.name, "Second Studio");
+        assert_eq!(ws2.color, "#3b82f6");
+
+        // Same agent name and same channel name are isolated across workspaces.
+        let a1 = store
+            .create_agent_in_workspace(&ws1.id, "planner", "Lead", None, None, None, None, None, None, None, None, None, None)
+            .unwrap();
+        let a2 = store
+            .create_agent_in_workspace(&ws2.id, "planner", "Lead 2", None, None, None, None, None, None, None, None, None, None)
+            .unwrap();
+        assert_ne!(a1.id, a2.id);
+        assert_ne!(a1.token, a2.token);
+        assert_eq!(a1.workspace_id, ws1.id);
+        assert_eq!(a2.workspace_id, ws2.id);
+
+        store
+            .create_channel_in_workspace(&ws1.id, "#ops", "WS1 Ops", None, None, None)
+            .unwrap();
+        store
+            .create_channel_in_workspace(&ws2.id, "#ops", "WS2 Ops", None, None, None)
+            .unwrap();
+        store.assign_agent_channel_in_workspace(&ws1.id, "#ops", "planner").unwrap();
+        store.assign_agent_channel_in_workspace(&ws2.id, "#ops", "planner").unwrap();
+
+        let uploaded = store
+            .create_file_in_workspace(&ws2.id, "human", "#ops", "note.txt", Some("text/plain"), b"hello ws2")
+            .unwrap();
+        let file_ids = vec![uploaded.id.clone()];
+        let opts2 = MessageSendOptions {
+            file_ids: &file_ids,
+            ..MessageSendOptions::default()
+        };
+        store
+            .insert_message_in_workspace(&ws2.id, "human", "#ops", "ws2 only message", &opts2)
+            .unwrap();
+        store
+            .insert_message_in_workspace(&ws1.id, "human", "#ops", "ws1 only message", &MessageSendOptions::default())
+            .unwrap();
+
+        let ws1_msgs = store.list_all_messages_in_workspace(&ws1.id, 100).unwrap();
+        assert!(ws1_msgs.iter().any(|m| m.payload == "ws1 only message"));
+        assert!(!ws1_msgs.iter().any(|m| m.payload == "ws2 only message"));
+
+        let ws2_files = store.list_files_in_workspace(&ws2.id, None).unwrap();
+        assert_eq!(ws2_files.len(), 1);
+        assert!(store.list_files_in_workspace(&ws1.id, None).unwrap().is_empty());
+
+        // Workspace avatar roundtrip & reorder.
+        let ws2_with_avatar = store
+            .save_workspace_avatar(&ws2.id, "image/png", b"\x89PNG\r\n\x1a\n")
+            .unwrap();
+        assert!(ws2_with_avatar.has_avatar);
+        let (mime, bytes) = store.get_workspace_avatar(&ws2.id).unwrap();
+        assert_eq!(mime, "image/png");
+        assert_eq!(bytes, b"\x89PNG\r\n\x1a\n");
+
+        let reordered = store.reorder_workspaces(&[ws2.id.clone(), ws1.id.clone()]).unwrap();
+        assert_eq!(reordered[0].id, ws2.id);
+        assert_eq!(reordered[1].id, ws1.id);
+
+        // Deleting ws2 removes its data cleanly and preserves ws1.
+        store.delete_workspace(&ws2.id).unwrap();
+        assert_eq!(store.list_workspaces().unwrap().len(), 1);
+        assert_eq!(store.list_agents_in_workspace(&ws1.id).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn test_v036_inline_message_directives_parser_and_send() {
+        let store = Store::open_memory().unwrap();
+        let ws_id = store.default_workspace_id().unwrap();
+        store.create_agent("게임기획자 미선쨩", "Design").unwrap();
+        store.create_agent("개발자", "Dev").unwrap();
+        store.create_channel("#room", "Work").unwrap();
+        store.assign_agent_channel("#room", "게임기획자 미선쨩").unwrap();
+        store.assign_agent_channel("#room", "개발자").unwrap();
+
+        let base = store.insert_message("human", "#room", "원글입니다").unwrap();
+
+        // Parser ignores email-like @all.com and matches Korean multi-word member names cleanly.
+        let members = vec!["게임기획자 미선쨩".to_string(), "개발자".to_string()];
+        let (cleaned, parsed) = parse_inline_message_directives(
+            &format!(">#{} @게임기획자 미선쨩 mail@all.com 확인 부탁 [no-reply]", base.id),
+            &members,
+            &MessageSendOptions::default(),
+        );
+        assert_eq!(parsed.reply_to, Some(base.id));
+        assert!(parsed.no_reply);
+        assert!(!parsed.call_all);
+        assert_eq!(parsed.call_targets, vec!["게임기획자 미선쨩".to_string()]);
+        assert_eq!(cleaned, "@게임기획자 미선쨩 mail@all.com 확인 부탁");
+
+        // Send using inline syntax even with empty target (auto-routed via >#<id>) and @전체.
+        let sent = store
+            .insert_message_in_workspace(
+                &ws_id,
+                "개발자",
+                "",
+                &format!(">#{} @전체 확인 완료", base.id),
+                &MessageSendOptions::default(),
+            )
+            .unwrap();
+        assert_eq!(sent.target, "#room");
+        assert_eq!(sent.reply_to, Some(base.id));
+        assert!(sent.call_all);
+        assert_eq!(sent.payload, "@전체 확인 완료");
+    }
+
+    #[test]
+    fn test_v036_record_agent_client_version_persists() {
+        let store = Store::open_memory().unwrap();
+        let agent = store.create_agent("ver_agent", "QA").unwrap();
+        assert_eq!(agent.client_version, "");
+        store.record_agent_client_version(&agent.id, "0.3.6").unwrap();
+        let reloaded = store.get_agent_by_name("ver_agent").unwrap();
+        assert_eq!(reloaded.client_version, "0.3.6");
     }
 }

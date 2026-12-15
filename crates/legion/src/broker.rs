@@ -2,7 +2,8 @@ use crate::db::{
     format_agent_line, format_who_line, format_wire_lines, format_wire_lines_with_prompts,
     normalize_channel, parse_agent_scope, parse_wake_mode_int, AgentInfo, AgentUpdateFields,
     ChannelInfo, ChannelUpdateFields, FileInfo, HistoryQuery, MessageRecord, MessageSendOptions,
-    Store, StoreError, WakeConfig, MAX_AVATAR_BYTES, MAX_FILE_BYTES,
+    Store, StoreError, WakeConfig, WorkspaceUpdateFields, MAX_AVATAR_BYTES,
+    MAX_FILE_BYTES,
 };
 use axum::{
     body::Bytes,
@@ -452,11 +453,15 @@ pub struct ChannelMemberReq {
 
 #[derive(Deserialize)]
 pub struct ChannelMemberQuery {
+    #[serde(default)]
+    pub workspace_id: Option<String>,
     pub agent: String,
 }
 
 #[derive(Deserialize)]
 pub struct AgentChannelDeleteQuery {
+    #[serde(default)]
+    pub workspace_id: Option<String>,
     pub channel: String,
 }
 
@@ -478,6 +483,8 @@ pub struct PubReq {
     pub call_all: bool,
     #[serde(default)]
     pub no_reply: bool,
+    #[serde(default)]
+    pub options: Option<Value>,
 }
 
 #[derive(Deserialize)]
@@ -553,6 +560,8 @@ where
 #[derive(Deserialize)]
 pub struct ExportQuery {
     #[serde(default)]
+    pub workspace_id: Option<String>,
+    #[serde(default)]
     pub channel: Option<String>,
     #[serde(default)]
     pub agent: Option<String>,
@@ -564,17 +573,55 @@ pub struct ExportQuery {
 
 #[derive(Deserialize)]
 pub struct FileUploadQuery {
+    #[serde(default)]
+    pub workspace_id: Option<String>,
     pub filename: Option<String>,
     pub channel: Option<String>,
 }
 
 #[derive(Deserialize)]
 pub struct FileListQuery {
+    #[serde(default)]
+    pub workspace_id: Option<String>,
     pub channel: Option<String>,
+}
+
+#[derive(Deserialize, Default)]
+pub struct WorkspaceQuery {
+    #[serde(default)]
+    pub workspace_id: Option<String>,
+}
+
+#[derive(Deserialize)]
+pub struct CreateWorkspaceReq {
+    pub name: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub color: Option<String>,
+}
+
+#[derive(Deserialize)]
+pub struct UpdateWorkspaceReq {
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub description: Option<String>,
+    #[serde(default)]
+    pub color: Option<String>,
+    #[serde(default)]
+    pub sort_order: Option<i64>,
+}
+
+#[derive(Deserialize)]
+pub struct ReorderWorkspacesReq {
+    pub workspace_ids: Vec<String>,
 }
 
 #[derive(Deserialize)]
 pub struct WakeReq {
+    #[serde(default)]
+    pub workspace_id: Option<String>,
     #[serde(default)]
     pub channel: Option<String>,
     #[serde(default)]
@@ -642,6 +689,8 @@ pub struct HistoryParams {
 
 #[derive(Deserialize)]
 pub struct MessagesQuery {
+    #[serde(default)]
+    pub workspace_id: Option<String>,
     #[serde(default)]
     pub channel: Option<String>,
     #[serde(default)]
@@ -722,7 +771,39 @@ fn resolve_agent(
     query_token: Option<&str>,
 ) -> Option<AgentInfo> {
     let token = extract_agent_token(headers, query_token)?;
-    state.store.resolve_by_token(&token).ok().flatten()
+    let mut agent = state.store.resolve_by_token(&token).ok().flatten()?;
+    if let Some(raw_version) = headers
+        .get("x-vexillum-version")
+        .and_then(|value| value.to_str().ok())
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
+        if agent.client_version != raw_version {
+            let _ = state
+                .store
+                .record_agent_client_version(&agent.id, raw_version);
+            agent.client_version = raw_version.to_string();
+        }
+    }
+    Some(agent)
+}
+
+fn extract_workspace_id(
+    state: &AppState,
+    headers: &HeaderMap,
+    query_workspace_id: Option<&str>,
+) -> Result<String, StoreError> {
+    let requested = query_workspace_id
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .or_else(|| {
+            headers
+                .get("x-workspace-id")
+                .and_then(|value| value.to_str().ok())
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+        });
+    state.store.resolve_workspace_id(requested)
 }
 
 pub fn build_router(state: Arc<AppState>) -> Router {
@@ -756,6 +837,25 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         )
         // User Dashboard endpoints (mandatory password auth)
         .route("/api/user/overview", get(user_overview))
+        .route(
+            "/api/user/workspaces",
+            get(user_list_workspaces).post(user_create_workspace),
+        )
+        .route("/api/user/workspaces/order", put(user_reorder_workspaces))
+        .route(
+            "/api/user/workspaces/:id",
+            get(user_get_workspace)
+                .put(user_update_workspace)
+                .delete(user_delete_workspace),
+        )
+        .route(
+            "/api/user/workspaces/:id/avatar",
+            get(user_get_workspace_avatar)
+                .post(user_upload_workspace_avatar)
+                .put(user_upload_workspace_avatar)
+                .delete(user_delete_workspace_avatar)
+                .layer(DefaultBodyLimit::max(MAX_AVATAR_BYTES + 4096)),
+        )
         .route(
             "/api/user/agents",
             get(user_list_agents).post(user_create_agent),
@@ -1072,14 +1172,26 @@ async fn api_me(State(state): State<Arc<AppState>>, headers: HeaderMap) -> impl 
     let Some(agent) = resolve_agent(&state, &headers, None) else {
         return (StatusCode::UNAUTHORIZED, "INVALID_TOKEN".to_string());
     };
-    (StatusCode::OK, format_agent_line(&agent))
+    let base_line = format_agent_line(&agent);
+    if agent.client_version.is_empty() {
+        (StatusCode::OK, base_line)
+    }
+    else {
+        (StatusCode::OK, format!("{}[vexillum v{}]", base_line, agent.client_version))
+    }
 }
 
-fn format_unread_with_prompts(store: &Store, messages: &[MessageRecord]) -> String {
+fn format_unread_with_prompts_in_workspace(
+    store: &Store,
+    workspace_id: &str,
+    messages: &[MessageRecord],
+) -> String {
     if messages.is_empty() {
         return "EMPTY".to_string();
     }
-    let prompts = store.channel_system_prompts().unwrap_or_default();
+    let prompts = store
+        .channel_system_prompts_in_workspace(workspace_id)
+        .unwrap_or_default();
     format_wire_lines_with_prompts(messages, &prompts)
 }
 
@@ -1101,12 +1213,21 @@ async fn api_pub(
             Json(json!({"error": "INVALID_TOKEN"})),
         );
     };
-    if let Ok(Some((ch_name, cur, max))) = state.store.check_channel_agent_send_limit(&request.target) {
+    if let Ok(Some((ch_name, cur, max))) = state
+        .store
+        .check_channel_agent_send_limit_in_workspace(&agent.workspace_id, &request.target)
+    {
         let unread = if request.piggyback {
             let result = state
                 .store
-                .fetch_unread(&agent.name, true)
-                .map(|messages| format_unread_with_prompts(&state.store, &messages))
+                .fetch_unread_scoped_in_workspace(
+                    &agent.workspace_id,
+                    &agent.name,
+                    None,
+                    Some(crate::db::DEFAULT_UNREAD_LIMIT),
+                    true,
+                )
+                .map(|messages| format_unread_with_prompts_in_workspace(&state.store, &agent.workspace_id, &messages))
                 .unwrap_or_else(|_| "EMPTY".to_string());
             state.wake_registry.clear_pending(&agent.id);
             result
@@ -1123,24 +1244,56 @@ async fn api_pub(
             })),
         );
     }
+    let options_obj = request.options.as_ref().and_then(|value| value.as_object());
+    let opt_reply_to = request
+        .reply_to
+        .or_else(|| options_obj.and_then(|obj| obj.get("reply_to")).and_then(|v| v.as_i64()));
+    let opt_call_all = request.call_all
+        || options_obj
+            .and_then(|obj| obj.get("call_all"))
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
+    let opt_no_reply = request.no_reply
+        || options_obj
+            .and_then(|obj| obj.get("no_reply"))
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
+    let mut merged_call_targets = request.call_targets.clone();
+    if let Some(obj) = options_obj {
+        if let Some(arr) = obj.get("call").or_else(|| obj.get("call_targets")).and_then(|v| v.as_array()) {
+            for item in arr {
+                if let Some(name) = item.as_str().map(str::trim).filter(|s| !s.is_empty()) {
+                    if !merged_call_targets.iter().any(|existing| existing == name) {
+                        merged_call_targets.push(name.to_string());
+                    }
+                }
+            }
+        }
+    }
     let options = MessageSendOptions {
         file_ids: &request.file_ids,
-        reply_to: request.reply_to,
-        call_targets: &request.call_targets,
-        call_all: request.call_all,
-        no_reply: request.no_reply,
+        reply_to: opt_reply_to,
+        call_targets: &merged_call_targets,
+        call_all: opt_call_all,
+        no_reply: opt_no_reply,
     };
-    match state
-        .store
-        .insert_message_with_options(&agent.name, &request.target, &request.payload, &options)
-    {
+    match state.store.insert_message_in_workspace(
+        &agent.workspace_id,
+        &agent.name,
+        &request.target,
+        &request.payload,
+        &options,
+    ) {
         Ok(message) => {
             let _ = state.tx.send(message.id);
             let limit_now_reached = message.target.starts_with('#')
-                && state.store.is_channel_limit_reached(&message.target);
+                && state
+                    .store
+                    .is_channel_limit_reached_in_workspace(&agent.workspace_id, &message.target);
             if !limit_now_reached {
                 spawn_auto_wake_for_message_with_options(
                     state.clone(),
+                    agent.workspace_id.clone(),
                     message.target.clone(),
                     agent.name.clone(),
                     message.id,
@@ -1152,8 +1305,14 @@ async fn api_pub(
             let unread = if request.piggyback {
                 let result = state
                     .store
-                    .fetch_unread(&agent.name, true)
-                    .map(|messages| format_unread_with_prompts(&state.store, &messages))
+                    .fetch_unread_scoped_in_workspace(
+                        &agent.workspace_id,
+                        &agent.name,
+                        None,
+                        Some(crate::db::DEFAULT_UNREAD_LIMIT),
+                        true,
+                    )
+                    .map(|messages| format_unread_with_prompts_in_workspace(&state.store, &agent.workspace_id, &messages))
                     .unwrap_or_else(|_| "EMPTY".to_string());
                 state.wake_registry.clear_pending(&agent.id);
                 result
@@ -1188,7 +1347,8 @@ async fn api_sub(
     let deadline = tokio::time::Instant::now() + Duration::from_secs(query.wait.min(120));
 
     loop {
-        match state.store.fetch_unread_scoped(
+        match state.store.fetch_unread_scoped_in_workspace(
+            &agent.workspace_id,
             &agent.name,
             query.channel.as_deref(),
             query.limit,
@@ -1200,7 +1360,7 @@ async fn api_sub(
                 }
                 return (
                     StatusCode::OK,
-                    format_unread_with_prompts(&state.store, &messages),
+                    format_unread_with_prompts_in_workspace(&state.store, &agent.workspace_id, &messages),
                 );
             }
             Ok(_) => {
@@ -1240,7 +1400,7 @@ async fn api_history(
         limit: query.limit,
         before: query.before,
     };
-    match state.store.search_history(&agent.name, &history_query) {
+    match state.store.search_history_in_workspace(&agent.workspace_id, &agent.name, &history_query) {
         Ok(messages) => (StatusCode::OK, format_wire_lines(&messages)),
         Err(StoreError::Forbidden(message)) => {
             (StatusCode::FORBIDDEN, format!("ERR {}", message))
@@ -1260,13 +1420,20 @@ async fn api_who(State(state): State<Arc<AppState>>, headers: HeaderMap) -> impl
         .store
         .get_user_name()
         .unwrap_or_else(|_| "human".to_string());
-    match state.store.list_channel_peers(&me.name) {
+    let client_tag = if me.client_version.is_empty() {
+        String::new()
+    }
+    else {
+        format!(" CLIENT:vexillum v{}", me.client_version)
+    };
+    match state.store.list_channel_peers_in_workspace(&me.workspace_id, &me.name) {
         Ok(peers) => (
             StatusCode::OK,
             format!(
-                "ME:{} USER:{}\n{}",
+                "ME:{} USER:{}{}\n{}",
                 format_agent_line(&me),
                 user_name,
+                client_tag,
                 format_who_line(&peers)
             ),
         ),
@@ -1374,7 +1541,7 @@ fn store_error_status(error: StoreError) -> Response {
     }
 }
 
-async fn user_overview(
+async fn user_list_workspaces(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
 ) -> impl IntoResponse {
@@ -1384,32 +1551,223 @@ async fn user_overview(
             Json(json!({"error": "UNAUTHORIZED"})),
         );
     }
+    match state.store.list_workspaces() {
+        Ok(workspaces) => (StatusCode::OK, Json(serde_json::to_value(workspaces).unwrap())),
+        Err(error) => store_error_json(error),
+    }
+}
+
+async fn user_create_workspace(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Json(request): Json<CreateWorkspaceReq>,
+) -> impl IntoResponse {
+    if !check_user_auth(&state, &headers) {
+        return (
+            StatusCode::UNAUTHORIZED,
+            Json(json!({"error": "UNAUTHORIZED"})),
+        );
+    }
+    match state.store.create_workspace(
+        &request.name,
+        &request.description,
+        request.color.as_deref(),
+    ) {
+        Ok(info) => (StatusCode::OK, Json(serde_json::to_value(info).unwrap())),
+        Err(error) => store_error_json(error),
+    }
+}
+
+async fn user_get_workspace(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> impl IntoResponse {
+    if !check_user_auth(&state, &headers) {
+        return (
+            StatusCode::UNAUTHORIZED,
+            Json(json!({"error": "UNAUTHORIZED"})),
+        );
+    }
+    match state.store.get_workspace(&id) {
+        Ok(info) => (StatusCode::OK, Json(serde_json::to_value(info).unwrap())),
+        Err(error) => store_error_json(error),
+    }
+}
+
+async fn user_update_workspace(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Json(request): Json<UpdateWorkspaceReq>,
+) -> impl IntoResponse {
+    if !check_user_auth(&state, &headers) {
+        return (
+            StatusCode::UNAUTHORIZED,
+            Json(json!({"error": "UNAUTHORIZED"})),
+        );
+    }
+    match state.store.update_workspace(
+        &id,
+        WorkspaceUpdateFields {
+            name: request.name.as_deref(),
+            description: request.description.as_deref(),
+            color: request.color.as_deref(),
+            sort_order: request.sort_order,
+        },
+    ) {
+        Ok(info) => (StatusCode::OK, Json(serde_json::to_value(info).unwrap())),
+        Err(error) => store_error_json(error),
+    }
+}
+
+async fn user_reorder_workspaces(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Json(request): Json<ReorderWorkspacesReq>,
+) -> impl IntoResponse {
+    if !check_user_auth(&state, &headers) {
+        return (
+            StatusCode::UNAUTHORIZED,
+            Json(json!({"error": "UNAUTHORIZED"})),
+        );
+    }
+    match state.store.reorder_workspaces(&request.workspace_ids) {
+        Ok(workspaces) => (StatusCode::OK, Json(serde_json::to_value(workspaces).unwrap())),
+        Err(error) => store_error_json(error),
+    }
+}
+
+async fn user_delete_workspace(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Response {
+    if !check_user_auth(&state, &headers) {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    let removed_agents = state.store.list_agents_in_workspace(&id).unwrap_or_default();
+    match state.store.delete_workspace(&id) {
+        Ok(_) => {
+            for agent in removed_agents {
+                state.wake_registry.remove_agent(&agent.id);
+            }
+            StatusCode::OK.into_response()
+        }
+        Err(error) => store_error_status(error),
+    }
+}
+
+async fn user_upload_workspace_avatar(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    body: Bytes,
+) -> impl IntoResponse {
+    if !check_user_auth(&state, &headers) {
+        return (
+            StatusCode::UNAUTHORIZED,
+            Json(json!({"error": "UNAUTHORIZED"})),
+        );
+    }
+    let content_type = header_content_type(&headers).unwrap_or("image/png");
+    match state.store.save_workspace_avatar(&id, content_type, &body) {
+        Ok(info) => (StatusCode::OK, Json(serde_json::to_value(info).unwrap())),
+        Err(error) => store_error_json(error),
+    }
+}
+
+async fn user_get_workspace_avatar(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Response {
+    if !check_user_auth(&state, &headers) {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    match state.store.get_workspace_avatar(&id) {
+        Ok((mime_type, bytes)) => build_avatar_image_response(mime_type, bytes),
+        Err(error) => store_error_status(error),
+    }
+}
+
+async fn user_delete_workspace_avatar(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> impl IntoResponse {
+    if !check_user_auth(&state, &headers) {
+        return (
+            StatusCode::UNAUTHORIZED,
+            Json(json!({"error": "UNAUTHORIZED"})),
+        );
+    }
+    match state.store.delete_workspace_avatar(&id) {
+        Ok(info) => (StatusCode::OK, Json(serde_json::to_value(info).unwrap())),
+        Err(error) => store_error_json(error),
+    }
+}
+
+async fn user_overview(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Query(ws_query): Query<WorkspaceQuery>,
+) -> impl IntoResponse {
+    if !check_user_auth(&state, &headers) {
+        return (
+            StatusCode::UNAUTHORIZED,
+            Json(json!({"error": "UNAUTHORIZED"})),
+        );
+    }
+    let active_workspace_id =
+        match extract_workspace_id(&state, &headers, ws_query.workspace_id.as_deref()) {
+            Ok(ws_id) => ws_id,
+            Err(error) => return store_error_json(error),
+        };
+    let workspaces = match state.store.list_workspaces() {
+        Ok(items) => items,
+        Err(error) => return store_error_json(error),
+    };
+    let active_workspace = workspaces
+        .iter()
+        .find(|ws| ws.id == active_workspace_id)
+        .cloned();
     let user_name = state
         .store
         .get_user_name()
         .unwrap_or_else(|_| "human".to_string());
-    let mut agents = match state.store.list_agents() {
+    let mut agents = match state.store.list_agents_in_workspace(&active_workspace_id) {
         Ok(items) => items,
         Err(error) => return store_error_json(error),
     };
     for agent in &mut agents {
         populate_wake_status(&state, agent);
     }
-    let channels = match state.store.list_channels() {
+    let channels = match state.store.list_channels_in_workspace(&active_workspace_id) {
         Ok(items) => items,
         Err(error) => return store_error_json(error),
     };
-    let messages = match state.store.recent_logs(200, 0) {
+    let messages = match state.store.recent_logs_in_workspace(&active_workspace_id, 200, 0) {
         Ok(items) => items,
         Err(error) => return store_error_json(error),
     };
-    let files = match state.store.list_files(None) {
+    let files = match state.store.list_files_in_workspace(&active_workspace_id, None) {
         Ok(items) => items,
         Err(error) => return store_error_json(error),
     };
-    let (legion_name, legion_description) = state.store.get_legion_info().unwrap_or_default();
+    let legion_name = active_workspace
+        .as_ref()
+        .map(|ws| ws.name.clone())
+        .unwrap_or_else(|| "Legion".to_string());
+    let legion_description = active_workspace
+        .as_ref()
+        .map(|ws| ws.description.clone())
+        .unwrap_or_default();
     let user_profile = state.store.get_user_profile().ok();
-    let inbox_unread_count = state.store.count_user_inbox_unread().unwrap_or(0);
+    let inbox_unread_count = state
+        .store
+        .count_user_inbox_unread_in_workspace(&active_workspace_id)
+        .unwrap_or(0);
     (
         StatusCode::OK,
         Json(json!({
@@ -1420,6 +1778,9 @@ async fn user_overview(
             "user_avatar_updated_at": user_profile.as_ref().map(|p| p.avatar_updated_at.as_str()).unwrap_or(""),
             "legion_name": legion_name,
             "legion_description": legion_description,
+            "active_workspace_id": active_workspace_id,
+            "workspace": active_workspace,
+            "workspaces": workspaces,
             "inbox_unread_count": inbox_unread_count,
             "agents": agents,
             "channels": channels,
@@ -1432,11 +1793,15 @@ async fn user_overview(
 async fn user_list_agents(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
+    Query(ws_query): Query<WorkspaceQuery>,
 ) -> impl IntoResponse {
     if !check_user_auth(&state, &headers) {
         return (StatusCode::UNAUTHORIZED, Json(Vec::<AgentInfo>::new()));
     }
-    match state.store.list_agents() {
+    let Ok(workspace_id) = extract_workspace_id(&state, &headers, ws_query.workspace_id.as_deref()) else {
+        return (StatusCode::NOT_FOUND, Json(Vec::new()));
+    };
+    match state.store.list_agents_in_workspace(&workspace_id) {
         Ok(mut agents) => {
             for agent in &mut agents {
                 populate_wake_status(&state, agent);
@@ -1450,6 +1815,7 @@ async fn user_list_agents(
 async fn user_create_agent(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
+    Query(ws_query): Query<WorkspaceQuery>,
     Json(request): Json<CreateAgentReq>,
 ) -> impl IntoResponse {
     if !check_user_auth(&state, &headers) {
@@ -1458,7 +1824,12 @@ async fn user_create_agent(
             Json(json!({"error": "UNAUTHORIZED"})),
         );
     }
-    match state.store.create_agent_with_options(
+    let workspace_id = match extract_workspace_id(&state, &headers, ws_query.workspace_id.as_deref()) {
+        Ok(ws_id) => ws_id,
+        Err(error) => return store_error_json(error),
+    };
+    match state.store.create_agent_in_workspace(
+        &workspace_id,
         &request.name,
         &request.role,
         request.description.as_deref(),
@@ -1483,6 +1854,7 @@ async fn user_create_agent(
 async fn user_update_agent(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
+    Query(ws_query): Query<WorkspaceQuery>,
     Path(name): Path<String>,
     Json(request): Json<UpdateAgentReq>,
 ) -> impl IntoResponse {
@@ -1492,6 +1864,10 @@ async fn user_update_agent(
             Json(json!({"error": "UNAUTHORIZED"})),
         );
     }
+    let workspace_id = match extract_workspace_id(&state, &headers, ws_query.workspace_id.as_deref()) {
+        Ok(ws_id) => ws_id,
+        Err(error) => return store_error_json(error),
+    };
     if let Some(ref raw_scope) = request.scope {
         if parse_agent_scope(raw_scope).is_none() {
             return (
@@ -1522,7 +1898,8 @@ async fn user_update_agent(
         })
     };
     let previous_agent_name = name.trim().to_string();
-    match state.store.update_agent_full(
+    match state.store.update_agent_in_workspace(
+        &workspace_id,
         &name,
         AgentUpdateFields {
             new_name: request.name.as_deref(),
@@ -1557,6 +1934,7 @@ async fn user_update_agent(
 async fn user_clone_agent(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
+    Query(ws_query): Query<WorkspaceQuery>,
     Path(name): Path<String>,
     request_opt: Option<Json<CloneAgentReq>>,
 ) -> impl IntoResponse {
@@ -1566,8 +1944,15 @@ async fn user_clone_agent(
             Json(json!({"error": "UNAUTHORIZED"})),
         );
     }
+    let workspace_id = match extract_workspace_id(&state, &headers, ws_query.workspace_id.as_deref()) {
+        Ok(ws_id) => ws_id,
+        Err(error) => return store_error_json(error),
+    };
     let requested_name = request_opt.and_then(|Json(body)| body.name);
-    match state.store.clone_agent(&name, requested_name.as_deref()) {
+    match state
+        .store
+        .clone_agent_in_workspace(&workspace_id, &name, requested_name.as_deref())
+    {
         Ok(mut info) => {
             populate_wake_status(&state, &mut info);
             (StatusCode::OK, Json(serde_json::to_value(info).unwrap()))
@@ -1596,6 +1981,7 @@ fn build_avatar_image_response(mime_type: String, bytes: Vec<u8>) -> Response {
 async fn user_upload_agent_avatar(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
+    Query(ws_query): Query<WorkspaceQuery>,
     Path(name): Path<String>,
     body: Bytes,
 ) -> impl IntoResponse {
@@ -1605,8 +1991,15 @@ async fn user_upload_agent_avatar(
             Json(json!({"error": "UNAUTHORIZED"})),
         );
     }
+    let workspace_id = match extract_workspace_id(&state, &headers, ws_query.workspace_id.as_deref()) {
+        Ok(ws_id) => ws_id,
+        Err(error) => return store_error_json(error),
+    };
     let content_type = header_content_type(&headers).unwrap_or("image/png");
-    match state.store.save_agent_avatar(&name, content_type, &body) {
+    match state
+        .store
+        .save_agent_avatar_in_workspace(&workspace_id, &name, content_type, &body)
+    {
         Ok(mut info) => {
             populate_wake_status(&state, &mut info);
             (StatusCode::OK, Json(serde_json::to_value(info).unwrap()))
@@ -1618,12 +2011,17 @@ async fn user_upload_agent_avatar(
 async fn user_get_agent_avatar(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
+    Query(ws_query): Query<WorkspaceQuery>,
     Path(name): Path<String>,
 ) -> Response {
     if !check_user_auth(&state, &headers) {
         return StatusCode::UNAUTHORIZED.into_response();
     }
-    match state.store.get_agent_avatar(&name) {
+    let workspace_id = match extract_workspace_id(&state, &headers, ws_query.workspace_id.as_deref()) {
+        Ok(ws_id) => ws_id,
+        Err(error) => return store_error_status(error),
+    };
+    match state.store.get_agent_avatar_in_workspace(&workspace_id, &name) {
         Ok((mime_type, bytes)) => build_avatar_image_response(mime_type, bytes),
         Err(error) => store_error_status(error),
     }
@@ -1632,6 +2030,7 @@ async fn user_get_agent_avatar(
 async fn user_delete_agent_avatar(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
+    Query(ws_query): Query<WorkspaceQuery>,
     Path(name): Path<String>,
 ) -> impl IntoResponse {
     if !check_user_auth(&state, &headers) {
@@ -1640,7 +2039,14 @@ async fn user_delete_agent_avatar(
             Json(json!({"error": "UNAUTHORIZED"})),
         );
     }
-    match state.store.delete_agent_avatar(&name) {
+    let workspace_id = match extract_workspace_id(&state, &headers, ws_query.workspace_id.as_deref()) {
+        Ok(ws_id) => ws_id,
+        Err(error) => return store_error_json(error),
+    };
+    match state
+        .store
+        .delete_agent_avatar_in_workspace(&workspace_id, &name)
+    {
         Ok(mut info) => {
             populate_wake_status(&state, &mut info);
             (StatusCode::OK, Json(serde_json::to_value(info).unwrap()))
@@ -1652,6 +2058,7 @@ async fn user_delete_agent_avatar(
 async fn user_ack_agent_dm(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
+    Query(ws_query): Query<WorkspaceQuery>,
     Path(name): Path<String>,
 ) -> impl IntoResponse {
     if !check_user_auth(&state, &headers) {
@@ -1660,7 +2067,14 @@ async fn user_ack_agent_dm(
             Json(json!({"error": "UNAUTHORIZED"})),
         );
     }
-    match state.store.ack_user_dm_for_agent(&name) {
+    let workspace_id = match extract_workspace_id(&state, &headers, ws_query.workspace_id.as_deref()) {
+        Ok(ws_id) => ws_id,
+        Err(error) => return store_error_json(error),
+    };
+    match state
+        .store
+        .ack_user_dm_for_agent_in_workspace(&workspace_id, &name)
+    {
         Ok(max_id) => (StatusCode::OK, Json(json!({ "ok": true, "last_read_id": max_id }))),
         Err(error) => store_error_json(error),
     }
@@ -1669,6 +2083,7 @@ async fn user_ack_agent_dm(
 async fn user_rotate_agent_token(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
+    Query(ws_query): Query<WorkspaceQuery>,
     Path(name): Path<String>,
 ) -> impl IntoResponse {
     if !check_user_auth(&state, &headers) {
@@ -1677,7 +2092,14 @@ async fn user_rotate_agent_token(
             Json(json!({"error": "UNAUTHORIZED"})),
         );
     }
-    match state.store.rotate_agent_token(&name) {
+    let workspace_id = match extract_workspace_id(&state, &headers, ws_query.workspace_id.as_deref()) {
+        Ok(ws_id) => ws_id,
+        Err(error) => return store_error_json(error),
+    };
+    match state
+        .store
+        .rotate_agent_token_in_workspace(&workspace_id, &name)
+    {
         Ok(mut info) => {
             populate_wake_status(&state, &mut info);
             (StatusCode::OK, Json(serde_json::to_value(info).unwrap()))
@@ -1689,17 +2111,22 @@ async fn user_rotate_agent_token(
 async fn user_delete_agent(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
+    Query(ws_query): Query<WorkspaceQuery>,
     Path(name): Path<String>,
 ) -> Response {
     if !check_user_auth(&state, &headers) {
         return StatusCode::UNAUTHORIZED.into_response();
     }
+    let workspace_id = match extract_workspace_id(&state, &headers, ws_query.workspace_id.as_deref()) {
+        Ok(ws_id) => ws_id,
+        Err(error) => return store_error_status(error),
+    };
     let removed_agent_id = state
         .store
-        .get_agent_by_name(&name)
+        .get_agent_in_workspace(&workspace_id, &name)
         .ok()
         .map(|agent| agent.id);
-    match state.store.delete_agent(&name) {
+    match state.store.delete_agent_in_workspace(&workspace_id, &name) {
         Ok(_) => {
             if let Some(agent_id) = removed_agent_id {
                 state.wake_registry.remove_agent(&agent_id);
@@ -1713,19 +2140,28 @@ async fn user_delete_agent(
 async fn user_assign_agent_channel(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
+    Query(ws_query): Query<WorkspaceQuery>,
     Path(name): Path<String>,
     Json(request): Json<AgentChannelReq>,
 ) -> Response {
     if !check_user_auth(&state, &headers) {
         return StatusCode::UNAUTHORIZED.into_response();
     }
-    match state.store.assign_agent_channel(&request.channel, &name) {
+    let workspace_id = match extract_workspace_id(&state, &headers, ws_query.workspace_id.as_deref()) {
+        Ok(ws_id) => ws_id,
+        Err(error) => return store_error_status(error),
+    };
+    match state
+        .store
+        .assign_agent_channel_in_workspace(&workspace_id, &request.channel, &name)
+    {
         Ok(maybe_event_id) => {
             if let Some(event_id) = maybe_event_id {
                 let _ = state.tx.send(event_id);
                 if let Some(channel_target) = normalize_channel(&request.channel) {
                     spawn_auto_wake_for_message(
                         state.clone(),
+                        workspace_id,
                         channel_target,
                         "system".to_string(),
                         event_id,
@@ -1741,6 +2177,7 @@ async fn user_assign_agent_channel(
 async fn user_set_agent_channels(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
+    Query(ws_query): Query<WorkspaceQuery>,
     Path(name): Path<String>,
     Json(request): Json<SetAgentChannelsReq>,
 ) -> impl IntoResponse {
@@ -1750,7 +2187,14 @@ async fn user_set_agent_channels(
             Json(json!({"error": "UNAUTHORIZED"})),
         );
     }
-    match state.store.set_agent_channels(&name, &request.channels) {
+    let workspace_id = match extract_workspace_id(&state, &headers, ws_query.workspace_id.as_deref()) {
+        Ok(ws_id) => ws_id,
+        Err(error) => return store_error_json(error),
+    };
+    match state
+        .store
+        .set_agent_channels_in_workspace(&workspace_id, &name, &request.channels)
+    {
         Ok(mut agent) => {
             populate_wake_status(&state, &mut agent);
             let _ = state.tx.send(0);
@@ -1769,13 +2213,21 @@ async fn user_remove_agent_channel(
     if !check_user_auth(&state, &headers) {
         return StatusCode::UNAUTHORIZED.into_response();
     }
-    match state.store.remove_agent_channel(&query.channel, &name) {
+    let workspace_id = match extract_workspace_id(&state, &headers, query.workspace_id.as_deref()) {
+        Ok(ws_id) => ws_id,
+        Err(error) => return store_error_status(error),
+    };
+    match state
+        .store
+        .remove_agent_channel_in_workspace(&workspace_id, &query.channel, &name)
+    {
         Ok(maybe_event_id) => {
             if let Some(event_id) = maybe_event_id {
                 let _ = state.tx.send(event_id);
                 if let Some(channel_target) = normalize_channel(&query.channel) {
                     spawn_auto_wake_for_message(
                         state.clone(),
+                        workspace_id,
                         channel_target,
                         "system".to_string(),
                         event_id,
@@ -1791,11 +2243,15 @@ async fn user_remove_agent_channel(
 async fn user_list_channels(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
+    Query(ws_query): Query<WorkspaceQuery>,
 ) -> impl IntoResponse {
     if !check_user_auth(&state, &headers) {
         return (StatusCode::UNAUTHORIZED, Json(Vec::<ChannelInfo>::new()));
     }
-    match state.store.list_channels() {
+    let Ok(workspace_id) = extract_workspace_id(&state, &headers, ws_query.workspace_id.as_deref()) else {
+        return (StatusCode::NOT_FOUND, Json(Vec::new()));
+    };
+    match state.store.list_channels_in_workspace(&workspace_id) {
         Ok(channels) => (StatusCode::OK, Json(channels)),
         Err(_) => (StatusCode::INTERNAL_SERVER_ERROR, Json(Vec::new())),
     }
@@ -1804,6 +2260,7 @@ async fn user_list_channels(
 async fn user_create_channel(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
+    Query(ws_query): Query<WorkspaceQuery>,
     Json(request): Json<CreateChannelReq>,
 ) -> impl IntoResponse {
     if !check_user_auth(&state, &headers) {
@@ -1812,7 +2269,12 @@ async fn user_create_channel(
             Json(json!({"error": "UNAUTHORIZED"})),
         );
     }
-    let created = match state.store.create_channel_with_options(
+    let workspace_id = match extract_workspace_id(&state, &headers, ws_query.workspace_id.as_deref()) {
+        Ok(ws_id) => ws_id,
+        Err(error) => return store_error_json(error),
+    };
+    let created = match state.store.create_channel_in_workspace(
+        &workspace_id,
         &request.name,
         &request.description,
         request.color.as_deref(),
@@ -1823,7 +2285,8 @@ async fn user_create_channel(
         Err(error) => return store_error_json(error),
     };
     if !request.system_prompt.trim().is_empty() {
-        match state.store.update_channel(
+        match state.store.update_channel_in_workspace(
+            &workspace_id,
             &created.name,
             None,
             None,
@@ -1840,6 +2303,7 @@ async fn user_create_channel(
 async fn user_update_channel(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
+    Query(ws_query): Query<WorkspaceQuery>,
     Path(name): Path<String>,
     Json(request): Json<UpdateChannelReq>,
 ) -> impl IntoResponse {
@@ -1849,6 +2313,10 @@ async fn user_update_channel(
             Json(json!({"error": "UNAUTHORIZED"})),
         );
     }
+    let workspace_id = match extract_workspace_id(&state, &headers, ws_query.workspace_id.as_deref()) {
+        Ok(ws_id) => ws_id,
+        Err(error) => return store_error_json(error),
+    };
     let resolved_wake_mode = if let Some(ref mode_text) = request.wake_mode {
         match parse_wake_mode_int(mode_text) {
             Some(mode_int) => Some(mode_int),
@@ -1872,7 +2340,7 @@ async fn user_update_channel(
     };
     let previous_channel_name = state
         .store
-        .list_channels()
+        .list_channels_in_workspace(&workspace_id)
         .unwrap_or_default()
         .into_iter()
         .find(|channel| {
@@ -1881,7 +2349,8 @@ async fn user_update_channel(
                 || normalize_channel(&name).as_deref() == Some(channel.name.as_str())
         })
         .map(|channel| channel.name);
-    match state.store.update_channel_full(
+    match state.store.update_channel_full_in_workspace(
+        &workspace_id,
         &name,
         ChannelUpdateFields {
             new_name: request.name.as_deref(),
@@ -1911,6 +2380,7 @@ async fn user_update_channel(
 async fn user_set_channel_member_active(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
+    Query(ws_query): Query<WorkspaceQuery>,
     Path(channel_name): Path<String>,
     Json(request): Json<ChannelMemberActiveReq>,
 ) -> impl IntoResponse {
@@ -1920,10 +2390,16 @@ async fn user_set_channel_member_active(
             Json(json!({"error": "UNAUTHORIZED"})),
         );
     }
-    match state
-        .store
-        .set_channel_member_active(&channel_name, &request.agent, request.active)
-    {
+    let workspace_id = match extract_workspace_id(&state, &headers, ws_query.workspace_id.as_deref()) {
+        Ok(ws_id) => ws_id,
+        Err(error) => return store_error_json(error),
+    };
+    match state.store.set_channel_member_active_in_workspace(
+        &workspace_id,
+        &channel_name,
+        &request.agent,
+        request.active,
+    ) {
         Ok(info) => (StatusCode::OK, Json(serde_json::to_value(info).unwrap())),
         Err(error) => store_error_json(error),
     }
@@ -1932,6 +2408,7 @@ async fn user_set_channel_member_active(
 async fn user_upload_channel_avatar(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
+    Query(ws_query): Query<WorkspaceQuery>,
     Path(name): Path<String>,
     body: Bytes,
 ) -> impl IntoResponse {
@@ -1941,8 +2418,15 @@ async fn user_upload_channel_avatar(
             Json(json!({"error": "UNAUTHORIZED"})),
         );
     }
+    let workspace_id = match extract_workspace_id(&state, &headers, ws_query.workspace_id.as_deref()) {
+        Ok(ws_id) => ws_id,
+        Err(error) => return store_error_json(error),
+    };
     let content_type = header_content_type(&headers).unwrap_or("image/png");
-    match state.store.save_channel_avatar(&name, content_type, &body) {
+    match state
+        .store
+        .save_channel_avatar_in_workspace(&workspace_id, &name, content_type, &body)
+    {
         Ok(info) => (StatusCode::OK, Json(serde_json::to_value(info).unwrap())),
         Err(error) => store_error_json(error),
     }
@@ -1951,12 +2435,20 @@ async fn user_upload_channel_avatar(
 async fn user_get_channel_avatar(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
+    Query(ws_query): Query<WorkspaceQuery>,
     Path(name): Path<String>,
 ) -> Response {
     if !check_user_auth(&state, &headers) {
         return StatusCode::UNAUTHORIZED.into_response();
     }
-    match state.store.get_channel_avatar(&name) {
+    let workspace_id = match extract_workspace_id(&state, &headers, ws_query.workspace_id.as_deref()) {
+        Ok(ws_id) => ws_id,
+        Err(error) => return store_error_status(error),
+    };
+    match state
+        .store
+        .get_channel_avatar_in_workspace(&workspace_id, &name)
+    {
         Ok((mime_type, bytes)) => build_avatar_image_response(mime_type, bytes),
         Err(error) => store_error_status(error),
     }
@@ -1965,6 +2457,7 @@ async fn user_get_channel_avatar(
 async fn user_delete_channel_avatar(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
+    Query(ws_query): Query<WorkspaceQuery>,
     Path(name): Path<String>,
 ) -> impl IntoResponse {
     if !check_user_auth(&state, &headers) {
@@ -1973,7 +2466,14 @@ async fn user_delete_channel_avatar(
             Json(json!({"error": "UNAUTHORIZED"})),
         );
     }
-    match state.store.delete_channel_avatar(&name) {
+    let workspace_id = match extract_workspace_id(&state, &headers, ws_query.workspace_id.as_deref()) {
+        Ok(ws_id) => ws_id,
+        Err(error) => return store_error_json(error),
+    };
+    match state
+        .store
+        .delete_channel_avatar_in_workspace(&workspace_id, &name)
+    {
         Ok(info) => (StatusCode::OK, Json(serde_json::to_value(info).unwrap())),
         Err(error) => store_error_json(error),
     }
@@ -1982,6 +2482,7 @@ async fn user_delete_channel_avatar(
 async fn user_set_channel_speakers(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
+    Query(ws_query): Query<WorkspaceQuery>,
     Path(channel_name): Path<String>,
     Json(request): Json<ChannelSpeakersReq>,
 ) -> impl IntoResponse {
@@ -1991,14 +2492,23 @@ async fn user_set_channel_speakers(
             Json(json!({"error": "UNAUTHORIZED"})),
         );
     }
+    let workspace_id = match extract_workspace_id(&state, &headers, ws_query.workspace_id.as_deref()) {
+        Ok(ws_id) => ws_id,
+        Err(error) => return store_error_json(error),
+    };
     if let Some(ref speakers_list) = request.speakers {
-        return match state.store.set_channel_speakers(&channel_name, speakers_list) {
+        return match state.store.set_channel_speakers_in_workspace(
+            &workspace_id,
+            &channel_name,
+            speakers_list,
+        ) {
             Ok(info) => (StatusCode::OK, Json(serde_json::to_value(info).unwrap())),
             Err(error) => store_error_json(error),
         };
     }
     if let Some(ref agent_name) = request.agent {
-        return match state.store.set_channel_member_speaker(
+        return match state.store.set_channel_member_speaker_in_workspace(
+            &workspace_id,
             &channel_name,
             agent_name,
             request.can_wake.unwrap_or(true),
@@ -2016,12 +2526,17 @@ async fn user_set_channel_speakers(
 async fn user_delete_channel(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
+    Query(ws_query): Query<WorkspaceQuery>,
     Path(name): Path<String>,
 ) -> Response {
     if !check_user_auth(&state, &headers) {
         return StatusCode::UNAUTHORIZED.into_response();
     }
-    match state.store.delete_channel(&name) {
+    let workspace_id = match extract_workspace_id(&state, &headers, ws_query.workspace_id.as_deref()) {
+        Ok(ws_id) => ws_id,
+        Err(error) => return store_error_status(error),
+    };
+    match state.store.delete_channel_in_workspace(&workspace_id, &name) {
         Ok(_) => StatusCode::OK.into_response(),
         Err(error) => store_error_status(error),
     }
@@ -2030,19 +2545,28 @@ async fn user_delete_channel(
 async fn user_add_channel_member(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
+    Query(ws_query): Query<WorkspaceQuery>,
     Path(channel_name): Path<String>,
     Json(request): Json<ChannelMemberReq>,
 ) -> Response {
     if !check_user_auth(&state, &headers) {
         return StatusCode::UNAUTHORIZED.into_response();
     }
-    match state.store.assign_agent_channel(&channel_name, &request.agent) {
+    let workspace_id = match extract_workspace_id(&state, &headers, ws_query.workspace_id.as_deref()) {
+        Ok(ws_id) => ws_id,
+        Err(error) => return store_error_status(error),
+    };
+    match state
+        .store
+        .assign_agent_channel_in_workspace(&workspace_id, &channel_name, &request.agent)
+    {
         Ok(maybe_event_id) => {
             if let Some(event_id) = maybe_event_id {
                 let _ = state.tx.send(event_id);
                 if let Some(channel_target) = normalize_channel(&channel_name) {
                     spawn_auto_wake_for_message(
                         state.clone(),
+                        workspace_id,
                         channel_target,
                         "system".to_string(),
                         event_id,
@@ -2064,13 +2588,21 @@ async fn user_remove_channel_member(
     if !check_user_auth(&state, &headers) {
         return StatusCode::UNAUTHORIZED.into_response();
     }
-    match state.store.remove_agent_channel(&channel_name, &query.agent) {
+    let workspace_id = match extract_workspace_id(&state, &headers, query.workspace_id.as_deref()) {
+        Ok(ws_id) => ws_id,
+        Err(error) => return store_error_status(error),
+    };
+    match state
+        .store
+        .remove_agent_channel_in_workspace(&workspace_id, &channel_name, &query.agent)
+    {
         Ok(maybe_event_id) => {
             if let Some(event_id) = maybe_event_id {
                 let _ = state.tx.send(event_id);
                 if let Some(channel_target) = normalize_channel(&channel_name) {
                     spawn_auto_wake_for_message(
                         state.clone(),
+                        workspace_id,
                         channel_target,
                         "system".to_string(),
                         event_id,
@@ -2094,28 +2626,44 @@ async fn user_list_messages(
             Json(json!({"error": "UNAUTHORIZED"})),
         );
     }
+    let workspace_id = match extract_workspace_id(&state, &headers, query.workspace_id.as_deref()) {
+        Ok(ws_id) => ws_id,
+        Err(error) => return store_error_json(error),
+    };
     let clamped_limit = query.limit.clamp(1, 500) as usize;
     if query.inbox.unwrap_or(false) {
-        return match state.store.list_user_inbox_messages(clamped_limit) {
+        return match state
+            .store
+            .list_user_inbox_messages_in_workspace(&workspace_id, clamped_limit)
+        {
             Ok(messages) => (StatusCode::OK, Json(serde_json::to_value(messages).unwrap())),
             Err(error) => store_error_json(error),
         };
     }
     if let Some(agent_name) = query.agent.as_deref().map(str::trim).filter(|value| !value.is_empty()) {
-        return match state.store.list_dm_messages_for_agent(agent_name, clamped_limit) {
+        return match state
+            .store
+            .list_dm_messages_for_agent_in_workspace(&workspace_id, agent_name, clamped_limit)
+        {
             Ok(messages) => (StatusCode::OK, Json(serde_json::to_value(messages).unwrap())),
             Err(error) => store_error_json(error),
         };
     }
     if let Some(channel_name) = query.channel.as_deref().map(str::trim).filter(|value| !value.is_empty()) {
         if query.after == 0 {
-            return match state.store.list_channel_messages(channel_name, clamped_limit) {
+            return match state
+                .store
+                .list_channel_messages_in_workspace(&workspace_id, channel_name, clamped_limit)
+            {
                 Ok(messages) => (StatusCode::OK, Json(serde_json::to_value(messages).unwrap())),
                 Err(error) => store_error_json(error),
             };
         }
     }
-    match state.store.recent_logs(clamped_limit as i64, query.after) {
+    match state
+        .store
+        .recent_logs_in_workspace(&workspace_id, clamped_limit as i64, query.after)
+    {
         Ok(logs) => (StatusCode::OK, Json(serde_json::to_value(logs).unwrap())),
         Err(error) => store_error_json(error),
     }
@@ -2124,6 +2672,7 @@ async fn user_list_messages(
 async fn user_ack_inbox(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
+    Query(ws_query): Query<WorkspaceQuery>,
 ) -> impl IntoResponse {
     if !check_user_auth(&state, &headers) {
         return (
@@ -2131,7 +2680,11 @@ async fn user_ack_inbox(
             Json(json!({"error": "UNAUTHORIZED"})),
         );
     }
-    match state.store.ack_user_inbox() {
+    let workspace_id = match extract_workspace_id(&state, &headers, ws_query.workspace_id.as_deref()) {
+        Ok(ws_id) => ws_id,
+        Err(error) => return store_error_json(error),
+    };
+    match state.store.ack_user_inbox_in_workspace(&workspace_id) {
         Ok(max_id) => (StatusCode::OK, Json(json!({ "ok": true, "last_read_id": max_id }))),
         Err(error) => store_error_json(error),
     }
@@ -2155,6 +2708,10 @@ async fn user_export(
     if !check_user_auth(&state, &headers) {
         return StatusCode::UNAUTHORIZED.into_response();
     }
+    let workspace_id = match extract_workspace_id(&state, &headers, query.workspace_id.as_deref()) {
+        Ok(ws_id) => ws_id,
+        Err(error) => return store_error_status(error),
+    };
     let format_kind = query
         .format
         .as_deref()
@@ -2162,12 +2719,19 @@ async fn user_export(
         .trim()
         .to_ascii_lowercase();
     let (scope_label, messages_res) = if query.inbox.unwrap_or(false) {
-        ("inbox".to_string(), state.store.list_user_inbox_messages(50_000))
+        (
+            "inbox".to_string(),
+            state
+                .store
+                .list_user_inbox_messages_in_workspace(&workspace_id, 50_000),
+        )
     }
     else if let Some(agent_name) = query.agent.as_deref().map(str::trim).filter(|v| !v.is_empty()) {
         (
             format!("dm_{}", agent_name),
-            state.store.list_dm_messages_for_agent(agent_name, 50_000),
+            state
+                .store
+                .list_dm_messages_for_agent_in_workspace(&workspace_id, agent_name, 50_000),
         )
     }
     else if let Some(channel_name) = query
@@ -2178,24 +2742,27 @@ async fn user_export(
     {
         (
             channel_name.trim_start_matches('#').to_string(),
-            state.store.list_channel_messages(channel_name, 50_000),
+            state
+                .store
+                .list_channel_messages_in_workspace(&workspace_id, channel_name, 50_000),
         )
     }
     else {
-        ("all".to_string(), state.store.list_all_messages(50_000))
+        (
+            "all".to_string(),
+            state.store.list_all_messages_in_workspace(&workspace_id, 50_000),
+        )
     };
 
     let messages = match messages_res {
         Ok(list) => list,
         Err(error) => return store_error_status(error),
     };
-    let (legion_name, _) = state.store.get_legion_info().unwrap_or_default();
-    let workspace_title = if legion_name.is_empty() {
-        "Legion".to_string()
-    }
-    else {
-        legion_name
-    };
+    let workspace_title = state
+        .store
+        .get_workspace(&workspace_id)
+        .map(|ws| ws.name)
+        .unwrap_or_else(|_| "Legion".to_string());
     let exported_at = Local::now().format("%Y-%m-%d %H:%M:%S").to_string();
     let safe_scope = ascii_fallback_filename(&scope_label);
 
@@ -2591,6 +3158,7 @@ async fn user_update_password(
 async fn user_send_message(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
+    Query(ws_query): Query<WorkspaceQuery>,
     Json(request): Json<UserPubReq>,
 ) -> impl IntoResponse {
     if !check_user_auth(&state, &headers) {
@@ -2599,6 +3167,10 @@ async fn user_send_message(
             Json(json!({"error": "UNAUTHORIZED"})),
         );
     }
+    let workspace_id = match extract_workspace_id(&state, &headers, ws_query.workspace_id.as_deref()) {
+        Ok(ws_id) => ws_id,
+        Err(error) => return store_error_json(error),
+    };
     let resolved_sender = request
         .sender
         .as_deref()
@@ -2618,7 +3190,8 @@ async fn user_send_message(
         call_all: request.call_all,
         no_reply: request.no_reply,
     };
-    match state.store.insert_message_with_options(
+    match state.store.insert_message_in_workspace(
+        &workspace_id,
         &resolved_sender,
         &request.target,
         &request.payload,
@@ -2628,6 +3201,7 @@ async fn user_send_message(
             let _ = state.tx.send(message.id);
             spawn_auto_wake_for_message_with_options(
                 state.clone(),
+                workspace_id,
                 message.target.clone(),
                 resolved_sender,
                 message.id,
@@ -2668,16 +3242,23 @@ async fn api_upload_file(
         .or_else(|| agent.channels.first().map(String::as_str))
         .unwrap_or("*");
     let content_type = header_content_type(&headers);
-    match state
-        .store
-        .create_file(&agent.name, target_channel, filename, content_type, &body)
-    {
+    match state.store.create_file_in_workspace(
+        &agent.workspace_id,
+        &agent.name,
+        target_channel,
+        filename,
+        content_type,
+        &body,
+    ) {
         Ok(info) => (StatusCode::OK, Json(serde_json::to_value(info).unwrap())),
         Err(error) => store_error_json(error),
     }
 }
 
-fn is_agent_allowed_for_file(agent: &AgentInfo, file_info: &FileInfo) -> bool {
+fn is_agent_allowed_for_file(store: &Store, agent: &AgentInfo, file_info: &FileInfo) -> bool {
+    if !store.is_file_in_workspace(&file_info.id, &agent.workspace_id) {
+        return false;
+    }
     if agent.scope == "workspace" {
         return true;
     }
@@ -2706,7 +3287,7 @@ async fn api_get_file(
     };
     match state.store.get_file_with_bytes(&id) {
         Ok((info, bytes)) => {
-            if !is_agent_allowed_for_file(&agent, &info) {
+            if !is_agent_allowed_for_file(&state.store, &agent, &info) {
                 return (StatusCode::FORBIDDEN, "FORBIDDEN").into_response();
             }
             build_file_response(info, bytes)
@@ -2723,7 +3304,13 @@ async fn user_list_files(
     if !check_user_auth(&state, &headers) {
         return (StatusCode::UNAUTHORIZED, Json(Vec::<FileInfo>::new()));
     }
-    match state.store.list_files(query.channel.as_deref()) {
+    let Ok(workspace_id) = extract_workspace_id(&state, &headers, query.workspace_id.as_deref()) else {
+        return (StatusCode::NOT_FOUND, Json(Vec::new()));
+    };
+    match state
+        .store
+        .list_files_in_workspace(&workspace_id, query.channel.as_deref())
+    {
         Ok(items) => (StatusCode::OK, Json(items)),
         Err(_) => (StatusCode::INTERNAL_SERVER_ERROR, Json(Vec::new())),
     }
@@ -2741,6 +3328,10 @@ async fn user_upload_file(
             Json(json!({"error": "UNAUTHORIZED"})),
         );
     }
+    let workspace_id = match extract_workspace_id(&state, &headers, query.workspace_id.as_deref()) {
+        Ok(ws_id) => ws_id,
+        Err(error) => return store_error_json(error),
+    };
     let uploader = state
         .store
         .get_user_name()
@@ -2753,10 +3344,14 @@ async fn user_upload_file(
         .filter(|value| !value.is_empty())
         .unwrap_or("#general");
     let content_type = header_content_type(&headers);
-    match state
-        .store
-        .create_file(&uploader, target_channel, filename, content_type, &body)
-    {
+    match state.store.create_file_in_workspace(
+        &workspace_id,
+        &uploader,
+        target_channel,
+        filename,
+        content_type,
+        &body,
+    ) {
         Ok(info) => (StatusCode::OK, Json(serde_json::to_value(info).unwrap())),
         Err(error) => store_error_json(error),
     }
@@ -2896,6 +3491,10 @@ async fn user_wake(
             Json(json!({"error": "UNAUTHORIZED"})),
         );
     }
+    let workspace_id = match extract_workspace_id(&state, &headers, request.workspace_id.as_deref()) {
+        Ok(ws_id) => ws_id,
+        Err(error) => return store_error_json(error),
+    };
     let user_name = state
         .store
         .get_user_name()
@@ -2908,6 +3507,7 @@ async fn user_wake(
     };
     let report = dispatch_wake(
         &state,
+        &workspace_id,
         reason,
         request.channel.as_deref(),
         request.agent.as_deref(),
@@ -2967,12 +3567,14 @@ fn wake_mode_allows_channel(
 
 fn spawn_auto_wake_for_message(
     state: Arc<AppState>,
+    workspace_id: String,
     raw_target: String,
     sender: String,
     message_id: i64,
 ) {
     spawn_auto_wake_for_message_with_options(
         state,
+        workspace_id,
         raw_target,
         sender,
         message_id,
@@ -2982,8 +3584,10 @@ fn spawn_auto_wake_for_message(
     );
 }
 
+#[allow(clippy::too_many_arguments)]
 fn spawn_auto_wake_for_message_with_options(
     state: Arc<AppState>,
+    workspace_id: String,
     raw_target: String,
     sender: String,
     message_id: i64,
@@ -3001,12 +3605,18 @@ fn spawn_auto_wake_for_message_with_options(
         raw_target
     };
 
-    if target.starts_with('#') && state.store.is_channel_limit_reached(&target) {
+    if target.starts_with('#') && state.store.is_channel_limit_reached_in_workspace(&workspace_id, &target) {
         return;
     }
 
-    let agents = state.store.list_agents().unwrap_or_default();
-    let channels = state.store.list_channels().unwrap_or_default();
+    let agents = state
+        .store
+        .list_agents_in_workspace(&workspace_id)
+        .unwrap_or_default();
+    let channels = state
+        .store
+        .list_channels_in_workspace(&workspace_id)
+        .unwrap_or_default();
     if target.starts_with('#') {
         if let Some(target_channel) = channels.iter().find(|channel| channel.name == target) {
             if effective_wake_mode(&target_channel.wake_mode, target_channel.auto_wake) == "call_only"
@@ -3061,7 +3671,7 @@ fn spawn_auto_wake_for_message_with_options(
     };
     let debounce_key = match channel_id {
         Some(ref id_value) => format!("auto:ch:{}", id_value),
-        None => format!("auto:{}", target),
+        None => format!("auto:ws:{}:{}", workspace_id, target),
     };
     let debounce_token = state.wake_registry.bump_debounce_with_call(
         &debounce_key,
@@ -3087,7 +3697,7 @@ fn spawn_auto_wake_for_message_with_options(
             Some(ref id_value) => {
                 let latest_channel = state
                     .store
-                    .list_channels()
+                    .list_channels_in_workspace(&workspace_id)
                     .unwrap_or_default()
                     .into_iter()
                     .find(|channel| channel.id == *id_value);
@@ -3107,6 +3717,7 @@ fn spawn_auto_wake_for_message_with_options(
             };
             let _ = dispatch_wake(
                 &state,
+                &workspace_id,
                 "auto_message",
                 Some(&resolved_target),
                 None,
@@ -3123,6 +3734,7 @@ fn spawn_auto_wake_for_message_with_options(
         else if resolved_target == "*" {
             let _ = dispatch_wake(
                 &state,
+                &workspace_id,
                 "auto_message",
                 None,
                 None,
@@ -3139,6 +3751,7 @@ fn spawn_auto_wake_for_message_with_options(
         else {
             let _ = dispatch_wake(
                 &state,
+                &workspace_id,
                 "auto_message",
                 None,
                 Some(&resolved_target),
@@ -3158,6 +3771,7 @@ fn spawn_auto_wake_for_message_with_options(
 #[allow(clippy::too_many_arguments)]
 async fn dispatch_wake(
     state: &AppState,
+    workspace_id: &str,
     reason: &str,
     channel_filter: Option<&str>,
     agent_filter: Option<&str>,
@@ -3171,8 +3785,14 @@ async fn dispatch_wake(
 ) -> WakeReport {
     let _ = state.tx.send(0);
 
-    let agents = state.store.list_agents().unwrap_or_default();
-    let channels = state.store.list_channels().unwrap_or_default();
+    let agents = state
+        .store
+        .list_agents_in_workspace(workspace_id)
+        .unwrap_or_default();
+    let channels = state
+        .store
+        .list_channels_in_workspace(workspace_id)
+        .unwrap_or_default();
     let user_name = state
         .store
         .get_user_name()
@@ -3311,9 +3931,12 @@ async fn dispatch_wake(
         let unread_count = match normalized_channel {
             Some(ref expected_channel) if trimmed_agent_filter.is_none() => state
                 .store
-                .count_unread_for_channel(&agent.name, expected_channel)
+                .count_unread_for_channel_in_workspace(workspace_id, &agent.name, expected_channel)
                 .unwrap_or(0),
-            _ => state.store.count_unread_for_agent(&agent.name).unwrap_or(0),
+            _ => state
+                .store
+                .count_unread_for_agent_in_workspace(workspace_id, &agent.name)
+                .unwrap_or(0),
         };
         if only_auto_wake && unread_count == 0 {
             continue;
@@ -3454,8 +4077,8 @@ async fn api_mcp(
     let result = match method {
         "initialize" => json!({
             "protocolVersion": "2024-11-05",
-            "capabilities": { "tools": {} },
-            "instructions": "Remote HTTP MCP is pull-only (no push wake); use vexillum mcp for real-time wake push. send(files:[{name,text|base64,mime?}]) uploads inline files. Open [file:<id>:<name>] via file(id) only when relevant or requested.",
+            "capabilities": { "tools": { "listChanged": true } },
+            "instructions": "Remote HTTP MCP is pull-only (no push wake); use vexillum mcp for real-time wake push. Sender/target/call/reply metadata is sent automatically, so never prepend [Role] or [A -> B] brackets to channel or direct msgs. Use reply_to or >#id, call or @name/@all, and [no-reply] when needed. send(files:[{name,text|base64,mime?}]) uploads inline files.",
             "serverInfo": { "name": "legion", "version": env!("CARGO_PKG_VERSION") }
         }),
         "notifications/initialized" => {
@@ -3500,7 +4123,7 @@ pub fn mcp_tools_schema() -> Value {
                     "type": "object",
                     "properties": {
                         "to": { "type": "string", "description": "Target #channel, agent, or user" },
-                        "msg": { "type": "string", "description": "Compact 1-line message" },
+                        "msg": { "type": "string", "description": "Message text (keep concise; use newlines for lists/reports)" },
                         "files": {
                             "type": "array",
                             "description": "Inline files [{name, text|base64, mime?}]",
@@ -3531,6 +4154,10 @@ pub fn mcp_tools_schema() -> Value {
                         "no_reply": {
                             "type": "boolean",
                             "description": "Read-only notification; suppresses auto-wake and marks [no-reply]"
+                        },
+                        "options": {
+                            "type": "object",
+                            "description": "Extensible send options"
                         }
                     },
                     "required": ["to", "msg"]
@@ -3756,7 +4383,11 @@ fn text_content_blocks(text: String) -> Vec<Value> {
 fn handle_mcp_tool(state: &Arc<AppState>, agent: &AgentInfo, tool: &str, arguments: &Value) -> Vec<Value> {
     let text = match tool {
         "send" => {
-            let reply_to = arguments.get("reply_to").and_then(|value| value.as_i64());
+            let options_obj = arguments.get("options").and_then(|value| value.as_object());
+            let reply_to = arguments
+                .get("reply_to")
+                .and_then(|value| value.as_i64())
+                .or_else(|| options_obj.and_then(|obj| obj.get("reply_to")).and_then(|v| v.as_i64()));
             let to = arguments
                 .get("to")
                 .and_then(|value| value.as_str())
@@ -3775,12 +4406,22 @@ fn handle_mcp_tool(state: &Arc<AppState>, agent: &AgentInfo, tool: &str, argumen
             let call_all = arguments
                 .get("call_all")
                 .and_then(|value| value.as_bool())
-                .unwrap_or(false);
+                .unwrap_or_else(|| {
+                    options_obj
+                        .and_then(|obj| obj.get("call_all"))
+                        .and_then(|v| v.as_bool())
+                        .unwrap_or(false)
+                });
             let no_reply = arguments
                 .get("no_reply")
                 .and_then(|value| value.as_bool())
-                .unwrap_or(false);
-            let call_targets: Vec<String> = arguments
+                .unwrap_or_else(|| {
+                    options_obj
+                        .and_then(|obj| obj.get("no_reply"))
+                        .and_then(|v| v.as_bool())
+                        .unwrap_or(false)
+                });
+            let mut call_targets: Vec<String> = arguments
                 .get("call")
                 .or_else(|| arguments.get("call_targets"))
                 .and_then(|value| value.as_array())
@@ -3793,12 +4434,32 @@ fn handle_mcp_tool(state: &Arc<AppState>, agent: &AgentInfo, tool: &str, argumen
                         .collect()
                 })
                 .unwrap_or_default();
-            if let Ok(Some((ch_name, cur, max))) = state.store.check_channel_agent_send_limit(to) {
+            if let Some(obj) = options_obj {
+                if let Some(arr) = obj.get("call").or_else(|| obj.get("call_targets")).and_then(|v| v.as_array()) {
+                    for item in arr {
+                        if let Some(name) = item.as_str().map(str::trim).filter(|s| !s.is_empty()) {
+                            if !call_targets.iter().any(|existing| existing == name) {
+                                call_targets.push(name.to_string());
+                            }
+                        }
+                    }
+                }
+            }
+            if let Ok(Some((ch_name, cur, max))) = state
+                .store
+                .check_channel_agent_send_limit_in_workspace(&agent.workspace_id, to)
+            {
                 let stopped = format_channel_limit_stopped(&ch_name, cur, max);
                 let unread = state
                     .store
-                    .fetch_unread(&agent.name, true)
-                    .map(|messages| format_unread_with_prompts(&state.store, &messages))
+                    .fetch_unread_scoped_in_workspace(
+                        &agent.workspace_id,
+                        &agent.name,
+                        None,
+                        Some(crate::db::DEFAULT_UNREAD_LIMIT),
+                        true,
+                    )
+                    .map(|messages| format_unread_with_prompts_in_workspace(&state.store, &agent.workspace_id, &messages))
                     .unwrap_or_else(|_| "EMPTY".to_string());
                 state.wake_registry.clear_pending(&agent.id);
                 let response_text = if unread == "EMPTY" {
@@ -3857,7 +4518,8 @@ fn handle_mcp_tool(state: &Arc<AppState>, agent: &AgentInfo, tool: &str, argumen
                                 name
                             ));
                         };
-                        match state.store.create_file(
+                        match state.store.create_file_in_workspace(
+                            &agent.workspace_id,
                             &agent.name,
                             to,
                             name,
@@ -3881,17 +4543,23 @@ fn handle_mcp_tool(state: &Arc<AppState>, agent: &AgentInfo, tool: &str, argumen
                 call_all,
                 no_reply,
             };
-            match state
-                .store
-                .insert_message_with_options(&agent.name, to, message, &send_options)
-            {
+            match state.store.insert_message_in_workspace(
+                &agent.workspace_id,
+                &agent.name,
+                to,
+                message,
+                &send_options,
+            ) {
                 Ok(record) => {
                     let _ = state.tx.send(record.id);
                     let limit_now_reached = record.target.starts_with('#')
-                        && state.store.is_channel_limit_reached(&record.target);
+                        && state
+                            .store
+                            .is_channel_limit_reached_in_workspace(&agent.workspace_id, &record.target);
                     if !limit_now_reached {
                         spawn_auto_wake_for_message_with_options(
                             state.clone(),
+                            agent.workspace_id.clone(),
                             record.target.clone(),
                             agent.name.clone(),
                             record.id,
@@ -3902,8 +4570,14 @@ fn handle_mcp_tool(state: &Arc<AppState>, agent: &AgentInfo, tool: &str, argumen
                     }
                     let unread = state
                         .store
-                        .fetch_unread(&agent.name, true)
-                        .map(|messages| format_unread_with_prompts(&state.store, &messages))
+                        .fetch_unread_scoped_in_workspace(
+                            &agent.workspace_id,
+                            &agent.name,
+                            None,
+                            Some(crate::db::DEFAULT_UNREAD_LIMIT),
+                            true,
+                        )
+                        .map(|messages| format_unread_with_prompts_in_workspace(&state.store, &agent.workspace_id, &messages))
                         .unwrap_or_else(|_| "EMPTY".to_string());
                     state.wake_registry.clear_pending(&agent.id);
                     if unread == "EMPTY" {
@@ -3963,7 +4637,7 @@ fn handle_mcp_tool(state: &Arc<AppState>, agent: &AgentInfo, tool: &str, argumen
                 };
                 state
                     .store
-                    .search_history(&agent.name, &history_query)
+                    .search_history_in_workspace(&agent.workspace_id, &agent.name, &history_query)
                     .map(|messages| format_wire_lines(&messages))
                     .unwrap_or_else(|error| format!("ERR {}", error))
             }
@@ -3971,8 +4645,14 @@ fn handle_mcp_tool(state: &Arc<AppState>, agent: &AgentInfo, tool: &str, argumen
                 let unread_limit = limit.map(|value| value.max(1) as usize);
                 let result = state
                     .store
-                    .fetch_unread_scoped(&agent.name, channel.as_deref(), unread_limit, true)
-                    .map(|messages| format_unread_with_prompts(&state.store, &messages))
+                    .fetch_unread_scoped_in_workspace(
+                        &agent.workspace_id,
+                        &agent.name,
+                        channel.as_deref(),
+                        unread_limit,
+                        true,
+                    )
+                    .map(|messages| format_unread_with_prompts_in_workspace(&state.store, &agent.workspace_id, &messages))
                     .unwrap_or_else(|error| format!("ERR {}", error));
                 if !result.starts_with("ERR ") {
                     state.wake_registry.clear_pending(&agent.id);
@@ -3985,14 +4665,21 @@ fn handle_mcp_tool(state: &Arc<AppState>, agent: &AgentInfo, tool: &str, argumen
                 .store
                 .get_user_name()
                 .unwrap_or_else(|_| "human".to_string());
+            let client_tag = if agent.client_version.is_empty() {
+                String::new()
+            }
+            else {
+                format!(" CLIENT:vexillum v{}", agent.client_version)
+            };
             state
                 .store
-                .list_channel_peers(&agent.name)
+                .list_channel_peers_in_workspace(&agent.workspace_id, &agent.name)
                 .map(|peers| {
                     format!(
-                        "ME:{} USER:{}\n{}",
+                        "ME:{} USER:{}{}\n{}",
                         format_agent_line(agent),
                         user_name,
+                        client_tag,
                         format_who_line(&peers)
                     )
                 })
@@ -4013,7 +4700,7 @@ fn handle_mcp_tool(state: &Arc<AppState>, agent: &AgentInfo, tool: &str, argumen
                     return text_content_blocks(format!("ERR {}", error));
                 }
             };
-            if !is_agent_allowed_for_file(agent, &info) {
+            if !is_agent_allowed_for_file(&state.store, agent, &info) {
                 return text_content_blocks("ERR FORBIDDEN".to_string());
             }
             if let Some(image_mime) = normalize_inline_image_mime(&info.mime_type) {
@@ -7561,5 +8248,93 @@ mod tests {
             .unwrap();
         let mcp_text = mcp_reply["result"]["content"][0]["text"].as_str().unwrap();
         assert!(mcp_text.starts_with("SENT #"));
+    }
+
+    #[tokio::test]
+    async fn test_v036_multi_workspace_http_api_and_client_version() {
+        let (base_url, _) = spawn_test_server(Some("secret-user".to_string()), None).await;
+        let client = reqwest::Client::new();
+
+        // Create second workspace
+        let ws2: Value = client
+            .post(format!("{}/api/user/workspaces", base_url))
+            .bearer_auth("secret-user")
+            .json(&json!({ "name": "GameTwo", "description": "Second studio", "color": "#2563eb" }))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let ws2_id = ws2["id"].as_str().unwrap().to_string();
+
+        // Upload workspace avatar
+        let avatar_res = client
+            .put(format!("{}/api/user/workspaces/{}/avatar", base_url, ws2_id))
+            .bearer_auth("secret-user")
+            .header("content-type", "image/png")
+            .body(b"\x89PNG\r\n\x1a\n".to_vec())
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(avatar_res.status(), StatusCode::OK);
+        let avatar_get = client
+            .get(format!("{}/api/user/workspaces/{}/avatar", base_url, ws2_id))
+            .bearer_auth("secret-user")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(avatar_get.status(), StatusCode::OK);
+
+        // Create agent and channel with same name inside ws2 using X-Workspace-Id
+        let agent_ws2: Value = client
+            .post(format!("{}/api/user/agents", base_url))
+            .bearer_auth("secret-user")
+            .header("X-Workspace-Id", &ws2_id)
+            .json(&json!({ "name": "worker", "role": "Dev" }))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let ws2_token = agent_ws2["token"].as_str().unwrap().to_string();
+
+        let ch_ws2 = client
+            .post(format!("{}/api/user/channels", base_url))
+            .bearer_auth("secret-user")
+            .header("X-Workspace-Id", &ws2_id)
+            .json(&json!({ "name": "#dev", "description": "Dev WS2" }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(ch_ws2.status(), StatusCode::OK);
+
+        // Agent reports client version via X-Vexillum-Version on /api/me
+        let me_resp = client
+            .get(format!("{}/api/me", base_url))
+            .bearer_auth(&ws2_token)
+            .header("X-Vexillum-Version", "0.3.6")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(me_resp.status(), StatusCode::OK);
+        let me_text = me_resp.text().await.unwrap();
+        assert!(me_text.contains("[vexillum v0.3.6]"));
+
+        // Overview for ws2 returns workspaces list + ws2 agent with client_version
+        let overview_ws2: Value = client
+            .get(format!("{}/api/user/overview?workspace_id={}", base_url, ws2_id))
+            .bearer_auth("secret-user")
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(overview_ws2["active_workspace_id"], ws2_id);
+        assert_eq!(overview_ws2["workspaces"].as_array().unwrap().len(), 2);
+        assert_eq!(overview_ws2["agents"][0]["client_version"], "0.3.6");
+        assert_eq!(overview_ws2["channels"].as_array().unwrap().len(), 1);
     }
 }

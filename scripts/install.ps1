@@ -77,6 +77,15 @@ if ($Uninstall) {
     if (Test-Path $migratorExePath) {
         Remove-Item -Force $migratorExePath
     }
+    foreach ($aliasName in @("vx.cmd", "vex.cmd", "vexil.cmd")) {
+        $aliasPath = Join-Path $BinDir $aliasName
+        if (Test-Path $aliasPath) {
+            $aliasBody = Get-Content -Path $aliasPath -Raw -ErrorAction SilentlyContinue
+            if ($null -ne $aliasBody -and $aliasBody -match "vexillum") {
+                Remove-Item -Force $aliasPath
+            }
+        }
+    }
     Write-InstallerInfo ("Removed binaries from " + $BinDir + ". Data directory preserved: " + $DataDir)
     exit 0
 }
@@ -173,6 +182,19 @@ try {
     }
     if ($installClient) {
         Install-VerifiedBinary -AssetName "vexillum-windows-x64.exe" -BinaryFilename "vexillum.exe"
+        $aliasBody = "@echo off`r`n`"%~dp0vexillum.exe`" %*`r`n"
+        foreach ($aliasName in @("vx.cmd", "vex.cmd", "vexil.cmd")) {
+            $aliasPath = Join-Path $BinDir $aliasName
+            if (Test-Path $aliasPath) {
+                $existingBody = Get-Content -Path $aliasPath -Raw -ErrorAction SilentlyContinue
+                if ($null -eq $existingBody -or $existingBody -notmatch "vexillum") {
+                    Write-InstallerInfo ("Skipped CLI alias " + $aliasPath + " (existing file preserved)")
+                    continue
+                }
+            }
+            Set-Content -Path $aliasPath -Value $aliasBody -Encoding Ascii -NoNewline
+            Write-InstallerInfo ("Created CLI alias " + $aliasPath + " -> vexillum.exe")
+        }
     }
 
     $currentUserPath = [Environment]::GetEnvironmentVariable("Path", "User")

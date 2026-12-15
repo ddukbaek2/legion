@@ -226,6 +226,15 @@ pub async fn run_self_update(
         .ok_or("missing tag_name in latest GitHub release")?;
 
     if !is_newer_version(current_version, latest_tag) {
+        if binary_prefix == "vexillum" {
+            if let Ok(current_exe_path) = std::env::current_exe() {
+                if let Ok(created) = ensure_cli_aliases(&current_exe_path) {
+                    if !created.is_empty() {
+                        println!("Ensured CLI aliases: {}", created.join(", "));
+                    }
+                }
+            }
+        }
         println!("Already up to date (v{}, latest: {})", current_version, latest_tag);
         return Ok(());
     }
@@ -308,7 +317,65 @@ pub async fn run_self_update(
     install_staged_binary(&staged_path, &current_exe_path)?;
 
     println!("Updated {} to {} (v{} -> {}).", file_name, latest_tag, current_version, latest_tag);
+    if binary_prefix == "vexillum" {
+        if let Ok(created) = ensure_cli_aliases(&current_exe_path) {
+            if !created.is_empty() {
+                println!("Ensured CLI aliases: {}", created.join(", "));
+            }
+        }
+    }
     Ok(())
+}
+
+const CLI_ALIAS_NAMES: &[&str] = &["vx", "vex", "vexil"];
+
+/// Creates short CLI aliases (`vx`, `vex`, `vexil`) next to the installed `vexillum` binary
+/// without overwriting any unrelated regular file that happens to share one of those names.
+pub fn ensure_cli_aliases(
+    vexillum_exe_path: &std::path::Path,
+) -> Result<Vec<String>, Box<dyn std::error::Error>> {
+    let parent_directory = vexillum_exe_path
+        .parent()
+        .ok_or("cannot resolve executable directory")?;
+    let target_file_name = vexillum_exe_path
+        .file_name()
+        .and_then(|value| value.to_str())
+        .unwrap_or(if cfg!(windows) { "vexillum.exe" } else { "vexillum" });
+    let mut created_aliases = Vec::new();
+
+    #[cfg(unix)]
+    {
+        for alias_name in CLI_ALIAS_NAMES {
+            let alias_path = parent_directory.join(alias_name);
+            if let Ok(metadata) = fs::symlink_metadata(&alias_path) {
+                if !metadata.file_type().is_symlink() {
+                    continue;
+                }
+                let _ = fs::remove_file(&alias_path);
+            }
+            std::os::unix::fs::symlink(target_file_name, &alias_path)?;
+            created_aliases.push((*alias_name).to_string());
+        }
+    }
+
+    #[cfg(windows)]
+    {
+        let wrapper_body = format!("@echo off\r\n\"%~dp0{}\" %*\r\n", target_file_name);
+        for alias_name in CLI_ALIAS_NAMES {
+            let cmd_name = format!("{}.cmd", alias_name);
+            let alias_path = parent_directory.join(&cmd_name);
+            if alias_path.exists() {
+                let existing = fs::read_to_string(&alias_path).unwrap_or_default();
+                if !existing.contains("vexillum") {
+                    continue;
+                }
+            }
+            fs::write(&alias_path, wrapper_body.as_bytes())?;
+            created_aliases.push(cmd_name);
+        }
+    }
+
+    Ok(created_aliases)
 }
 
 fn install_staged_binary(
@@ -394,5 +461,38 @@ mod tests {
         assert_eq!(parse_semver("v0.2.0"), Some((0, 2, 0)));
         assert!(is_newer_version("0.1.0", "v0.2.0"));
         assert!(!is_newer_version("0.2.0", "v0.2.0"));
+    }
+
+    #[test]
+    fn test_ensure_cli_aliases_preserves_unrelated_files() {
+        let test_dir = std::env::temp_dir().join(format!(
+            "vexillum_alias_test_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|duration| duration.as_nanos())
+                .unwrap_or(0)
+        ));
+        fs::create_dir_all(&test_dir).unwrap();
+        let target_name = if cfg!(windows) { "vexillum.exe" } else { "vexillum" };
+        let exe_path = test_dir.join(target_name);
+        fs::write(&exe_path, b"dummy").unwrap();
+
+        let existing_vx_name = if cfg!(windows) { "vx.cmd" } else { "vx" };
+        let unrelated_vx_path = test_dir.join(existing_vx_name);
+        fs::write(&unrelated_vx_path, b"unrelated-tool").unwrap();
+
+        let created = ensure_cli_aliases(&exe_path).unwrap();
+        assert!(!created.iter().any(|name| name == existing_vx_name));
+        assert_eq!(fs::read(&unrelated_vx_path).unwrap(), b"unrelated-tool");
+
+        let expected_vex_name = if cfg!(windows) { "vex.cmd" } else { "vex" };
+        let expected_vexil_name = if cfg!(windows) { "vexil.cmd" } else { "vexil" };
+        assert!(created.iter().any(|name| name == expected_vex_name));
+        assert!(created.iter().any(|name| name == expected_vexil_name));
+        assert!(test_dir.join(expected_vex_name).exists());
+        assert!(test_dir.join(expected_vexil_name).exists());
+
+        let _ = fs::remove_dir_all(&test_dir);
     }
 }
