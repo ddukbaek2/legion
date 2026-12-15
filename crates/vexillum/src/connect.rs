@@ -1073,4 +1073,18 @@ mod tests {
 
         let _ = fs::remove_dir_all(&workspace);
     }
+
+    #[test]
+    fn test_sanitize_profile_name_supports_korean_slug() {
+        assert_eq!(
+            sanitize_profile_name("찾았다-개발-윈도우").unwrap(),
+            "찾았다-개발-윈도우"
+        );
+        assert_eq!(
+            sanitize_profile_name("지하_의체공방-1").unwrap(),
+            "지하_의체공방-1"
+        );
+        assert!(sanitize_profile_name("찾았다 개발").is_err());
+        assert!(sanitize_profile_name("..").is_err());
+    }
 }

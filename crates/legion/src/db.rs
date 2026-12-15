@@ -410,6 +410,10 @@ impl Store {
         Self::open_encrypted_with_segment_bytes(data_dir, key_path, DEFAULT_SEGMENT_MAX_BYTES)
     }
 
+    fn is_supported_gen7_schema_version(version: &str) -> bool {
+        matches!(version.trim(), "0.3.6" | CURRENT_SCHEMA_VERSION)
+    }
+
     #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn open_encrypted_with_segment_bytes(
         data_dir: &str,
@@ -455,7 +459,14 @@ impl Store {
                 connection.deserialize(DatabaseName::Main, owned_data, false)?;
             }
             connection.execute_batch("PRAGMA foreign_keys = ON;")?;
-            Self::verify_existing_schema(&connection, &data_path)?;
+            let needs_version_stamp = Self::verify_existing_schema(&connection, &data_path)?;
+            if needs_version_stamp {
+                connection.execute(
+                    "INSERT OR REPLACE INTO settings (key, value) VALUES ('schema_version', ?1)",
+                    params![CURRENT_SCHEMA_VERSION],
+                )?;
+                save_locked(&connection, &persistence)?;
+            }
         }
         else {
             connection.execute_batch("PRAGMA foreign_keys = ON;")?;
@@ -475,7 +486,7 @@ impl Store {
         })
     }
 
-    fn verify_existing_schema(connection: &Connection, data_path: &Path) -> StoreResult<()> {
+    fn verify_existing_schema(connection: &Connection, data_path: &Path) -> StoreResult<bool> {
         let has_settings: bool = connection
             .query_row(
                 "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'settings'",
@@ -497,7 +508,12 @@ impl Store {
             None
         };
 
-        let columns_present = if found_version.as_deref() == Some(CURRENT_SCHEMA_VERSION) {
+        let is_supported_version = found_version
+            .as_deref()
+            .map(Self::is_supported_gen7_schema_version)
+            .unwrap_or(false);
+
+        let columns_present = if is_supported_version {
             let has_workspaces_table: bool = connection
                 .query_row(
                     "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'workspaces'",
@@ -561,7 +577,7 @@ impl Store {
             )));
         }
 
-        Ok(())
+        Ok(found_version.as_deref() != Some(CURRENT_SCHEMA_VERSION))
     }
 
     fn ensure_schema(connection: &Connection) -> rusqlite::Result<()> {
@@ -7774,5 +7790,44 @@ pub(crate) mod tests {
         store.record_agent_client_version(&agent.id, "0.3.6").unwrap();
         let reloaded = store.get_agent_by_name("ver_agent").unwrap();
         assert_eq!(reloaded.client_version, "0.3.6");
+    }
+
+    #[test]
+    fn test_v037_accepts_v036_gen7_schema_without_remigration() {
+        let data_dir = format!(
+            "{}/legion_v037_compat_{}",
+            std::env::temp_dir().to_string_lossy(),
+            std::process::id()
+        );
+        let _ = fs::remove_dir_all(&data_dir);
+        {
+            let store = Store::open_encrypted(&data_dir, None).unwrap();
+            store.create_agent("compat_agent", "QA").unwrap();
+            let conn = store.connection.lock().unwrap();
+            conn.execute(
+                "INSERT OR REPLACE INTO settings (key, value) VALUES ('schema_version', '0.3.6')",
+                [],
+            )
+            .unwrap();
+            if let Some(persistence) = &store.persistence {
+                save_locked(&conn, persistence).unwrap();
+            }
+        }
+
+        let reopened = Store::open_encrypted(&data_dir, None).unwrap();
+        assert_eq!(reopened.get_agent_by_name("compat_agent").unwrap().role, "QA");
+        let stamped: String = reopened
+            .connection
+            .lock()
+            .unwrap()
+            .query_row(
+                "SELECT value FROM settings WHERE key = 'schema_version'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(stamped, CURRENT_SCHEMA_VERSION);
+        drop(reopened);
+        let _ = fs::remove_dir_all(&data_dir);
     }
 }

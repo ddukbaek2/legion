@@ -18,6 +18,9 @@ INSTALL_SERVER=1
 INSTALL_CLIENT=1
 ENABLE_SERVICE=0
 UNINSTALL_MODE=0
+ASSUME_YES=0
+DATA_DIR_EXPLICIT=0
+BIND_EXPLICIT=0
 
 print_usage() {
   cat <<'EOF'
@@ -35,6 +38,7 @@ Options:
   --bin-dir <dir>       Target directory for binaries (default: ~/.local/bin)
   --data-dir <dir>      Data directory for --service (default: ~/legion/data)
   --bind <addr:port>    Bind address for --service (default: 0.0.0.0:12910)
+  -y, --yes             Automatically accept prompts (including downgrade warning)
   --uninstall           Stop/remove service and delete binaries (preserves data dir)
   -h, --help            Show this help message
 EOF
@@ -78,12 +82,18 @@ while [ $# -gt 0 ]; do
     --data-dir)
       [ $# -ge 2 ] || fail_exit "--data-dir requires an argument"
       DATA_DIR="$2"
+      DATA_DIR_EXPLICIT=1
       shift 2
       ;;
     --bind)
       [ $# -ge 2 ] || fail_exit "--bind requires an argument"
       BIND_ADDR="$2"
+      BIND_EXPLICIT=1
       shift 2
+      ;;
+    -y|--yes)
+      ASSUME_YES=1
+      shift
       ;;
     --uninstall)
       UNINSTALL_MODE=1
@@ -205,6 +215,110 @@ resolve_version() {
 
 TAG_NAME="$(resolve_version)"
 log_info "Target release: ${TAG_NAME} (${TARGET_SUFFIX})"
+
+semver_lt() {
+  awk -v left="$1" -v right="$2" '
+    BEGIN {
+      gsub(/^v/, "", left);
+      gsub(/^v/, "", right);
+      split(left, lv, /[^0-9]/);
+      split(right, rv, /[^0-9]/);
+      for (idx = 1; idx <= 3; idx++) {
+        lnum = lv[idx] + 0;
+        rnum = rv[idx] + 0;
+        if (lnum < rnum) { exit 0; }
+        if (lnum > rnum) { exit 1; }
+      }
+      exit 1;
+    }'
+}
+
+extract_plist_flag() {
+  plist_file="$1"
+  flag_name="$2"
+  tr '\r\n' '  ' < "${plist_file}" | sed -n "s|.*<string>${flag_name}</string>[[:space:]]*<string>\\([^<]*\\)</string>.*|\\1|p" | head -n 1
+}
+
+extract_systemd_flag() {
+  unit_file="$1"
+  flag_name="$2"
+  exec_line="$(grep -E '^ExecStart=' "${unit_file}" 2>/dev/null | head -n 1 || true)"
+  printf '%s\n' "${exec_line}" | awk -v flag="${flag_name}" '
+    {
+      for (i = 1; i <= NF; i++) {
+        if ($i == flag && (i + 1) <= NF) { print $(i + 1); exit }
+        if (index($i, flag "=") == 1) { print substr($i, length(flag) + 2); exit }
+      }
+    }'
+}
+
+TARGET_VER_PLAIN="${TAG_NAME#v}"
+IS_DOWNGRADE=0
+if [ "${INSTALL_SERVER}" -eq 1 ] && [ -x "${BIN_DIR}/legion" ]; then
+  INSTALLED_VER="$("${BIN_DIR}/legion" --version 2>/dev/null | awk '{print $2; exit}' || true)"
+  if [ -n "${INSTALLED_VER}" ] && semver_lt "${TARGET_VER_PLAIN}" "${INSTALLED_VER#v}"; then
+    IS_DOWNGRADE=1
+    log_info "=================================================="
+    log_info "[WARNING] Downgrading legion from v${INSTALLED_VER#v} -> ${TAG_NAME}"
+    log_info "[경고] 상위 버전(v${INSTALLED_VER#v})에서 하위 버전(${TAG_NAME})으로 다운그레이드하면"
+    log_info "상위 버전에서 추가된 DB 필드·테이블·멀티 워크스페이스 데이터가 손실되거나 축소될 수 있습니다."
+    log_info "진행 전 자동으로 .bak 백업 파일이 생성됩니다."
+    log_info "=================================================="
+    if [ "${ASSUME_YES}" -ne 1 ]; then
+      if [ -r /dev/tty ]; then
+        printf '[legion-install] Continue downgrade? [y/N]: ' >&2
+        read -r downgrade_reply < /dev/tty || downgrade_reply=""
+        case "${downgrade_reply}" in
+          y|Y|yes|YES)
+            ;;
+          *)
+            fail_exit "downgrade aborted by user"
+            ;;
+        esac
+      else
+        fail_exit "downgrade requires interactive confirmation or --yes"
+      fi
+    fi
+  fi
+fi
+
+if [ "${INSTALL_SERVER}" -eq 1 ]; then
+  if [ "${OS_NAME}" = "Darwin" ] && [ -f "${LAUNCHD_PLIST}" ]; then
+    ENABLE_SERVICE=1
+    detected_dir="$(extract_plist_flag "${LAUNCHD_PLIST}" "--data-dir" || true)"
+    if [ "${DATA_DIR_EXPLICIT}" -eq 0 ] && [ -n "${detected_dir}" ]; then
+      DATA_DIR="${detected_dir}"
+    fi
+    detected_bind="$(extract_plist_flag "${LAUNCHD_PLIST}" "--bind" || true)"
+    if [ "${BIND_EXPLICIT}" -eq 0 ] && [ -n "${detected_bind}" ]; then
+      BIND_ADDR="${detected_bind}"
+    fi
+    uid_num="$(id -u)"
+    log_info "Stopping running launchd service (${LAUNCHD_LABEL}) for safe upgrade..."
+    launchctl bootout "gui/${uid_num}/${LAUNCHD_LABEL}" 2>/dev/null || launchctl unload -w "${LAUNCHD_PLIST}" 2>/dev/null || true
+    sleep 1
+  elif [ "${OS_NAME}" = "Linux" ] && [ -f "${SYSTEMD_UNIT_FILE}" ]; then
+    ENABLE_SERVICE=1
+    detected_dir="$(extract_systemd_flag "${SYSTEMD_UNIT_FILE}" "--data-dir" || true)"
+    if [ "${DATA_DIR_EXPLICIT}" -eq 0 ] && [ -n "${detected_dir}" ]; then
+      DATA_DIR="${detected_dir}"
+    fi
+    detected_bind="$(extract_systemd_flag "${SYSTEMD_UNIT_FILE}" "--bind" || true)"
+    if [ "${BIND_EXPLICIT}" -eq 0 ] && [ -n "${detected_bind}" ]; then
+      BIND_ADDR="${detected_bind}"
+    fi
+    if command -v systemctl >/dev/null 2>&1; then
+      log_info "Stopping running systemd user service (legion.service) for safe upgrade..."
+      systemctl --user stop legion.service 2>/dev/null || true
+      sleep 1
+    fi
+  fi
+
+  if [ "${IS_DOWNGRADE}" -eq 1 ] && [ -f "${DATA_DIR}/legion.db" ] && [ -x "${BIN_DIR}/recension" ]; then
+    log_info "Running pre-downgrade migration on ${DATA_DIR}..."
+    "${BIN_DIR}/recension" --data-dir "${DATA_DIR}" --target-version "${TARGET_VER_PLAIN}" --yes
+  fi
+fi
 
 TMP_DIR="$(mktemp -d)"
 cleanup_tmp() {
@@ -365,6 +479,11 @@ EOF
     fi
   fi
 }
+
+if [ "${INSTALL_SERVER}" -eq 1 ] && [ "${IS_DOWNGRADE}" -eq 0 ] && [ -f "${DATA_DIR}/legion.db" ]; then
+  log_info "Running database migration in ${DATA_DIR}..."
+  "${BIN_DIR}/recension" --data-dir "${DATA_DIR}"
+fi
 
 if [ "${ENABLE_SERVICE}" -eq 1 ]; then
   register_and_start_service

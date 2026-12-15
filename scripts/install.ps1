@@ -1,4 +1,4 @@
-[CmdletBinding()]
+﻿[CmdletBinding()]
 param(
     [switch]$ServerOnly,
     [switch]$ClientOnly,
@@ -7,6 +7,7 @@ param(
     [string]$BinDir = (Join-Path $env:LOCALAPPDATA "legion\bin"),
     [string]$DataDir = (Join-Path $env:USERPROFILE "legion\data"),
     [string]$Bind = "0.0.0.0:12910",
+    [switch]$Yes,
     [switch]$Uninstall,
     [switch]$Help
 )
@@ -14,6 +15,8 @@ param(
 $ErrorActionPreference = "Stop"
 $Repository = "ddukbaek2/legion"
 $ScheduledTaskName = "LegionServer"
+$explicitDataDir = $PSBoundParameters.ContainsKey("DataDir")
+$explicitBind = $PSBoundParameters.ContainsKey("Bind")
 
 function Show-Usage {
     $usageText = @"
@@ -31,6 +34,7 @@ Options:
   -BinDir <dir>    Binary install path (default: %LOCALAPPDATA%\legion\bin)
   -DataDir <dir>   Server data path for -Service (default: %USERPROFILE%\legion\data)
   -Bind <addr>     Bind address for -Service (default: 0.0.0.0:12910)
+  -Yes             Automatically confirm prompts (including downgrade warning)
   -Uninstall       Remove scheduled task and binaries (preserves DataDir)
   -Help            Show this help message
 "@
@@ -116,6 +120,67 @@ function Resolve-ReleaseTag {
 
 $resolvedTag = Resolve-ReleaseTag -RequestedVersion $Version
 Write-InstallerInfo ("Target release: " + $resolvedTag + " (windows-x64)")
+
+$targetVerPlain = $resolvedTag.TrimStart("v", "V")
+$isDowngrade = $false
+$existingLegionExe = Join-Path $BinDir "legion.exe"
+if ($installServer -and (Test-Path $existingLegionExe)) {
+    try {
+        $installedVersionRaw = (& $existingLegionExe --version 2>$null | Out-String).Trim()
+        if ($installedVersionRaw -match "(\d+\.\d+\.\d+)") {
+            $installedCore = $matches[1]
+            if ($targetVerPlain -match "^(\d+\.\d+\.\d+)" -and ([version]$matches[1] -lt [version]$installedCore)) {
+                $isDowngrade = $true
+                Write-InstallerInfo "=================================================="
+                Write-InstallerInfo ("[WARNING] Downgrading legion from v" + $installedCore + " -> " + $resolvedTag)
+                Write-InstallerInfo ("[경고] 상위 버전(v" + $installedCore + ")에서 하위 버전(" + $resolvedTag + ")으로 다운그레이드하면")
+                Write-InstallerInfo "상위 버전에서 추가된 DB 필드·테이블·멀티 워크스페이스 데이터가 손실되거나 축소될 수 있습니다."
+                Write-InstallerInfo "진행 전 자동으로 .bak 백업 파일이 생성됩니다."
+                Write-InstallerInfo "=================================================="
+                if (-not $Yes) {
+                    $reply = Read-Host "Continue downgrade? [y/N]"
+                    if ($reply -notin @("y", "Y", "yes", "YES")) {
+                        throw "Downgrade aborted by user."
+                    }
+                }
+            }
+        }
+    }
+    catch {
+        if ($_.Exception.Message -eq "Downgrade aborted by user.") {
+            throw
+        }
+    }
+}
+
+if ($installServer) {
+    $existingTask = Get-ScheduledTask -TaskName $ScheduledTaskName -ErrorAction SilentlyContinue
+    if ($null -ne $existingTask) {
+        $Service = $true
+        $existingTaskArgs = [string]$existingTask.Actions[0].Arguments
+        if (-not $explicitDataDir -and $existingTaskArgs -match '--data-dir\s+(?:"([^"]+)"|(\S+))') {
+            $DataDir = if ($matches[1]) { $matches[1] } else { $matches[2] }
+        }
+        if (-not $explicitBind -and $existingTaskArgs -match '--bind\s+(?:"([^"]+)"|(\S+))') {
+            $Bind = if ($matches[1]) { $matches[1] } else { $matches[2] }
+        }
+        Write-InstallerInfo ("Stopping existing scheduled task " + $ScheduledTaskName + " for safe upgrade...")
+        Stop-ScheduledTask -TaskName $ScheduledTaskName -ErrorAction SilentlyContinue
+    }
+    $runningLegion = Get-Process -Name "legion" -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $existingLegionExe }
+    if ($null -ne $runningLegion) {
+        $runningLegion | Stop-Process -Force -ErrorAction SilentlyContinue
+        Start-Sleep -Milliseconds 450
+    }
+    $existingRecensionExe = Join-Path $BinDir "recension.exe"
+    if ($isDowngrade -and (Test-Path (Join-Path $DataDir "legion.db")) -and (Test-Path $existingRecensionExe)) {
+        Write-InstallerInfo ("Running pre-downgrade migration in " + $DataDir + "...")
+        & $existingRecensionExe --data-dir $DataDir --target-version $targetVerPlain --yes
+        if ($LASTEXITCODE -ne 0) {
+            throw "recension pre-downgrade migration failed."
+        }
+    }
+}
 
 $tempDirectory = Join-Path $env:TEMP ("legion_install_" + [System.Guid]::NewGuid().ToString("N").Substring(0, 8))
 New-Item -ItemType Directory -Force -Path $tempDirectory | Out-Null
@@ -218,6 +283,14 @@ try {
             $env:Path = ($env:Path.TrimEnd(";") + ";" + $BinDir)
         }
         Write-InstallerInfo ("Added " + $BinDir + " to User PATH (restart open terminals to pick up PATH).")
+    }
+
+    if ($installServer -and (-not $isDowngrade) -and (Test-Path (Join-Path $DataDir "legion.db"))) {
+        Write-InstallerInfo ("Running database migration in " + $DataDir + "...")
+        & (Join-Path $BinDir "recension.exe") --data-dir $DataDir
+        if ($LASTEXITCODE -ne 0) {
+            throw "recension migration failed; service was not restarted."
+        }
     }
 
     if ($Service) {
