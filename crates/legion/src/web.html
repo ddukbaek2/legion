@@ -4417,18 +4417,40 @@ catch (ignoredError) {
     return 'vexillum --server-host ' + serverOrigin + ' --agent-token ' + token + ' connect ' + provider + profileFlag;
   }
 
-  function updateEditAgentConnectPreview(token) {
-    const nameValue = document.getElementById('editAgentName').value.trim();
-    const safeProfile = nameValue.replace(/[^a-zA-Z0-9_-]/g, '_');
-    const previewCommand = buildConnectCommand(activeWakeProvider, token, safeProfile);
-    document.getElementById('editAgentMcpCmdPreview').textContent = previewCommand;
-    document.getElementById('editAgentMcpCmdLabel').textContent = activeWakeProvider === 'http' ? 'HTTP MCP Endpoint' : 'CLI Command';
-    document.getElementById('editAgentRunCmdField').classList.toggle('hidden', activeWakeProvider !== 'claude');
-    if (activeWakeProvider === 'claude') {
-      const launchPath = '.legion/' + (safeProfile || 'agent') + '.mcp.json';
-      document.getElementById('editAgentClaudeRunCmdPreview').textContent = 'claude --mcp-config ' + launchPath + ' --strict-mcp-config --dangerously-load-development-channels server:legion';
+  function sanitizeProfileSlug(rawName) {
+    const trimmedName = (rawName || '').trim();
+    if (!trimmedName) {
+      return 'agent';
     }
-    document.getElementById('editAgentProviderHint').textContent = activeWakeProvider === 'http'
+    const normalizedHyphens = trimmedName
+      .replace(/\s+/g, '-')
+      .replace(/[^\p{L}\p{N}_-]/gu, '')
+      .replace(/-+/g, '-')
+      .replace(/^[-_]+|[-_]+$/g, '');
+    if (!normalizedHyphens) {
+      return 'agent';
+    }
+    return normalizedHyphens;
+  }
+
+  function updateEditAgentConnectPreview(token) {
+    const editAgentNameInput = document.getElementById('editAgentName');
+    const nameValue = editAgentNameInput.value.trim();
+    const safeProfile = sanitizeProfileSlug(nameValue);
+    const previewCommand = buildConnectCommand(activeWakeProvider, token, safeProfile);
+    const mcpCmdPreviewElement = document.getElementById('editAgentMcpCmdPreview');
+    mcpCmdPreviewElement.textContent = previewCommand;
+    const mcpCmdLabelElement = document.getElementById('editAgentMcpCmdLabel');
+    mcpCmdLabelElement.textContent = activeWakeProvider === 'http' ? 'HTTP MCP Endpoint' : 'CLI Command';
+    const runCmdFieldElement = document.getElementById('editAgentRunCmdField');
+    runCmdFieldElement.classList.toggle('hidden', activeWakeProvider !== 'claude');
+    if (activeWakeProvider === 'claude') {
+      const launchPath = '.legion/' + safeProfile + '.mcp.json';
+      const claudeRunCmdPreviewElement = document.getElementById('editAgentClaudeRunCmdPreview');
+      claudeRunCmdPreviewElement.textContent = 'claude --mcp-config ' + launchPath + ' --strict-mcp-config --dangerously-load-development-channels server:legion';
+    }
+    const providerHintElement = document.getElementById('editAgentProviderHint');
+    providerHintElement.textContent = activeWakeProvider === 'http'
       ? (currentLanguage === 'ko' ? '웹 AI 연결 전용 엔드포인트입니다.' : 'HTTP MCP endpoint for web AI clients.')
       : (currentLanguage === 'ko' ? '저장소 루트 폴더에서 실행하면 다중 프로필이 분리 저장됩니다.' : 'Run inside project root for isolated multi-agent profiles.');
   }
@@ -6757,6 +6779,12 @@ catch (ignoredError) {
         document.getElementById('providerTabs').querySelectorAll('.tab-btn').forEach((tabButton) => tabButton.classList.toggle('active', tabButton === button));
         updateEditAgentConnectPreview(document.getElementById('editAgentTokenPreview').textContent || '');
       });
+    });
+    const editAgentNameInputElement = document.getElementById('editAgentName');
+    editAgentNameInputElement.addEventListener('input', () => {
+      const editAgentTokenPreviewElement = document.getElementById('editAgentTokenPreview');
+      const tokenText = editAgentTokenPreviewElement.textContent || '';
+      updateEditAgentConnectPreview(tokenText);
     });
     document.getElementById('copyEditAgentTokenBtn').addEventListener('click', () => copyText(document.getElementById('editAgentTokenPreview').textContent, document.getElementById('copyEditAgentTokenBtn')));
     document.getElementById('copyEditAgentMcpCmdBtn').addEventListener('click', () => copyText(document.getElementById('editAgentMcpCmdPreview').textContent, document.getElementById('copyEditAgentMcpCmdBtn')));

@@ -22,7 +22,7 @@ const AES_GCM_TAG_LEN: usize = 16;
 const TARGET_SCHEMA_VERSION: &str = env!("CARGO_PKG_VERSION");
 const TARGET_GENERATION: u32 = 7;
 
-/// Explicit mapping from every released version up to `0.3.6` to its SQLite schema generation.
+/// Explicit mapping from every released version up to `0.3.7` to its SQLite schema generation.
 const VERSION_GENERATIONS: &[(&str, u32)] = &[
     ("0.0.1", 1),
     ("0.1.0", 2),
@@ -35,6 +35,7 @@ const VERSION_GENERATIONS: &[(&str, u32)] = &[
     ("0.3.4", 5),
     ("0.3.5", 6),
     ("0.3.6", 7),
+    ("0.3.7", 7),
 ];
 
 #[derive(Parser)]
@@ -55,6 +56,14 @@ struct MigratorCli {
     /// Inspect detected database generation and planned migration steps without modifying disk
     #[arg(long, default_value_t = false)]
     check: bool,
+
+    /// Override target schema version (supports explicit downgrades such as 0.3.5 or 0.3.4)
+    #[arg(long = "target-version")]
+    target_version: Option<String>,
+
+    /// Automatically accept the downgrade data-loss warning without interactive confirmation
+    #[arg(short = 'y', long = "yes", default_value_t = false)]
+    yes: bool,
 }
 
 #[derive(Debug)]
@@ -121,9 +130,11 @@ struct StoredMessage {
 struct MigrationReport {
     detected_generation: u32,
     detected_label: String,
+    target_generation: u32,
     target_version: String,
     backup_path: Option<PathBuf>,
     migrated: bool,
+    downgraded: bool,
 }
 
 fn parse_semver(raw: &str) -> Option<(u64, u64, u64)> {
@@ -314,7 +325,11 @@ fn has_gen7_columns(connection: &Connection) -> MigratorResult<bool> {
         && file_cols.contains("workspace_id"))
 }
 
-fn detect_generation(connection: &Connection) -> MigratorResult<(u32, String)> {
+fn detect_generation(
+    connection: &Connection,
+    target_version: &str,
+    target_gen: u32,
+) -> MigratorResult<(u32, String, Option<String>)> {
     if table_exists(connection, "settings")? {
         let schema_version: Option<String> = connection
             .query_row(
@@ -324,24 +339,32 @@ fn detect_generation(connection: &Connection) -> MigratorResult<(u32, String)> {
             )
             .ok();
         if let Some(version_str) = schema_version {
+            let trimmed_ver = version_str.trim().trim_start_matches(['v', 'V']).to_string();
             if let (Some(found_ver), Some(target_ver)) =
-                (parse_semver(&version_str), parse_semver(TARGET_SCHEMA_VERSION))
+                (parse_semver(&trimmed_ver), parse_semver(target_version))
             {
                 if found_ver > target_ver {
-                    return Err(MigratorError::Message(format!(
-                        "database schema v{} is newer than recension v{}; downgrade is not supported",
-                        version_str, TARGET_SCHEMA_VERSION
-                    )));
+                    let found_gen = generation_for_version(&trimmed_ver)
+                        .unwrap_or_else(|| {
+                            if table_exists(connection, "workspaces").unwrap_or(false) {
+                                TARGET_GENERATION + 1
+                            }
+                            else if has_gen7_columns(connection).unwrap_or(false) {
+                                TARGET_GENERATION
+                            }
+                            else {
+                                TARGET_GENERATION + 1
+                            }
+                        });
+                    return Ok((found_gen, format!("v{}", trimmed_ver), Some(trimmed_ver)));
                 }
             }
-            if let Some(mapped_gen) = generation_for_version(&version_str) {
-                if has_gen7_columns(connection)?
-                    && (mapped_gen == TARGET_GENERATION || version_str == TARGET_SCHEMA_VERSION)
-                {
-                    return Ok((TARGET_GENERATION, format!("v{}", version_str)));
+            if let Some(mapped_gen) = generation_for_version(&trimmed_ver) {
+                if mapped_gen >= TARGET_GENERATION && has_gen7_columns(connection)? {
+                    return Ok((TARGET_GENERATION, format!("v{}", trimmed_ver), Some(trimmed_ver)));
                 }
                 else if mapped_gen < TARGET_GENERATION {
-                    return Ok((mapped_gen, format!("v{}", version_str)));
+                    return Ok((mapped_gen, format!("v{}", trimmed_ver), Some(trimmed_ver)));
                 }
             }
         }
@@ -349,28 +372,29 @@ fn detect_generation(connection: &Connection) -> MigratorResult<(u32, String)> {
 
     if table_exists(connection, "agents")? {
         if has_gen7_columns(connection)? {
-            return Ok((TARGET_GENERATION, "v0.3.6 (untagged)".to_string()));
+            return Ok((TARGET_GENERATION, "v0.3.6..v0.3.7 (untagged)".to_string(), None));
         }
         if has_gen6_columns(connection)? {
-            return Ok((6, "v0.3.5 (untagged)".to_string()));
+            return Ok((6, "v0.3.5 (untagged)".to_string(), None));
         }
         if has_gen5_columns(connection)? {
-            return Ok((5, "v0.3.4 (untagged)".to_string()));
+            return Ok((5, "v0.3.4 (untagged)".to_string(), None));
         }
-        return Ok((4, "v0.3.0..v0.3.3".to_string()));
+        return Ok((4, "v0.3.0..v0.3.3".to_string(), None));
     }
 
     if table_exists(connection, "sessions")? {
         let session_cols = table_columns(connection, "sessions")?;
         if table_exists(connection, "attachments")? || session_cols.contains("uid") {
-            return Ok((3, "v0.2.0..v0.2.1".to_string()));
+            return Ok((3, "v0.2.0..v0.2.1".to_string(), None));
         }
         if table_exists(connection, "rooms")? {
-            return Ok((2, "v0.1.0".to_string()));
+            return Ok((2, "v0.1.0".to_string(), None));
         }
-        return Ok((1, "v0.0.1".to_string()));
+        return Ok((1, "v0.0.1".to_string(), None));
     }
 
+    let _ = target_gen;
     Err(MigratorError::Message(
         "unrecognized Legion SQLite schema (no known tables found)".to_string(),
     ))
@@ -1037,13 +1061,21 @@ fn migrate_gen6_to_gen7(connection: &Connection) -> MigratorResult<()> {
     connection.execute_batch(
         "CREATE TABLE IF NOT EXISTS workspaces (
              id TEXT PRIMARY KEY,
-             name TEXT NOT NULL,
+             name TEXT NOT NULL UNIQUE,
              description TEXT NOT NULL DEFAULT '',
+             color TEXT NOT NULL DEFAULT '',
              avatar_updated_at TEXT NOT NULL DEFAULT '',
              sort_order INTEGER NOT NULL DEFAULT 0,
              created_at TEXT NOT NULL DEFAULT ''
          );",
     )?;
+    let workspace_cols = table_columns(connection, "workspaces")?;
+    if !workspace_cols.contains("color") {
+        connection.execute(
+            "ALTER TABLE workspaces ADD COLUMN color TEXT NOT NULL DEFAULT ''",
+            [],
+        )?;
+    }
 
     let existing_ws_id: Option<String> = connection
         .query_row(
@@ -1078,8 +1110,8 @@ fn migrate_gen6_to_gen7(connection: &Connection) -> MigratorResult<()> {
             .unwrap_or_default();
         let now_iso = Utc::now().to_rfc3339();
         connection.execute(
-            "INSERT INTO workspaces (id, name, description, avatar_updated_at, sort_order, created_at)
-             VALUES (?1, ?2, ?3, '', 0, ?4)",
+            "INSERT INTO workspaces (id, name, description, color, avatar_updated_at, sort_order, created_at)
+             VALUES (?1, ?2, ?3, '', '', 0, ?4)",
             params![created_id, ws_name, ws_desc, now_iso],
         )?;
         created_id
@@ -1220,19 +1252,701 @@ fn migrate_gen6_to_gen7(connection: &Connection) -> MigratorResult<()> {
     Ok(())
 }
 
+fn select_intersecting_columns(
+    existing_cols: &HashSet<String>,
+    target_columns: &[(&str, &str)],
+) -> (String, String) {
+    let mut column_names = Vec::new();
+    let mut select_exprs = Vec::new();
+    for (col_name, fallback_expr) in target_columns {
+        column_names.push(*col_name);
+        if existing_cols.contains(*col_name) {
+            select_exprs.push((*col_name).to_string());
+        }
+        else {
+            select_exprs.push(format!("{} AS {}", fallback_expr, col_name));
+        }
+    }
+    (column_names.join(", "), select_exprs.join(", "))
+}
+
+fn downgrade_future_to_gen7(connection: &Connection, target_version: &str) -> MigratorResult<()> {
+    let known_tables: HashSet<&'static str> = HashSet::from([
+        "workspaces",
+        "agents",
+        "channels",
+        "channel_members",
+        "files",
+        "settings",
+    ]);
+
+    let mut extra_tables = Vec::new();
+    {
+        let mut stmt = connection.prepare(
+            "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'",
+        )?;
+        let rows = stmt.query_map([], |row| row.get::<_, String>(0))?;
+        for row in rows {
+            let table_name = row?;
+            if !known_tables.contains(table_name.as_str()) {
+                extra_tables.push(table_name);
+            }
+        }
+    }
+    for extra in extra_tables {
+        connection.execute(&format!("DROP TABLE IF EXISTS \"{}\"", extra), [])?;
+    }
+
+    if table_exists(connection, "workspaces")? {
+        let cols = table_columns(connection, "workspaces")?;
+        let (col_list, sel_list) = select_intersecting_columns(
+            &cols,
+            &[
+                ("id", "''"),
+                ("name", "'Legion'"),
+                ("description", "''"),
+                ("color", "''"),
+                ("avatar_updated_at", "''"),
+                ("sort_order", "0"),
+                ("created_at", "''"),
+            ],
+        );
+        connection.execute_batch(
+            "CREATE TABLE workspaces_v7_compat (
+                 id TEXT PRIMARY KEY,
+                 name TEXT NOT NULL UNIQUE,
+                 description TEXT NOT NULL DEFAULT '',
+                 color TEXT NOT NULL DEFAULT '',
+                 avatar_updated_at TEXT NOT NULL DEFAULT '',
+                 sort_order INTEGER NOT NULL DEFAULT 0,
+                 created_at TEXT NOT NULL DEFAULT ''
+             );",
+        )?;
+        connection.execute(
+            &format!(
+                "INSERT INTO workspaces_v7_compat ({}) SELECT {} FROM workspaces",
+                col_list, sel_list
+            ),
+            [],
+        )?;
+        connection.execute_batch(
+            "DROP TABLE workspaces;
+             ALTER TABLE workspaces_v7_compat RENAME TO workspaces;",
+        )?;
+    }
+
+    if table_exists(connection, "agents")? {
+        let cols = table_columns(connection, "agents")?;
+        let (col_list, sel_list) = select_intersecting_columns(
+            &cols,
+            &[
+                ("id", "''"),
+                ("workspace_id", "''"),
+                ("name", "''"),
+                ("token", "''"),
+                ("role", "''"),
+                ("description", "''"),
+                ("ai_type", "''"),
+                ("provider", "''"),
+                ("model", "''"),
+                ("effort", "''"),
+                ("device_info", "''"),
+                ("client_version", "''"),
+                ("memo", "''"),
+                ("avatar_updated_at", "''"),
+                ("is_active", "1"),
+                ("color", "''"),
+                ("scope", "'shared'"),
+                ("created_at", "''"),
+                ("sent_count", "0"),
+                ("last_recv_at", "''"),
+                ("last_read_id", "0"),
+                ("last_seen", "''"),
+                ("wake_url", "''"),
+                ("auto_wake", "0"),
+            ],
+        );
+        connection.execute_batch(
+            "CREATE TABLE agents_v7_compat (
+                 id TEXT PRIMARY KEY,
+                 workspace_id TEXT NOT NULL DEFAULT '',
+                 name TEXT NOT NULL,
+                 token TEXT NOT NULL UNIQUE,
+                 role TEXT NOT NULL DEFAULT '',
+                 description TEXT NOT NULL DEFAULT '',
+                 ai_type TEXT NOT NULL DEFAULT '',
+                 provider TEXT NOT NULL DEFAULT '',
+                 model TEXT NOT NULL DEFAULT '',
+                 effort TEXT NOT NULL DEFAULT '',
+                 device_info TEXT NOT NULL DEFAULT '',
+                 client_version TEXT NOT NULL DEFAULT '',
+                 memo TEXT NOT NULL DEFAULT '',
+                 avatar_updated_at TEXT NOT NULL DEFAULT '',
+                 is_active INTEGER NOT NULL DEFAULT 1,
+                 color TEXT NOT NULL DEFAULT '',
+                 scope TEXT NOT NULL DEFAULT 'shared',
+                 created_at TEXT NOT NULL DEFAULT '',
+                 sent_count INTEGER NOT NULL DEFAULT 0,
+                 last_recv_at TEXT NOT NULL DEFAULT '',
+                 last_read_id INTEGER NOT NULL DEFAULT 0,
+                 last_seen TEXT NOT NULL,
+                 wake_url TEXT NOT NULL DEFAULT '',
+                 auto_wake INTEGER NOT NULL DEFAULT 0,
+                 UNIQUE(workspace_id, name)
+             );",
+        )?;
+        connection.execute(
+            &format!(
+                "INSERT INTO agents_v7_compat ({}) SELECT {} FROM agents",
+                col_list, sel_list
+            ),
+            [],
+        )?;
+        connection.execute_batch(
+            "DROP TABLE agents;
+             ALTER TABLE agents_v7_compat RENAME TO agents;",
+        )?;
+    }
+
+    if table_exists(connection, "channels")? {
+        let cols = table_columns(connection, "channels")?;
+        let (col_list, sel_list) = select_intersecting_columns(
+            &cols,
+            &[
+                ("id", "''"),
+                ("workspace_id", "''"),
+                ("name", "''"),
+                ("description", "''"),
+                ("color", "''"),
+                ("topic", "''"),
+                ("memo", "''"),
+                ("avatar_updated_at", "''"),
+                ("system_prompt", "''"),
+                ("auto_wake", "1"),
+                ("max_messages", "0"),
+                ("limit_baseline_count", "0"),
+                ("created_at", "''"),
+            ],
+        );
+        connection.execute_batch(
+            "CREATE TABLE channels_v7_compat (
+                 id TEXT PRIMARY KEY,
+                 workspace_id TEXT NOT NULL DEFAULT '',
+                 name TEXT NOT NULL,
+                 description TEXT NOT NULL DEFAULT '',
+                 color TEXT NOT NULL DEFAULT '',
+                 topic TEXT NOT NULL DEFAULT '',
+                 memo TEXT NOT NULL DEFAULT '',
+                 avatar_updated_at TEXT NOT NULL DEFAULT '',
+                 system_prompt TEXT NOT NULL DEFAULT '',
+                 auto_wake INTEGER NOT NULL DEFAULT 1,
+                 max_messages INTEGER NOT NULL DEFAULT 0,
+                 limit_baseline_count INTEGER NOT NULL DEFAULT 0,
+                 created_at TEXT NOT NULL,
+                 UNIQUE(workspace_id, name)
+             );",
+        )?;
+        connection.execute(
+            &format!(
+                "INSERT INTO channels_v7_compat ({}) SELECT {} FROM channels",
+                col_list, sel_list
+            ),
+            [],
+        )?;
+        connection.execute_batch(
+            "DROP TABLE channels;
+             ALTER TABLE channels_v7_compat RENAME TO channels;",
+        )?;
+    }
+
+    if table_exists(connection, "channel_members")? {
+        let cols = table_columns(connection, "channel_members")?;
+        let (col_list, sel_list) = select_intersecting_columns(
+            &cols,
+            &[
+                ("channel_id", "''"),
+                ("agent_id", "''"),
+                ("last_read_id", "0"),
+                ("can_wake", "0"),
+                ("is_active", "1"),
+            ],
+        );
+        connection.execute_batch(
+            "CREATE TABLE channel_members_v7_compat (
+                 channel_id TEXT NOT NULL,
+                 agent_id TEXT NOT NULL,
+                 last_read_id INTEGER NOT NULL DEFAULT 0,
+                 can_wake INTEGER NOT NULL DEFAULT 0,
+                 is_active INTEGER NOT NULL DEFAULT 1,
+                 PRIMARY KEY (channel_id, agent_id),
+                 FOREIGN KEY (channel_id) REFERENCES channels(id) ON DELETE CASCADE,
+                 FOREIGN KEY (agent_id) REFERENCES agents(id) ON DELETE CASCADE
+             );",
+        )?;
+        connection.execute(
+            &format!(
+                "INSERT INTO channel_members_v7_compat ({}) SELECT {} FROM channel_members",
+                col_list, sel_list
+            ),
+            [],
+        )?;
+        connection.execute_batch(
+            "DROP TABLE channel_members;
+             ALTER TABLE channel_members_v7_compat RENAME TO channel_members;",
+        )?;
+    }
+
+    if table_exists(connection, "files")? {
+        let cols = table_columns(connection, "files")?;
+        let (col_list, sel_list) = select_intersecting_columns(
+            &cols,
+            &[
+                ("id", "''"),
+                ("workspace_id", "''"),
+                ("name", "''"),
+                ("mime_type", "''"),
+                ("size_bytes", "0"),
+                ("uploader", "''"),
+                ("channel", "''"),
+                ("message_id", "NULL"),
+                ("created_at", "''"),
+            ],
+        );
+        connection.execute_batch(
+            "CREATE TABLE files_v7_compat (
+                 id TEXT PRIMARY KEY,
+                 workspace_id TEXT NOT NULL DEFAULT '',
+                 name TEXT NOT NULL,
+                 mime_type TEXT NOT NULL,
+                 size_bytes INTEGER NOT NULL,
+                 uploader TEXT NOT NULL,
+                 channel TEXT NOT NULL DEFAULT '',
+                 message_id INTEGER,
+                 created_at TEXT NOT NULL
+             );",
+        )?;
+        connection.execute(
+            &format!(
+                "INSERT INTO files_v7_compat ({}) SELECT {} FROM files",
+                col_list, sel_list
+            ),
+            [],
+        )?;
+        connection.execute_batch(
+            "DROP TABLE files;
+             ALTER TABLE files_v7_compat RENAME TO files;",
+        )?;
+    }
+
+    connection.execute_batch(
+        "CREATE INDEX IF NOT EXISTS idx_agents_workspace_id ON agents(workspace_id);
+         CREATE INDEX IF NOT EXISTS idx_channels_workspace_id ON channels(workspace_id);
+         CREATE INDEX IF NOT EXISTS idx_files_workspace_id ON files(workspace_id);",
+    )?;
+    connection.execute(
+        "INSERT OR REPLACE INTO settings (key, value) VALUES ('schema_version', ?1)",
+        params![target_version],
+    )?;
+    Ok(())
+}
+
+fn downgrade_gen7_to_gen6(connection: &Connection, target_version: &str) -> MigratorResult<()> {
+    let default_ws_id: String = connection
+        .query_row(
+            "SELECT value FROM settings WHERE key = 'default_workspace_id'",
+            [],
+            |row| row.get(0),
+        )
+        .ok()
+        .filter(|value: &String| !value.trim().is_empty())
+        .or_else(|| {
+            connection
+                .query_row(
+                    "SELECT id FROM workspaces ORDER BY sort_order ASC, rowid ASC LIMIT 1",
+                    [],
+                    |row| row.get(0),
+                )
+                .ok()
+        })
+        .unwrap_or_default();
+
+    let (ws_name, ws_desc): (String, String) = if !default_ws_id.is_empty() && table_exists(connection, "workspaces")? {
+        connection
+            .query_row(
+                "SELECT name, description FROM workspaces WHERE id = ?1",
+                params![default_ws_id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap_or_else(|_| ("Legion".to_string(), String::new()))
+    }
+    else {
+        ("Legion".to_string(), String::new())
+    };
+    if !ws_name.trim().is_empty() {
+        connection.execute(
+            "INSERT OR REPLACE INTO settings (key, value) VALUES ('legion_name', ?1)",
+            params![ws_name],
+        )?;
+    }
+    connection.execute(
+        "INSERT OR REPLACE INTO settings (key, value) VALUES ('legion_description', ?1)",
+        params![ws_desc],
+    )?;
+
+    connection.execute_batch(
+        "CREATE TABLE agents_v6 (
+             id TEXT PRIMARY KEY,
+             name TEXT NOT NULL UNIQUE,
+             token TEXT NOT NULL UNIQUE,
+             role TEXT NOT NULL DEFAULT '',
+             description TEXT NOT NULL DEFAULT '',
+             ai_type TEXT NOT NULL DEFAULT '',
+             provider TEXT NOT NULL DEFAULT '',
+             model TEXT NOT NULL DEFAULT '',
+             effort TEXT NOT NULL DEFAULT '',
+             device_info TEXT NOT NULL DEFAULT '',
+             memo TEXT NOT NULL DEFAULT '',
+             avatar_updated_at TEXT NOT NULL DEFAULT '',
+             is_active INTEGER NOT NULL DEFAULT 1,
+             color TEXT NOT NULL DEFAULT '',
+             scope TEXT NOT NULL DEFAULT 'shared',
+             created_at TEXT NOT NULL DEFAULT '',
+             sent_count INTEGER NOT NULL DEFAULT 0,
+             last_recv_at TEXT NOT NULL DEFAULT '',
+             last_read_id INTEGER NOT NULL DEFAULT 0,
+             last_seen TEXT NOT NULL,
+             wake_url TEXT NOT NULL DEFAULT '',
+             auto_wake INTEGER NOT NULL DEFAULT 0
+         );",
+    )?;
+    if default_ws_id.is_empty() {
+        connection.execute(
+            "INSERT INTO agents_v6 (
+                 id, name, token, role, description, ai_type, provider, model, effort, device_info,
+                 memo, avatar_updated_at, is_active, color, scope, created_at, sent_count,
+                 last_recv_at, last_read_id, last_seen, wake_url, auto_wake
+             )
+             SELECT
+                 id, name, token, role, description, ai_type, provider, model, effort, device_info,
+                 memo, avatar_updated_at, is_active, color, scope, created_at, sent_count,
+                 last_recv_at, last_read_id, last_seen, wake_url, auto_wake
+             FROM agents",
+            [],
+        )?;
+    }
+    else {
+        connection.execute(
+            "INSERT INTO agents_v6 (
+                 id, name, token, role, description, ai_type, provider, model, effort, device_info,
+                 memo, avatar_updated_at, is_active, color, scope, created_at, sent_count,
+                 last_recv_at, last_read_id, last_seen, wake_url, auto_wake
+             )
+             SELECT
+                 id, name, token, role, description, ai_type, provider, model, effort, device_info,
+                 memo, avatar_updated_at, is_active, color, scope, created_at, sent_count,
+                 last_recv_at, last_read_id, last_seen, wake_url, auto_wake
+             FROM agents
+             WHERE workspace_id = ?1 OR TRIM(workspace_id) = ''",
+            params![default_ws_id],
+        )?;
+    }
+    connection.execute_batch(
+        "DROP TABLE agents;
+         ALTER TABLE agents_v6 RENAME TO agents;",
+    )?;
+
+    connection.execute_batch(
+        "CREATE TABLE channels_v6 (
+             id TEXT PRIMARY KEY,
+             name TEXT NOT NULL UNIQUE,
+             description TEXT NOT NULL DEFAULT '',
+             color TEXT NOT NULL DEFAULT '',
+             topic TEXT NOT NULL DEFAULT '',
+             memo TEXT NOT NULL DEFAULT '',
+             avatar_updated_at TEXT NOT NULL DEFAULT '',
+             system_prompt TEXT NOT NULL DEFAULT '',
+             auto_wake INTEGER NOT NULL DEFAULT 1,
+             max_messages INTEGER NOT NULL DEFAULT 0,
+             limit_baseline_count INTEGER NOT NULL DEFAULT 0,
+             created_at TEXT NOT NULL
+         );",
+    )?;
+    if default_ws_id.is_empty() {
+        connection.execute(
+            "INSERT INTO channels_v6 (
+                 id, name, description, color, topic, memo, avatar_updated_at,
+                 system_prompt, auto_wake, max_messages, limit_baseline_count, created_at
+             )
+             SELECT
+                 id, name, description, color, topic, memo, avatar_updated_at,
+                 system_prompt, auto_wake, max_messages, limit_baseline_count, created_at
+             FROM channels",
+            [],
+        )?;
+    }
+    else {
+        connection.execute(
+            "INSERT INTO channels_v6 (
+                 id, name, description, color, topic, memo, avatar_updated_at,
+                 system_prompt, auto_wake, max_messages, limit_baseline_count, created_at
+             )
+             SELECT
+                 id, name, description, color, topic, memo, avatar_updated_at,
+                 system_prompt, auto_wake, max_messages, limit_baseline_count, created_at
+             FROM channels
+             WHERE workspace_id = ?1 OR TRIM(workspace_id) = ''",
+            params![default_ws_id],
+        )?;
+    }
+    connection.execute_batch(
+        "DROP TABLE channels;
+         ALTER TABLE channels_v6 RENAME TO channels;
+         DELETE FROM channel_members
+         WHERE channel_id NOT IN (SELECT id FROM channels)
+            OR agent_id NOT IN (SELECT id FROM agents);",
+    )?;
+
+    connection.execute_batch(
+        "CREATE TABLE files_v6 (
+             id TEXT PRIMARY KEY,
+             name TEXT NOT NULL,
+             mime_type TEXT NOT NULL,
+             size_bytes INTEGER NOT NULL,
+             uploader TEXT NOT NULL,
+             channel TEXT NOT NULL DEFAULT '',
+             message_id INTEGER,
+             created_at TEXT NOT NULL
+         );",
+    )?;
+    if default_ws_id.is_empty() {
+        connection.execute(
+            "INSERT INTO files_v6 (id, name, mime_type, size_bytes, uploader, channel, message_id, created_at)
+             SELECT id, name, mime_type, size_bytes, uploader, channel, message_id, created_at FROM files",
+            [],
+        )?;
+    }
+    else {
+        connection.execute(
+            "INSERT INTO files_v6 (id, name, mime_type, size_bytes, uploader, channel, message_id, created_at)
+             SELECT id, name, mime_type, size_bytes, uploader, channel, message_id, created_at
+             FROM files
+             WHERE workspace_id = ?1 OR TRIM(workspace_id) = ''",
+            params![default_ws_id],
+        )?;
+    }
+    connection.execute_batch(
+        "DROP TABLE files;
+         ALTER TABLE files_v6 RENAME TO files;
+         CREATE INDEX IF NOT EXISTS idx_files_message_id ON files(message_id);
+         CREATE INDEX IF NOT EXISTS idx_files_channel ON files(channel);
+         DROP TABLE IF EXISTS workspaces;",
+    )?;
+
+    connection.execute(
+        "DELETE FROM settings WHERE key = 'default_workspace_id' OR key LIKE 'user_inbox_last_read_id:%'",
+        [],
+    )?;
+    connection.execute(
+        "INSERT OR REPLACE INTO settings (key, value) VALUES ('schema_version', ?1)",
+        params![target_version],
+    )?;
+    Ok(())
+}
+
+fn downgrade_gen6_to_gen5(connection: &Connection, target_version: &str) -> MigratorResult<()> {
+    connection.execute_batch(
+        "CREATE TABLE agents_v5 (
+             id TEXT PRIMARY KEY,
+             name TEXT NOT NULL UNIQUE,
+             token TEXT NOT NULL UNIQUE,
+             role TEXT NOT NULL DEFAULT '',
+             description TEXT NOT NULL DEFAULT '',
+             ai_type TEXT NOT NULL DEFAULT '',
+             provider TEXT NOT NULL DEFAULT '',
+             model TEXT NOT NULL DEFAULT '',
+             effort TEXT NOT NULL DEFAULT '',
+             device_info TEXT NOT NULL DEFAULT '',
+             memo TEXT NOT NULL DEFAULT '',
+             avatar_updated_at TEXT NOT NULL DEFAULT '',
+             created_at TEXT NOT NULL DEFAULT '',
+             sent_count INTEGER NOT NULL DEFAULT 0,
+             last_recv_at TEXT NOT NULL DEFAULT '',
+             last_read_id INTEGER NOT NULL DEFAULT 0,
+             last_seen TEXT NOT NULL,
+             wake_url TEXT NOT NULL DEFAULT '',
+             auto_wake INTEGER NOT NULL DEFAULT 0
+         );
+         INSERT INTO agents_v5 (
+             id, name, token, role, description, ai_type, provider, model, effort, device_info,
+             memo, avatar_updated_at, created_at, sent_count, last_recv_at, last_read_id,
+             last_seen, wake_url, auto_wake
+         )
+         SELECT
+             id, name, token, role, description, ai_type, provider, model, effort, device_info,
+             memo, avatar_updated_at, created_at, sent_count, last_recv_at, last_read_id,
+             last_seen, wake_url, auto_wake
+         FROM agents;
+         DROP TABLE agents;
+         ALTER TABLE agents_v5 RENAME TO agents;
+
+         CREATE TABLE channels_v5 (
+             id TEXT PRIMARY KEY,
+             name TEXT NOT NULL UNIQUE,
+             description TEXT NOT NULL DEFAULT '',
+             system_prompt TEXT NOT NULL DEFAULT '',
+             auto_wake INTEGER NOT NULL DEFAULT 1,
+             max_messages INTEGER NOT NULL DEFAULT 0,
+             limit_baseline_count INTEGER NOT NULL DEFAULT 0,
+             created_at TEXT NOT NULL
+         );
+         INSERT INTO channels_v5 (
+             id, name, description, system_prompt, auto_wake, max_messages, limit_baseline_count, created_at
+         )
+         SELECT
+             id, name, description, system_prompt, auto_wake, max_messages, limit_baseline_count, created_at
+         FROM channels;
+         DROP TABLE channels;
+         ALTER TABLE channels_v5 RENAME TO channels;
+
+         CREATE TABLE channel_members_v5 (
+             channel_id TEXT NOT NULL,
+             agent_id TEXT NOT NULL,
+             last_read_id INTEGER NOT NULL DEFAULT 0,
+             can_wake INTEGER NOT NULL DEFAULT 0,
+             PRIMARY KEY (channel_id, agent_id),
+             FOREIGN KEY (channel_id) REFERENCES channels(id) ON DELETE CASCADE,
+             FOREIGN KEY (agent_id) REFERENCES agents(id) ON DELETE CASCADE
+         );
+         INSERT INTO channel_members_v5 (channel_id, agent_id, last_read_id, can_wake)
+         SELECT channel_id, agent_id, last_read_id, can_wake FROM channel_members;
+         DROP TABLE channel_members;
+         ALTER TABLE channel_members_v5 RENAME TO channel_members;",
+    )?;
+    connection.execute(
+        "INSERT OR REPLACE INTO settings (key, value) VALUES ('schema_version', ?1)",
+        params![target_version],
+    )?;
+    Ok(())
+}
+
+fn downgrade_gen5_to_gen4(connection: &Connection, target_version: &str) -> MigratorResult<()> {
+    connection.execute_batch(
+        "CREATE TABLE agents_v4 (
+             id TEXT PRIMARY KEY,
+             name TEXT NOT NULL UNIQUE,
+             token TEXT NOT NULL UNIQUE,
+             role TEXT NOT NULL DEFAULT '',
+             last_read_id INTEGER NOT NULL DEFAULT 0,
+             last_seen TEXT NOT NULL,
+             wake_url TEXT NOT NULL DEFAULT '',
+             auto_wake INTEGER NOT NULL DEFAULT 0
+         );
+         INSERT INTO agents_v4 (id, name, token, role, last_read_id, last_seen, wake_url, auto_wake)
+         SELECT id, name, token, role, last_read_id, last_seen, wake_url, auto_wake FROM agents;
+         DROP TABLE agents;
+         ALTER TABLE agents_v4 RENAME TO agents;
+
+         CREATE TABLE channels_v4 (
+             id TEXT PRIMARY KEY,
+             name TEXT NOT NULL UNIQUE,
+             description TEXT NOT NULL DEFAULT '',
+             system_prompt TEXT NOT NULL DEFAULT '',
+             auto_wake INTEGER NOT NULL DEFAULT 0,
+             created_at TEXT NOT NULL
+         );
+         INSERT INTO channels_v4 (id, name, description, system_prompt, auto_wake, created_at)
+         SELECT id, name, description, system_prompt, auto_wake, created_at FROM channels;
+         DROP TABLE channels;
+         ALTER TABLE channels_v4 RENAME TO channels;
+
+         CREATE TABLE channel_members_v4 (
+             channel_id TEXT NOT NULL,
+             agent_id TEXT NOT NULL,
+             last_read_id INTEGER NOT NULL DEFAULT 0,
+             PRIMARY KEY (channel_id, agent_id),
+             FOREIGN KEY (channel_id) REFERENCES channels(id) ON DELETE CASCADE,
+             FOREIGN KEY (agent_id) REFERENCES agents(id) ON DELETE CASCADE
+         );
+         INSERT INTO channel_members_v4 (channel_id, agent_id, last_read_id)
+         SELECT channel_id, agent_id, last_read_id FROM channel_members;
+         DROP TABLE channel_members;
+         ALTER TABLE channel_members_v4 RENAME TO channel_members;",
+    )?;
+    connection.execute(
+        "INSERT OR REPLACE INTO settings (key, value) VALUES ('schema_version', ?1)",
+        params![target_version],
+    )?;
+    Ok(())
+}
+
+#[cfg_attr(not(test), allow(dead_code))]
 fn run_migrator(
     data_dir: &Path,
     key_file: Option<&Path>,
     check_only: bool,
 ) -> MigratorResult<MigrationReport> {
+    run_migrator_with_options(data_dir, key_file, check_only, None, false)
+}
+
+fn confirm_downgrade_prompt(
+    detected_label: &str,
+    detected_gen: u32,
+    target_version: &str,
+    target_gen: u32,
+) -> MigratorResult<()> {
+    eprintln!();
+    eprintln!("==================================================");
+    eprintln!(
+        "[WARNING] Database downgrade requested: {} (Gen {}) -> v{} (Gen {})",
+        detected_label, detected_gen, target_version, target_gen
+    );
+    eprintln!(
+        "[경고] 상위 버전 DB({})에서 하위 버전(v{})으로 다운그레이드를 진행하면,",
+        detected_label, target_version
+    );
+    eprintln!(
+        "상위 버전에서 추가된 필드·테이블·추가 워크스페이스 데이터가 삭제되거나 축소될 수 있습니다."
+    );
+    eprintln!(
+        "진행 전 자동으로 .bak 백업 파일이 생성됩니다. 계속하시겠습니까? [y/N]: "
+    );
+    eprintln!("==================================================");
+    let mut input = String::new();
+    std::io::stdin().read_line(&mut input)?;
+    let normalized = input.trim().to_ascii_lowercase();
+    if normalized != "y" && normalized != "yes" {
+        return Err(MigratorError::Message(
+            "downgrade aborted by user (pass -y / --yes to accept data-loss warning)".to_string(),
+        ));
+    }
+    Ok(())
+}
+
+fn run_migrator_with_options(
+    data_dir: &Path,
+    key_file: Option<&Path>,
+    check_only: bool,
+    target_version_override: Option<&str>,
+    allow_downgrade: bool,
+) -> MigratorResult<MigrationReport> {
+    let target_version = target_version_override
+        .map(|raw| raw.trim().trim_start_matches(['v', 'V']).to_string())
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(|| TARGET_SCHEMA_VERSION.to_string());
+    let target_gen = generation_for_version(&target_version).ok_or_else(|| {
+        MigratorError::Message(format!("unknown target schema version: v{}", target_version))
+    })?;
+
     let db_path = data_dir.join("legion.db");
     if !db_path.exists() {
         return Ok(MigrationReport {
-            detected_generation: TARGET_GENERATION,
+            detected_generation: target_gen,
             detected_label: "none (fresh install)".to_string(),
-            target_version: TARGET_SCHEMA_VERSION.to_string(),
+            target_generation: target_gen,
+            target_version,
             backup_path: None,
             migrated: false,
+            downgraded: false,
         });
     }
 
@@ -1264,14 +1978,27 @@ fn run_migrator(
         ));
     };
 
-    let (detected_gen, detected_label) = detect_generation(&connection)?;
-    if detected_gen == TARGET_GENERATION {
+    let (detected_gen, detected_label, db_version_str) =
+        detect_generation(&connection, &target_version, target_gen)?;
+
+    let version_is_newer = match (
+        db_version_str.as_deref().and_then(parse_semver),
+        parse_semver(&target_version),
+    ) {
+        (Some(found_ver), Some(target_ver)) => found_ver > target_ver,
+        _ => false,
+    };
+    let is_downgrade = detected_gen > target_gen || version_is_newer;
+
+    if !is_downgrade && detected_gen == target_gen {
         return Ok(MigrationReport {
             detected_generation: detected_gen,
             detected_label,
-            target_version: TARGET_SCHEMA_VERSION.to_string(),
+            target_generation: target_gen,
+            target_version,
             backup_path: None,
             migrated: false,
+            downgraded: false,
         });
     }
 
@@ -1279,38 +2006,84 @@ fn run_migrator(
         return Ok(MigrationReport {
             detected_generation: detected_gen,
             detected_label,
-            target_version: TARGET_SCHEMA_VERSION.to_string(),
+            target_generation: target_gen,
+            target_version,
             backup_path: None,
             migrated: false,
+            downgraded: is_downgrade,
         });
     }
 
+    if is_downgrade && !allow_downgrade {
+        confirm_downgrade_prompt(&detected_label, detected_gen, &target_version, target_gen)?;
+    }
+
     let timestamp = Local::now().format("%Y%m%d%H%M%S").to_string();
-    let backup_path = data_dir.join(format!(
-        "legion.db.gen{}-{}.bak",
-        detected_gen, timestamp
-    ));
+    let backup_path = if is_downgrade {
+        data_dir.join(format!(
+            "legion.db.downgrade-gen{}-to-gen{}-{}.bak",
+            detected_gen, target_gen, timestamp
+        ))
+    }
+    else {
+        data_dir.join(format!(
+            "legion.db.gen{}-{}.bak",
+            detected_gen, timestamp
+        ))
+    };
     fs::copy(&db_path, &backup_path)?;
 
     connection.execute_batch("PRAGMA foreign_keys = OFF; BEGIN IMMEDIATE;")?;
     let migration_step: MigratorResult<()> = (|| {
         let mut current = detected_gen;
-        while current < TARGET_GENERATION {
-            match current {
-                1 => migrate_gen1_to_gen2(&connection)?,
-                2 => migrate_gen2_to_gen3(&connection, data_dir, &key)?,
-                3 => migrate_gen3_to_gen4(&connection)?,
-                4 => migrate_gen4_to_gen5(&connection, data_dir, &key)?,
-                5 => migrate_gen5_to_gen6(&connection)?,
-                6 => migrate_gen6_to_gen7(&connection)?,
-                other => {
-                    return Err(MigratorError::Message(format!(
-                        "unsupported source generation {}",
-                        other
-                    )));
-                }
+        if is_downgrade {
+            if current > TARGET_GENERATION && target_gen <= TARGET_GENERATION {
+                downgrade_future_to_gen7(&connection, &target_version)?;
+                current = TARGET_GENERATION;
             }
-            current += 1;
+            while current > target_gen {
+                match current {
+                    7 => downgrade_gen7_to_gen6(&connection, &target_version)?,
+                    6 => downgrade_gen6_to_gen5(&connection, &target_version)?,
+                    5 => downgrade_gen5_to_gen4(&connection, &target_version)?,
+                    other => {
+                        return Err(MigratorError::Message(format!(
+                            "downgrade from Gen {} below Gen 4 is not supported",
+                            other
+                        )));
+                    }
+                }
+                current -= 1;
+            }
+            connection.execute(
+                "INSERT OR REPLACE INTO settings (key, value) VALUES ('schema_version', ?1)",
+                params![target_version],
+            )?;
+        }
+        else {
+            while current < target_gen {
+                match current {
+                    1 => migrate_gen1_to_gen2(&connection)?,
+                    2 => migrate_gen2_to_gen3(&connection, data_dir, &key)?,
+                    3 => migrate_gen3_to_gen4(&connection)?,
+                    4 => migrate_gen4_to_gen5(&connection, data_dir, &key)?,
+                    5 => migrate_gen5_to_gen6(&connection)?,
+                    6 => migrate_gen6_to_gen7(&connection)?,
+                    other => {
+                        return Err(MigratorError::Message(format!(
+                            "unsupported source generation {}",
+                            other
+                        )));
+                    }
+                }
+                current += 1;
+            }
+            if target_gen == TARGET_GENERATION {
+                connection.execute(
+                    "INSERT OR REPLACE INTO settings (key, value) VALUES ('schema_version', ?1)",
+                    params![target_version],
+                )?;
+            }
         }
         Ok(())
     })();
@@ -1331,9 +2104,11 @@ fn run_migrator(
     Ok(MigrationReport {
         detected_generation: detected_gen,
         detected_label,
-        target_version: TARGET_SCHEMA_VERSION.to_string(),
+        target_generation: target_gen,
+        target_version,
         backup_path: Some(backup_path),
         migrated: true,
+        downgraded: is_downgrade,
     })
 }
 
@@ -1347,7 +2122,13 @@ fn main() {
         .filter(|v| !v.is_empty())
         .map(PathBuf::from);
 
-    match run_migrator(&data_dir, key_file.as_deref(), cli.check) {
+    match run_migrator_with_options(
+        &data_dir,
+        key_file.as_deref(),
+        cli.check,
+        cli.target_version.as_deref(),
+        cli.yes,
+    ) {
         Ok(report) => {
             if report.detected_label == "none (fresh install)" {
                 println!(
@@ -1356,33 +2137,56 @@ fn main() {
                     report.target_version
                 );
             }
-            else if !report.migrated && report.detected_generation == TARGET_GENERATION {
+            else if !report.migrated && !report.downgraded && report.detected_generation == report.target_generation {
                 println!(
                     "Database is already at v{} (Gen {}).",
                     report.target_version, report.detected_generation
                 );
             }
             else if cli.check {
-                println!(
-                    "Check: detected Gen {} ({}) -> upgrade path Gen {}..Gen {} (v{}).",
-                    report.detected_generation,
-                    report.detected_label,
-                    report.detected_generation,
-                    TARGET_GENERATION,
-                    report.target_version
-                );
+                if report.downgraded {
+                    println!(
+                        "Check [DOWNGRADE WARNING]: detected Gen {} ({}) -> downgrade path Gen {}..Gen {} (v{}). Higher-version fields/workspaces may be lost.",
+                        report.detected_generation,
+                        report.detected_label,
+                        report.detected_generation,
+                        report.target_generation,
+                        report.target_version
+                    );
+                }
+                else {
+                    println!(
+                        "Check: detected Gen {} ({}) -> upgrade path Gen {}..Gen {} (v{}).",
+                        report.detected_generation,
+                        report.detected_label,
+                        report.detected_generation,
+                        report.target_generation,
+                        report.target_version
+                    );
+                }
             }
             else {
                 if let Some(bak) = report.backup_path {
                     println!("Backup created: {}", bak.display());
                 }
-                println!(
-                    "Migrated Gen {} ({}) -> Gen {} (v{}).",
-                    report.detected_generation,
-                    report.detected_label,
-                    TARGET_GENERATION,
-                    report.target_version
-                );
+                if report.downgraded {
+                    println!(
+                        "Downgraded Gen {} ({}) -> Gen {} (v{}).",
+                        report.detected_generation,
+                        report.detected_label,
+                        report.target_generation,
+                        report.target_version
+                    );
+                }
+                else {
+                    println!(
+                        "Migrated Gen {} ({}) -> Gen {} (v{}).",
+                        report.detected_generation,
+                        report.detected_label,
+                        report.target_generation,
+                        report.target_version
+                    );
+                }
             }
         }
         Err(error) => {
@@ -1971,6 +2775,404 @@ mod tests {
         assert_eq!(second.detected_generation, TARGET_GENERATION);
         assert!(!second.migrated);
         assert!(second.backup_path.is_none());
+
+        let _ = fs::remove_dir_all(&data_dir);
+    }
+
+    #[test]
+    fn test_migrate_gen2_v010_through_gen7_full_chain() {
+        let data_dir = temp_data_dir("gen2_v010");
+        let db_path = data_dir.join("legion.db");
+
+        {
+            let file_conn = Connection::open(&db_path).unwrap();
+            file_conn
+                .execute_batch(
+                    "CREATE TABLE sessions (
+                         id TEXT PRIMARY KEY,
+                         api_key TEXT UNIQUE NOT NULL,
+                         role TEXT NOT NULL DEFAULT '',
+                         last_read_id INTEGER NOT NULL DEFAULT 0,
+                         last_seen TEXT NOT NULL
+                     );
+                     CREATE TABLE rooms (
+                         name TEXT PRIMARY KEY,
+                         description TEXT NOT NULL DEFAULT '',
+                         created_at TEXT NOT NULL
+                     );
+                     CREATE TABLE room_members (
+                         room_name TEXT NOT NULL,
+                         session_id TEXT NOT NULL,
+                         PRIMARY KEY (room_name, session_id)
+                     );
+                     CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+                     CREATE TABLE messages (
+                         id INTEGER PRIMARY KEY AUTOINCREMENT,
+                         sender TEXT NOT NULL,
+                         target TEXT NOT NULL,
+                         payload TEXT NOT NULL,
+                         created_at TEXT NOT NULL
+                     );
+                     INSERT INTO settings (key, value) VALUES ('user_name', 'ddukbaek');
+                     INSERT INTO sessions (id, api_key, role, last_read_id, last_seen)
+                     VALUES ('agent_v010', 'legacy_key_010', 'Dev', 1, '2026-12-08T10:00:00Z');
+                     INSERT INTO rooms (name, description, created_at)
+                     VALUES ('#legacy', 'v0.1.0 room', '2026-12-08T09:00:00Z');
+                     INSERT INTO room_members (room_name, session_id)
+                     VALUES ('#legacy', 'agent_v010');
+                     INSERT INTO messages (sender, target, payload, created_at)
+                     VALUES ('ddukbaek', '#legacy', 'hello from v0.1.0', '2026-12-08T10:05:00Z');",
+                )
+                .unwrap();
+        }
+
+        let report = run_migrator(&data_dir, None, false).unwrap();
+        assert_eq!(report.detected_generation, 2);
+        assert_eq!(report.target_generation, TARGET_GENERATION);
+        assert!(report.migrated);
+        assert!(!report.downgraded);
+        assert!(report.backup_path.as_ref().unwrap().exists());
+
+        let key = load_existing_key(&data_dir.join("legion.key")).unwrap();
+        let raw = fs::read(&db_path).unwrap();
+        let conn = deserialize_sqlite_bytes(&decrypt_database_bytes(&key, &raw).unwrap()).unwrap();
+        assert!(has_gen7_columns(&conn).unwrap());
+
+        let ws_count: i64 = conn
+            .query_row("SELECT COUNT(*) FROM workspaces", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(ws_count, 1);
+
+        let default_ws_id: String = conn
+            .query_row(
+                "SELECT value FROM settings WHERE key = 'default_workspace_id'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let schema_ver: String = conn
+            .query_row(
+                "SELECT value FROM settings WHERE key = 'schema_version'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(schema_ver, TARGET_SCHEMA_VERSION);
+
+        let (agent_token, agent_ws): (String, String) = conn
+            .query_row(
+                "SELECT token, workspace_id FROM agents WHERE name = 'agent_v010'",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(agent_token, "legacy_key_010");
+        assert_eq!(agent_ws, default_ws_id);
+
+        let (chan_id, chan_ws): (String, String) = conn
+            .query_row(
+                "SELECT id, workspace_id FROM channels WHERE name = '#legacy'",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(chan_ws, default_ws_id);
+
+        let seg_path = data_dir.join("channels").join(&chan_id).join("000001");
+        assert!(seg_path.exists());
+        let msgs = read_segment_file(&seg_path, &key).unwrap();
+        assert_eq!(msgs.len(), 1);
+        assert_eq!(msgs[0].payload, "hello from v0.1.0");
+
+        let second = run_migrator(&data_dir, None, false).unwrap();
+        assert_eq!(second.detected_generation, TARGET_GENERATION);
+        assert!(!second.migrated);
+
+        let _ = fs::remove_dir_all(&data_dir);
+    }
+
+    #[test]
+    fn test_migrate_gen3_v020_through_gen7_full_chain() {
+        let data_dir = temp_data_dir("gen3_v020");
+        let db_path = data_dir.join("legion.db");
+
+        {
+            let file_conn = Connection::open(&db_path).unwrap();
+            file_conn
+                .execute_batch(
+                    "CREATE TABLE sessions (
+                         id TEXT PRIMARY KEY,
+                         uid TEXT UNIQUE NOT NULL,
+                         api_key TEXT UNIQUE NOT NULL,
+                         role TEXT NOT NULL DEFAULT '',
+                         last_read_id INTEGER NOT NULL DEFAULT 0,
+                         last_seen TEXT NOT NULL,
+                         wake_url TEXT NOT NULL DEFAULT '',
+                         auto_wake INTEGER NOT NULL DEFAULT 0
+                     );
+                     CREATE TABLE rooms (
+                         name TEXT PRIMARY KEY,
+                         id TEXT UNIQUE NOT NULL,
+                         description TEXT NOT NULL DEFAULT '',
+                         created_at TEXT NOT NULL,
+                         auto_wake INTEGER NOT NULL DEFAULT 0,
+                         system_prompt TEXT NOT NULL DEFAULT ''
+                     );
+                     CREATE TABLE room_members (
+                         room_name TEXT NOT NULL,
+                         session_id TEXT NOT NULL,
+                         last_read_id INTEGER NOT NULL DEFAULT 0,
+                         PRIMARY KEY (room_name, session_id)
+                     );
+                     CREATE TABLE attachments (
+                         id TEXT PRIMARY KEY,
+                         message_id INTEGER,
+                         room TEXT NOT NULL,
+                         sender TEXT NOT NULL,
+                         filename TEXT NOT NULL,
+                         mime_type TEXT NOT NULL,
+                         size_bytes INTEGER NOT NULL,
+                         created_at TEXT NOT NULL
+                     );
+                     CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+                     INSERT INTO sessions (id, uid, api_key, role, last_read_id, last_seen, wake_url, auto_wake)
+                     VALUES ('coder', 'uid02000000000000000000000000001', 'tok020', 'Coder', 0, '2026-12-09T00:00:00Z', '', 1);
+                     INSERT INTO rooms (name, id, description, created_at, auto_wake, system_prompt)
+                     VALUES ('#dev', 'chan0200000000000000000000000001', 'Dev', '2026-12-09T00:00:00Z', 1, 'Be concise');
+                     INSERT INTO room_members (room_name, session_id, last_read_id)
+                     VALUES ('#dev', 'coder', 0);
+                     INSERT INTO attachments (id, message_id, room, sender, filename, mime_type, size_bytes, created_at)
+                     VALUES ('att020', 5, '#dev', 'coder', 'spec.md', 'text/markdown', 42, '2026-12-09T00:01:00Z');",
+                )
+                .unwrap();
+        }
+
+        let report = run_migrator(&data_dir, None, false).unwrap();
+        assert_eq!(report.detected_generation, 3);
+        assert!(report.migrated);
+
+        let key = load_existing_key(&data_dir.join("legion.key")).unwrap();
+        let raw = fs::read(&db_path).unwrap();
+        let conn = deserialize_sqlite_bytes(&decrypt_database_bytes(&key, &raw).unwrap()).unwrap();
+        assert!(has_gen7_columns(&conn).unwrap());
+        let file_name: String = conn
+            .query_row("SELECT name FROM files WHERE id = 'att020'", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(file_name, "spec.md");
+
+        let _ = fs::remove_dir_all(&data_dir);
+    }
+
+    #[test]
+    fn test_downgrade_gen7_to_gen6_requires_confirmation_and_preserves_default_workspace() {
+        let data_dir = temp_data_dir("downgrade_gen7_to_gen6");
+        let key = load_or_create_key(&data_dir.join("legion.key")).unwrap();
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "CREATE TABLE workspaces (
+                 id TEXT PRIMARY KEY,
+                 name TEXT NOT NULL UNIQUE,
+                 description TEXT NOT NULL DEFAULT '',
+                 color TEXT NOT NULL DEFAULT '',
+                 avatar_updated_at TEXT NOT NULL DEFAULT '',
+                 sort_order INTEGER NOT NULL DEFAULT 0,
+                 created_at TEXT NOT NULL DEFAULT ''
+             );
+             CREATE TABLE agents (
+                 id TEXT PRIMARY KEY,
+                 workspace_id TEXT NOT NULL DEFAULT '',
+                 name TEXT NOT NULL,
+                 token TEXT NOT NULL UNIQUE,
+                 role TEXT NOT NULL DEFAULT '',
+                 description TEXT NOT NULL DEFAULT '',
+                 ai_type TEXT NOT NULL DEFAULT '',
+                 provider TEXT NOT NULL DEFAULT '',
+                 model TEXT NOT NULL DEFAULT '',
+                 effort TEXT NOT NULL DEFAULT '',
+                 device_info TEXT NOT NULL DEFAULT '',
+                 client_version TEXT NOT NULL DEFAULT '',
+                 memo TEXT NOT NULL DEFAULT '',
+                 avatar_updated_at TEXT NOT NULL DEFAULT '',
+                 is_active INTEGER NOT NULL DEFAULT 1,
+                 color TEXT NOT NULL DEFAULT '',
+                 scope TEXT NOT NULL DEFAULT 'shared',
+                 created_at TEXT NOT NULL DEFAULT '',
+                 sent_count INTEGER NOT NULL DEFAULT 0,
+                 last_recv_at TEXT NOT NULL DEFAULT '',
+                 last_read_id INTEGER NOT NULL DEFAULT 0,
+                 last_seen TEXT NOT NULL,
+                 wake_url TEXT NOT NULL DEFAULT '',
+                 auto_wake INTEGER NOT NULL DEFAULT 0,
+                 UNIQUE(workspace_id, name)
+             );
+             CREATE TABLE channels (
+                 id TEXT PRIMARY KEY,
+                 workspace_id TEXT NOT NULL DEFAULT '',
+                 name TEXT NOT NULL,
+                 description TEXT NOT NULL DEFAULT '',
+                 color TEXT NOT NULL DEFAULT '',
+                 topic TEXT NOT NULL DEFAULT '',
+                 memo TEXT NOT NULL DEFAULT '',
+                 avatar_updated_at TEXT NOT NULL DEFAULT '',
+                 system_prompt TEXT NOT NULL DEFAULT '',
+                 auto_wake INTEGER NOT NULL DEFAULT 1,
+                 max_messages INTEGER NOT NULL DEFAULT 0,
+                 limit_baseline_count INTEGER NOT NULL DEFAULT 0,
+                 created_at TEXT NOT NULL,
+                 UNIQUE(workspace_id, name)
+             );
+             CREATE TABLE channel_members (
+                 channel_id TEXT NOT NULL,
+                 agent_id TEXT NOT NULL,
+                 last_read_id INTEGER NOT NULL DEFAULT 0,
+                 can_wake INTEGER NOT NULL DEFAULT 0,
+                 is_active INTEGER NOT NULL DEFAULT 1,
+                 PRIMARY KEY (channel_id, agent_id),
+                 FOREIGN KEY (channel_id) REFERENCES channels(id) ON DELETE CASCADE,
+                 FOREIGN KEY (agent_id) REFERENCES agents(id) ON DELETE CASCADE
+             );
+             CREATE TABLE files (
+                 id TEXT PRIMARY KEY,
+                 workspace_id TEXT NOT NULL DEFAULT '',
+                 name TEXT NOT NULL,
+                 mime_type TEXT NOT NULL,
+                 size_bytes INTEGER NOT NULL,
+                 uploader TEXT NOT NULL,
+                 channel TEXT NOT NULL DEFAULT '',
+                 message_id INTEGER,
+                 created_at TEXT NOT NULL
+             );
+             CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+             INSERT INTO workspaces (id, name, description, sort_order, created_at)
+             VALUES ('ws1', 'Primary', 'Main WS', 0, '2026-12-16T00:00:00Z'),
+                    ('ws2', 'Secondary', 'Extra WS', 1, '2026-12-16T00:00:00Z');
+             INSERT INTO settings (key, value) VALUES ('schema_version', '0.3.7'), ('default_workspace_id', 'ws1');
+             INSERT INTO agents (id, workspace_id, name, token, role, client_version, last_seen)
+             VALUES ('a1', 'ws1', 'alpha', 't1', 'Dev', '0.3.7', '2026-12-16T00:00:00Z'),
+                    ('a2', 'ws2', 'alpha', 't2', 'Extra', '0.3.7', '2026-12-16T00:00:00Z');
+             INSERT INTO channels (id, workspace_id, name, description, created_at)
+             VALUES ('c1', 'ws1', '#general', 'Primary chan', '2026-12-16T00:00:00Z'),
+                    ('c2', 'ws2', '#general', 'Extra chan', '2026-12-16T00:00:00Z');
+             INSERT INTO channel_members (channel_id, agent_id) VALUES ('c1', 'a1'), ('c2', 'a2');
+             INSERT INTO files (id, workspace_id, name, mime_type, size_bytes, uploader, channel, created_at)
+             VALUES ('f1', 'ws1', 'keep.txt', 'text/plain', 10, 'alpha', '#general', '2026-12-16T00:00:00Z'),
+                    ('f2', 'ws2', 'drop.txt', 'text/plain', 10, 'alpha', '#general', '2026-12-16T00:00:00Z');",
+        )
+        .unwrap();
+        let serialized = conn.serialize(DatabaseName::Main).unwrap();
+        let db_path = data_dir.join("legion.db");
+        fs::write(&db_path, &encrypt_database_bytes(&key, &serialized).unwrap()).unwrap();
+
+        // Check-only reports downgrade without altering DB.
+        let check_report = run_migrator_with_options(&data_dir, None, true, Some("0.3.5"), false).unwrap();
+        assert!(check_report.downgraded);
+        assert!(!check_report.migrated);
+
+        // Confirmed downgrade executes and saves .bak backup.
+        let down_report = run_migrator_with_options(&data_dir, None, false, Some("0.3.5"), true).unwrap();
+        assert!(down_report.downgraded);
+        assert!(down_report.migrated);
+        assert!(down_report.backup_path.as_ref().unwrap().exists());
+
+        let after_raw = fs::read(&db_path).unwrap();
+        let after_conn = deserialize_sqlite_bytes(&decrypt_database_bytes(&key, &after_raw).unwrap()).unwrap();
+        assert!(!table_exists(&after_conn, "workspaces").unwrap());
+        assert!(has_gen6_columns(&after_conn).unwrap());
+        assert!(!table_columns(&after_conn, "agents").unwrap().contains("workspace_id"));
+        let schema_ver: String = after_conn
+            .query_row("SELECT value FROM settings WHERE key = 'schema_version'", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(schema_ver, "0.3.5");
+        let agent_count: i64 = after_conn
+            .query_row("SELECT COUNT(*) FROM agents", [], |r| r.get(0))
+            .unwrap();
+        let file_count: i64 = after_conn
+            .query_row("SELECT COUNT(*) FROM files", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(agent_count, 1);
+        assert_eq!(file_count, 1);
+
+        let _ = fs::remove_dir_all(&data_dir);
+    }
+
+    #[test]
+    fn test_downgrade_future_schema_v090_to_gen7_reconciles_columns() {
+        let data_dir = temp_data_dir("downgrade_v090");
+        let key = load_or_create_key(&data_dir.join("legion.key")).unwrap();
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "CREATE TABLE workspaces (
+                 id TEXT PRIMARY KEY,
+                 name TEXT NOT NULL UNIQUE,
+                 description TEXT NOT NULL DEFAULT '',
+                 color TEXT NOT NULL DEFAULT '',
+                 avatar_updated_at TEXT NOT NULL DEFAULT '',
+                 sort_order INTEGER NOT NULL DEFAULT 0,
+                 created_at TEXT NOT NULL DEFAULT '',
+                 future_col TEXT NOT NULL DEFAULT 'x'
+             );
+             CREATE TABLE agents (
+                 id TEXT PRIMARY KEY,
+                 workspace_id TEXT NOT NULL DEFAULT '',
+                 name TEXT NOT NULL,
+                 token TEXT NOT NULL UNIQUE,
+                 role TEXT NOT NULL DEFAULT '',
+                 last_seen TEXT NOT NULL,
+                 future_agent_col INTEGER NOT NULL DEFAULT 7,
+                 UNIQUE(workspace_id, name)
+             );
+             CREATE TABLE channels (
+                 id TEXT PRIMARY KEY,
+                 workspace_id TEXT NOT NULL DEFAULT '',
+                 name TEXT NOT NULL,
+                 description TEXT NOT NULL DEFAULT '',
+                 created_at TEXT NOT NULL,
+                 UNIQUE(workspace_id, name)
+             );
+             CREATE TABLE channel_members (
+                 channel_id TEXT NOT NULL,
+                 agent_id TEXT NOT NULL,
+                 last_read_id INTEGER NOT NULL DEFAULT 0,
+                 PRIMARY KEY (channel_id, agent_id)
+             );
+             CREATE TABLE files (
+                 id TEXT PRIMARY KEY,
+                 workspace_id TEXT NOT NULL DEFAULT '',
+                 name TEXT NOT NULL,
+                 mime_type TEXT NOT NULL,
+                 size_bytes INTEGER NOT NULL,
+                 uploader TEXT NOT NULL,
+                 channel TEXT NOT NULL DEFAULT '',
+                 created_at TEXT NOT NULL
+             );
+             CREATE TABLE future_only_table (id TEXT PRIMARY KEY);
+             CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+             INSERT INTO settings (key, value) VALUES ('schema_version', '0.9.0'), ('default_workspace_id', 'ws1');
+             INSERT INTO workspaces (id, name, created_at, future_col) VALUES ('ws1', 'FutureWS', '2026-12-16T00:00:00Z', 'val');
+             INSERT INTO agents (id, workspace_id, name, token, role, last_seen, future_agent_col)
+             VALUES ('a1', 'ws1', 'future_agent', 'tok9', 'QA', '2026-12-16T00:00:00Z', 9);
+             INSERT INTO channels (id, workspace_id, name, description, created_at)
+             VALUES ('c1', 'ws1', '#general', 'Future', '2026-12-16T00:00:00Z');",
+        )
+        .unwrap();
+        let serialized = conn.serialize(DatabaseName::Main).unwrap();
+        let db_path = data_dir.join("legion.db");
+        fs::write(&db_path, &encrypt_database_bytes(&key, &serialized).unwrap()).unwrap();
+
+        let report = run_migrator_with_options(&data_dir, None, false, None, true).unwrap();
+        assert!(report.downgraded);
+        assert!(report.migrated);
+
+        let after_raw = fs::read(&db_path).unwrap();
+        let after_conn = deserialize_sqlite_bytes(&decrypt_database_bytes(&key, &after_raw).unwrap()).unwrap();
+        assert!(!table_exists(&after_conn, "future_only_table").unwrap());
+        assert!(!table_columns(&after_conn, "workspaces").unwrap().contains("future_col"));
+        assert!(!table_columns(&after_conn, "agents").unwrap().contains("future_agent_col"));
+        assert!(has_gen7_columns(&after_conn).unwrap());
+        let name: String = after_conn
+            .query_row("SELECT name FROM agents WHERE id = 'a1'", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(name, "future_agent");
 
         let _ = fs::remove_dir_all(&data_dir);
     }

@@ -1,9 +1,14 @@
 use serde_json::Value;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::time::Duration;
 
 const GITHUB_LATEST_RELEASE_URL: &str = "https://api.github.com/repos/ddukbaek2/legion/releases/latest";
+const GITHUB_TAG_RELEASE_BASE_URL: &str = "https://api.github.com/repos/ddukbaek2/legion/releases/tags";
+const LAUNCHD_LABEL: &str = "com.legion.server";
+const SCHEDULED_TASK_NAME: &str = "LegionServer";
+const CLI_ALIAS_NAMES: &[&str] = &["vx", "vex", "vexil"];
 
 const SHA256_K: [u32; 64] = [
     0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
@@ -329,9 +334,546 @@ async fn download_and_verify_asset(
     Ok(bytes)
 }
 
+#[derive(Clone, Debug, Default)]
+pub struct SelfUpdateOptions {
+    pub explicit_data_dir: Option<String>,
+    pub key_file: Option<String>,
+    pub explicit_bind: Option<String>,
+    pub requested_version: Option<String>,
+    pub assume_yes: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ServiceArgs {
+    pub data_dir: Option<String>,
+    pub bind: Option<String>,
+    pub key_file: Option<String>,
+}
+
+#[derive(Clone, Debug)]
+enum InstalledService {
+    Launchd { plist_path: PathBuf, args: ServiceArgs },
+    Systemd { unit_path: PathBuf, args: ServiceArgs },
+    ScheduledTask { task_name: String, args: ServiceArgs },
+}
+
+fn tokenize_shell_words(raw_args: &str) -> Vec<String> {
+    let mut tokens = Vec::new();
+    let mut current = String::new();
+    let mut in_double = false;
+    let mut in_single = false;
+    let mut chars = raw_args.chars().peekable();
+
+    while let Some(ch) = chars.next() {
+        if in_single {
+            if ch == '\'' {
+                in_single = false;
+            }
+            else {
+                current.push(ch);
+            }
+        }
+        else if in_double {
+            if ch == '"' {
+                in_double = false;
+            }
+            else if ch == '\\' {
+                if let Some(&next_ch) = chars.peek() {
+                    if next_ch == '"' || next_ch == '\\' {
+                        current.push(chars.next().unwrap());
+                    }
+                    else {
+                        current.push(ch);
+                    }
+                }
+                else {
+                    current.push(ch);
+                }
+            }
+            else {
+                current.push(ch);
+            }
+        }
+        else if ch == '"' {
+            in_double = true;
+        }
+        else if ch == '\'' {
+            in_single = true;
+        }
+        else if ch.is_whitespace() {
+            if !current.is_empty() {
+                tokens.push(std::mem::take(&mut current));
+            }
+        }
+        else {
+            current.push(ch);
+        }
+    }
+    if !current.is_empty() {
+        tokens.push(current);
+    }
+    tokens
+}
+
+pub fn parse_cli_flag_args_from_tokens(tokens: &[String]) -> ServiceArgs {
+    let mut result = ServiceArgs::default();
+    let mut index = 0;
+    while index < tokens.len() {
+        let token = tokens[index].trim();
+        if let Some(value) = token.strip_prefix("--data-dir=") {
+            if !value.trim().is_empty() {
+                result.data_dir = Some(value.trim().to_string());
+            }
+        }
+        else if token == "--data-dir" && index + 1 < tokens.len() {
+            let value = tokens[index + 1].trim();
+            if !value.is_empty() {
+                result.data_dir = Some(value.to_string());
+            }
+            index += 1;
+        }
+        else if let Some(value) = token.strip_prefix("--bind=") {
+            if !value.trim().is_empty() {
+                result.bind = Some(value.trim().to_string());
+            }
+        }
+        else if token == "--bind" && index + 1 < tokens.len() {
+            let value = tokens[index + 1].trim();
+            if !value.is_empty() {
+                result.bind = Some(value.to_string());
+            }
+            index += 1;
+        }
+        else if let Some(value) = token.strip_prefix("--key-file=") {
+            if !value.trim().is_empty() {
+                result.key_file = Some(value.trim().to_string());
+            }
+        }
+        else if token == "--key-file" && index + 1 < tokens.len() {
+            let value = tokens[index + 1].trim();
+            if !value.is_empty() {
+                result.key_file = Some(value.to_string());
+            }
+            index += 1;
+        }
+        index += 1;
+    }
+    result
+}
+
+pub fn parse_cli_flag_args(raw_args: &str) -> ServiceArgs {
+    let tokens = tokenize_shell_words(raw_args);
+    parse_cli_flag_args_from_tokens(&tokens)
+}
+
+pub fn parse_launchd_plist_args(plist_xml: &str) -> ServiceArgs {
+    let Some(key_pos) = plist_xml.find("ProgramArguments") else {
+        return ServiceArgs::default();
+    };
+    let after_key = &plist_xml[key_pos..];
+    let Some(array_start) = after_key.find("<array>") else {
+        return ServiceArgs::default();
+    };
+    let array_body_start = &after_key[array_start + "<array>".len()..];
+    let Some(array_end) = array_body_start.find("</array>") else {
+        return ServiceArgs::default();
+    };
+    let array_body = &array_body_start[..array_end];
+
+    let mut tokens = Vec::new();
+    let mut cursor = array_body;
+    while let Some(open_idx) = cursor.find("<string>") {
+        let content_start = &cursor[open_idx + "<string>".len()..];
+        let Some(close_idx) = content_start.find("</string>") else {
+            break;
+        };
+        tokens.push(content_start[..close_idx].trim().to_string());
+        cursor = &content_start[close_idx + "</string>".len()..];
+    }
+    parse_cli_flag_args_from_tokens(&tokens)
+}
+
+pub fn parse_systemd_exec_start(unit_text: &str) -> ServiceArgs {
+    for raw_line in unit_text.lines() {
+        let trimmed = raw_line.trim();
+        if let Some(cmd_part) = trimmed.strip_prefix("ExecStart=") {
+            return parse_cli_flag_args(cmd_part.trim());
+        }
+    }
+    ServiceArgs::default()
+}
+
+fn resolve_home_dir() -> Option<PathBuf> {
+    #[cfg(windows)]
+    {
+        std::env::var_os("USERPROFILE").map(PathBuf::from)
+    }
+    #[cfg(not(windows))]
+    {
+        std::env::var_os("HOME").map(PathBuf::from)
+    }
+}
+
+fn detect_installed_service() -> Option<InstalledService> {
+    #[cfg(target_os = "macos")]
+    {
+        if let Some(home_dir) = resolve_home_dir() {
+            let plist_path = home_dir
+                .join("Library")
+                .join("LaunchAgents")
+                .join(format!("{}.plist", LAUNCHD_LABEL));
+            if plist_path.is_file() {
+                let contents = fs::read_to_string(&plist_path).unwrap_or_default();
+                let args = parse_launchd_plist_args(&contents);
+                return Some(InstalledService::Launchd { plist_path, args });
+            }
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    {
+        if let Some(home_dir) = resolve_home_dir() {
+            let unit_path = home_dir
+                .join(".config")
+                .join("systemd")
+                .join("user")
+                .join("legion.service");
+            if unit_path.is_file() {
+                let contents = fs::read_to_string(&unit_path).unwrap_or_default();
+                let args = parse_systemd_exec_start(&contents);
+                return Some(InstalledService::Systemd { unit_path, args });
+            }
+        }
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        let script = format!(
+            "$t = Get-ScheduledTask -TaskName '{}' -ErrorAction SilentlyContinue; if ($null -ne $t) {{ 'EXISTS|' + [string]$t.Actions[0].Arguments }}",
+            SCHEDULED_TASK_NAME
+        );
+        if let Ok(output) = Command::new("powershell")
+            .args(["-NoProfile", "-Command", &script])
+            .output()
+        {
+            if output.status.success() {
+                let stdout_text = String::from_utf8_lossy(&output.stdout);
+                if let Some(raw_args) = stdout_text.trim().strip_prefix("EXISTS|") {
+                    let args = parse_cli_flag_args(raw_args);
+                    return Some(InstalledService::ScheduledTask {
+                        task_name: SCHEDULED_TASK_NAME.to_string(),
+                        args,
+                    });
+                }
+            }
+        }
+    }
+
+    let _ = (LAUNCHD_LABEL, SCHEDULED_TASK_NAME);
+    None
+}
+
+fn stop_installed_service(service: &InstalledService) {
+    match service {
+        InstalledService::Launchd { plist_path, .. } => {
+            println!("Stopping launchd service ({})...", LAUNCHD_LABEL);
+            let uid_output = Command::new("id").arg("-u").output();
+            let uid_text = uid_output
+                .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+                .unwrap_or_default();
+            if !uid_text.is_empty() {
+                let target = format!("gui/{}/{}", uid_text, LAUNCHD_LABEL);
+                let status = Command::new("launchctl").args(["bootout", &target]).status();
+                if status.map(|s| !s.success()).unwrap_or(true) {
+                    let _ = Command::new("launchctl")
+                        .arg("unload")
+                        .arg("-w")
+                        .arg(plist_path)
+                        .status();
+                }
+            }
+        }
+        InstalledService::Systemd { .. } => {
+            println!("Stopping systemd user service (legion.service)...");
+            let _ = Command::new("systemctl")
+                .args(["--user", "stop", "legion.service"])
+                .status();
+        }
+        InstalledService::ScheduledTask { task_name, .. } => {
+            println!("Stopping scheduled task ({})...", task_name);
+            let self_pid = std::process::id();
+            let script = format!(
+                "Stop-ScheduledTask -TaskName '{}' -ErrorAction SilentlyContinue; Get-Process -Name 'legion' -ErrorAction SilentlyContinue | Where-Object {{ $_.Id -ne {} }} | Stop-Process -Force -ErrorAction SilentlyContinue",
+                task_name, self_pid
+            );
+            let _ = Command::new("powershell")
+                .args(["-NoProfile", "-Command", &script])
+                .status();
+        }
+    }
+    std::thread::sleep(Duration::from_millis(450));
+}
+
+fn start_installed_service(service: &InstalledService) -> Result<(), Box<dyn std::error::Error>> {
+    match service {
+        InstalledService::Launchd { plist_path, .. } => {
+            println!("Starting launchd service ({})...", LAUNCHD_LABEL);
+            let uid_output = Command::new("id").arg("-u").output()?;
+            let uid_text = String::from_utf8_lossy(&uid_output.stdout).trim().to_string();
+            let domain = format!("gui/{}", uid_text);
+            let bootstrap_ok = Command::new("launchctl")
+                .arg("bootstrap")
+                .arg(&domain)
+                .arg(plist_path)
+                .status()
+                .map(|s| s.success())
+                .unwrap_or(false);
+            if !bootstrap_ok {
+                let _ = Command::new("launchctl")
+                    .arg("load")
+                    .arg("-w")
+                    .arg(plist_path)
+                    .status();
+            }
+            let target = format!("{}/{}", domain, LAUNCHD_LABEL);
+            let _ = Command::new("launchctl")
+                .args(["kickstart", "-k", &target])
+                .status();
+        }
+        InstalledService::Systemd { .. } => {
+            println!("Starting systemd user service (legion.service)...");
+            let _ = Command::new("systemctl")
+                .args(["--user", "daemon-reload"])
+                .status();
+            let status = Command::new("systemctl")
+                .args(["--user", "start", "legion.service"])
+                .status()?;
+            if !status.success() {
+                return Err("failed to start legion.service via systemctl --user".into());
+            }
+        }
+        InstalledService::ScheduledTask { task_name, .. } => {
+            println!("Starting scheduled task ({})...", task_name);
+            let status = Command::new("powershell")
+                .args([
+                    "-NoProfile",
+                    "-Command",
+                    &format!("Start-ScheduledTask -TaskName '{}'", task_name),
+                ])
+                .status()?;
+            if !status.success() {
+                return Err(format!("failed to start scheduled task {}", task_name).into());
+            }
+        }
+    }
+    Ok(())
+}
+
+fn resolve_target_data_dir(
+    options: &SelfUpdateOptions,
+    service: Option<&InstalledService>,
+) -> Option<PathBuf> {
+    if let Some(explicit) = options.explicit_data_dir.as_deref() {
+        let trimmed = explicit.trim();
+        if !trimmed.is_empty() {
+            return Some(PathBuf::from(trimmed));
+        }
+    }
+    if let Some(svc) = service {
+        let svc_dir = match svc {
+            InstalledService::Launchd { args, .. } => args.data_dir.as_deref(),
+            InstalledService::Systemd { args, .. } => args.data_dir.as_deref(),
+            InstalledService::ScheduledTask { args, .. } => args.data_dir.as_deref(),
+        };
+        if let Some(dir) = svc_dir {
+            return Some(PathBuf::from(dir));
+        }
+    }
+    if let Some(home_dir) = resolve_home_dir() {
+        let home_data = home_dir.join("legion").join("data");
+        if home_data.join("legion.db").is_file() {
+            return Some(home_data);
+        }
+    }
+    let cwd_data = PathBuf::from("data");
+    if cwd_data.join("legion.db").is_file() {
+        return Some(cwd_data);
+    }
+    None
+}
+
+fn resolve_target_bind(
+    options: &SelfUpdateOptions,
+    service: Option<&InstalledService>,
+) -> String {
+    if let Some(explicit) = options.explicit_bind.as_deref() {
+        let trimmed = explicit.trim();
+        if !trimmed.is_empty() {
+            return trimmed.to_string();
+        }
+    }
+    if let Some(svc) = service {
+        let svc_bind = match svc {
+            InstalledService::Launchd { args, .. } => args.bind.as_deref(),
+            InstalledService::Systemd { args, .. } => args.bind.as_deref(),
+            InstalledService::ScheduledTask { args, .. } => args.bind.as_deref(),
+        };
+        if let Some(bind) = svc_bind {
+            return bind.to_string();
+        }
+    }
+    "127.0.0.1:12910".to_string()
+}
+
+fn resolve_target_key_file(
+    options: &SelfUpdateOptions,
+    service: Option<&InstalledService>,
+) -> Option<String> {
+    if let Some(explicit) = options.key_file.as_deref() {
+        let trimmed = explicit.trim();
+        if !trimmed.is_empty() {
+            return Some(trimmed.to_string());
+        }
+    }
+    if let Some(svc) = service {
+        let svc_key = match svc {
+            InstalledService::Launchd { args, .. } => args.key_file.as_deref(),
+            InstalledService::Systemd { args, .. } => args.key_file.as_deref(),
+            InstalledService::ScheduledTask { args, .. } => args.key_file.as_deref(),
+        };
+        return svc_key.map(str::to_string);
+    }
+    None
+}
+
+pub fn ensure_vexillum_aliases(
+    vexillum_exe_path: &Path,
+) -> Result<Vec<String>, Box<dyn std::error::Error>> {
+    let parent_directory = vexillum_exe_path
+        .parent()
+        .ok_or("cannot resolve executable directory")?;
+    let target_file_name = vexillum_exe_path
+        .file_name()
+        .and_then(|value| value.to_str())
+        .unwrap_or(if cfg!(windows) { "vexillum.exe" } else { "vexillum" });
+    let mut created_aliases = Vec::new();
+
+    #[cfg(unix)]
+    {
+        for alias_name in CLI_ALIAS_NAMES {
+            let alias_path = parent_directory.join(alias_name);
+            if let Ok(metadata) = fs::symlink_metadata(&alias_path) {
+                if !metadata.file_type().is_symlink() {
+                    continue;
+                }
+                let _ = fs::remove_file(&alias_path);
+            }
+            std::os::unix::fs::symlink(target_file_name, &alias_path)?;
+            created_aliases.push((*alias_name).to_string());
+        }
+    }
+
+    #[cfg(windows)]
+    {
+        let wrapper_body = format!("@echo off\r\n\"%~dp0{}\" %*\r\n", target_file_name);
+        for alias_name in CLI_ALIAS_NAMES {
+            let cmd_name = format!("{}.cmd", alias_name);
+            let alias_path = parent_directory.join(&cmd_name);
+            if alias_path.exists() {
+                let existing = fs::read_to_string(&alias_path).unwrap_or_default();
+                if !existing.contains("vexillum") {
+                    continue;
+                }
+            }
+            fs::write(&alias_path, wrapper_body.as_bytes())?;
+            created_aliases.push(cmd_name);
+        }
+    }
+
+    Ok(created_aliases)
+}
+
+fn clear_macos_quarantine(target_path: &Path) {
+    #[cfg(target_os = "macos")]
+    {
+        let _ = Command::new("xattr")
+            .arg("-d")
+            .arg("com.apple.quarantine")
+            .arg(target_path)
+            .output();
+    }
+    let _ = target_path;
+}
+
+fn confirm_downgrade_update(
+    current_version: &str,
+    target_tag: &str,
+) -> Result<(), Box<dyn std::error::Error>> {
+    eprintln!();
+    eprintln!("==================================================");
+    eprintln!(
+        "[WARNING] Downgrading legion from v{} -> {}",
+        current_version, target_tag
+    );
+    eprintln!(
+        "[경고] 상위 버전(v{})에서 하위 버전({})으로 다운그레이드를 진행하면,",
+        current_version, target_tag
+    );
+    eprintln!(
+        "상위 버전에서 추가된 DB 필드·테이블·멀티 워크스페이스 데이터가 손실되거나 축소될 수 있습니다."
+    );
+    eprintln!(
+        "진행 전 자동으로 .bak 백업 파일이 생성됩니다. 계속하시겠습니까? [y/N]: "
+    );
+    eprintln!("==================================================");
+    let mut answer = String::new();
+    std::io::stdin().read_line(&mut answer)?;
+    let normalized = answer.trim().to_ascii_lowercase();
+    if normalized != "y" && normalized != "yes" {
+        return Err("downgrade aborted by user (pass -y / --yes to accept data-loss warning)".into());
+    }
+    Ok(())
+}
+
+fn run_recension_command(
+    recension_bin: &Path,
+    data_dir: &Path,
+    key_file: Option<&str>,
+    downgrade_target_version: Option<&str>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let mut command = Command::new(recension_bin);
+    command.arg("--data-dir").arg(data_dir);
+    if let Some(kf) = key_file.map(str::trim).filter(|v| !v.is_empty()) {
+        command.arg("--key-file").arg(kf);
+    }
+    if let Some(target_ver) = downgrade_target_version {
+        let plain_ver = target_ver.trim().trim_start_matches(['v', 'V']);
+        command.arg("--target-version").arg(plain_ver).arg("--yes");
+    }
+    println!("Running database migration: {} ...", recension_bin.display());
+    let status = command.status()?;
+    if !status.success() {
+        return Err(format!(
+            "{} exited with non-zero status ({:?}); service was NOT restarted so backup stays intact",
+            recension_bin.display(),
+            status.code()
+        )
+        .into());
+    }
+    Ok(())
+}
+
 pub async fn run_self_update(
     binary_prefix: &str,
     current_version: &str,
+) -> Result<(), Box<dyn std::error::Error>> {
+    run_self_update_with_options(binary_prefix, current_version, SelfUpdateOptions::default()).await
+}
+
+pub async fn run_self_update_with_options(
+    binary_prefix: &str,
+    current_version: &str,
+    options: SelfUpdateOptions,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let asset_name = current_asset_name(binary_prefix)?;
     let companion_recension_asset = if binary_prefix == "legion" {
@@ -340,12 +882,36 @@ pub async fn run_self_update(
     else {
         None
     };
+    let companion_vexillum_asset = if binary_prefix == "legion" {
+        Some(current_asset_name("vexillum")?)
+    }
+    else {
+        None
+    };
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(60))
         .build()?;
 
+    let release_api_url = match options
+        .requested_version
+        .as_deref()
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
+    {
+        Some(requested_raw) => {
+            let normalized_tag = if requested_raw.starts_with('v') || requested_raw.starts_with('V') {
+                requested_raw.to_string()
+            }
+            else {
+                format!("v{}", requested_raw)
+            };
+            format!("{}/{}", GITHUB_TAG_RELEASE_BASE_URL, normalized_tag)
+        }
+        None => GITHUB_LATEST_RELEASE_URL.to_string(),
+    };
+
     let release_response = client
-        .get(GITHUB_LATEST_RELEASE_URL)
+        .get(&release_api_url)
         .header("User-Agent", "legion-updater")
         .header("Accept", "application/vnd.github+json")
         .send()
@@ -359,20 +925,73 @@ pub async fn run_self_update(
     let latest_tag = release_json
         .get("tag_name")
         .and_then(|value| value.as_str())
-        .ok_or("missing tag_name in latest GitHub release")?;
+        .ok_or("missing tag_name in GitHub release")?;
 
-    if !is_newer_version(current_version, latest_tag) {
+    let is_downgrade = match (parse_semver(current_version), parse_semver(latest_tag)) {
+        (Some(cur), Some(target)) => target < cur,
+        _ => false,
+    };
+
+    let current_exe_path = std::env::current_exe()?;
+    let parent_directory = current_exe_path
+        .parent()
+        .ok_or("cannot resolve executable directory")?;
+    let file_name = current_exe_path
+        .file_name()
+        .and_then(|value| value.to_str())
+        .ok_or("cannot resolve executable file name")?;
+    let vex_bin_name = if cfg!(windows) {
+        "vexillum.exe"
+    }
+    else {
+        "vexillum"
+    };
+    let rec_bin_name = if cfg!(windows) {
+        "recension.exe"
+    }
+    else {
+        "recension"
+    };
+
+    if options.requested_version.is_none() && !is_newer_version(current_version, latest_tag) {
+        if binary_prefix == "vexillum" {
+            let _ = ensure_vexillum_aliases(&current_exe_path);
+        }
+        else if binary_prefix == "legion" {
+            let sibling_vex = parent_directory.join(vex_bin_name);
+            if sibling_vex.is_file() {
+                let _ = ensure_vexillum_aliases(&sibling_vex);
+            }
+        }
         println!("Already up to date (v{}, latest: {})", current_version, latest_tag);
         return Ok(());
+    }
+
+    if options.requested_version.is_some()
+        && parse_semver(current_version) == parse_semver(latest_tag)
+    {
+        if binary_prefix == "legion" {
+            let sibling_vex = parent_directory.join(vex_bin_name);
+            if sibling_vex.is_file() {
+                let _ = ensure_vexillum_aliases(&sibling_vex);
+            }
+        }
+        println!("Already at {} (v{}).", latest_tag, current_version);
+        return Ok(());
+    }
+
+    if is_downgrade && !options.assume_yes {
+        confirm_downgrade_update(current_version, latest_tag)?;
     }
 
     let assets = release_json
         .get("assets")
         .and_then(|value| value.as_array())
-        .ok_or("missing assets list in latest GitHub release")?;
+        .ok_or("missing assets list in GitHub release")?;
 
     let mut download_url: Option<String> = None;
     let mut recension_url: Option<String> = None;
+    let mut vexillum_url: Option<String> = None;
     let mut checksums_url: Option<String> = None;
 
     for asset in assets {
@@ -389,6 +1008,9 @@ pub async fn run_self_update(
         }
         else if companion_recension_asset.as_deref() == Some(name) {
             recension_url = Some(url.to_string());
+        }
+        else if companion_vexillum_asset.as_deref() == Some(name) {
+            vexillum_url = Some(url.to_string());
         }
         else if name == "SHA256SUMS.txt" {
             checksums_url = Some(url.to_string());
@@ -420,38 +1042,116 @@ pub async fn run_self_update(
     let binary_bytes =
         download_and_verify_asset(&client, &binary_url, &asset_name, sums_text.as_deref()).await?;
 
-    let current_exe_path = std::env::current_exe()?;
-    let parent_directory = current_exe_path
-        .parent()
-        .ok_or("cannot resolve executable directory")?;
-    let file_name = current_exe_path
-        .file_name()
-        .and_then(|value| value.to_str())
-        .ok_or("cannot resolve executable file name")?;
+    let rec_bytes = if let (Some(rec_asset), Some(rec_url)) = (&companion_recension_asset, &recension_url) {
+        println!("Downloading {} ({})...", rec_asset, latest_tag);
+        Some(download_and_verify_asset(&client, rec_url, rec_asset, sums_text.as_deref()).await?)
+    }
+    else {
+        None
+    };
+
+    let vex_bytes = if let (Some(vex_asset), Some(vex_url)) = (&companion_vexillum_asset, &vexillum_url) {
+        println!("Downloading {} ({})...", vex_asset, latest_tag);
+        Some(download_and_verify_asset(&client, vex_url, vex_asset, sums_text.as_deref()).await?)
+    }
+    else {
+        None
+    };
+
+    let installed_service = if binary_prefix == "legion" {
+        detect_installed_service()
+    }
+    else {
+        None
+    };
+    let target_data_dir = if binary_prefix == "legion" {
+        resolve_target_data_dir(&options, installed_service.as_ref())
+    }
+    else {
+        None
+    };
+    let target_key_file = resolve_target_key_file(&options, installed_service.as_ref());
+    let target_bind = resolve_target_bind(&options, installed_service.as_ref());
+
+    let mut service_was_stopped = false;
+    if let Some(service) = installed_service.as_ref() {
+        stop_installed_service(service);
+        service_was_stopped = true;
+    }
+
+    let rec_target = parent_directory.join(rec_bin_name);
+    if is_downgrade && binary_prefix == "legion" {
+        if let Some(data_dir) = target_data_dir.as_ref() {
+            if data_dir.join("legion.db").is_file() && rec_target.is_file() {
+                run_recension_command(
+                    &rec_target,
+                    data_dir,
+                    target_key_file.as_deref(),
+                    Some(latest_tag),
+                )?;
+            }
+        }
+    }
 
     let staged_path = parent_directory.join(format!("{}.new", file_name));
     fs::write(&staged_path, &binary_bytes)?;
     install_staged_binary(&staged_path, &current_exe_path)?;
-
+    clear_macos_quarantine(&current_exe_path);
     println!("Updated {} to {} (v{} -> {}).", file_name, latest_tag, current_version, latest_tag);
 
-    if let (Some(rec_asset), Some(rec_url)) = (companion_recension_asset, recension_url) {
-        println!("Downloading {} ({})...", rec_asset, latest_tag);
-        let rec_bytes =
-            download_and_verify_asset(&client, &rec_url, &rec_asset, sums_text.as_deref()).await?;
-        let rec_bin_name = if cfg!(windows) {
-            "recension.exe"
-        }
-        else {
-            "recension"
-        };
-        let rec_target = parent_directory.join(rec_bin_name);
+    if let Some(bytes) = rec_bytes {
         let rec_staged = parent_directory.join(format!("{}.new", rec_bin_name));
-        fs::write(&rec_staged, &rec_bytes)?;
+        fs::write(&rec_staged, &bytes)?;
         install_staged_binary(&rec_staged, &rec_target)?;
+        clear_macos_quarantine(&rec_target);
         println!("Updated {} -> {}.", rec_bin_name, rec_target.display());
+    }
+
+    if let Some(bytes) = vex_bytes {
+        let vex_target = parent_directory.join(vex_bin_name);
+        let vex_staged = parent_directory.join(format!("{}.new", vex_bin_name));
+        fs::write(&vex_staged, &bytes)?;
+        install_staged_binary(&vex_staged, &vex_target)?;
+        clear_macos_quarantine(&vex_target);
+        println!("Updated {} -> {}.", vex_bin_name, vex_target.display());
+        if let Ok(created) = ensure_vexillum_aliases(&vex_target) {
+            if !created.is_empty() {
+                println!("Ensured CLI aliases: {}", created.join(", "));
+            }
+        }
+    }
+
+    if !is_downgrade && binary_prefix == "legion" {
+        if let Some(data_dir) = target_data_dir.as_ref() {
+            if data_dir.join("legion.db").is_file() && rec_target.is_file() {
+                run_recension_command(
+                    &rec_target,
+                    data_dir,
+                    target_key_file.as_deref(),
+                    None,
+                )?;
+            }
+        }
+    }
+
+    if service_was_stopped {
+        if let Some(service) = installed_service.as_ref() {
+            start_installed_service(service)?;
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            let health_url = format!("{}/health", probe_base_url(&target_bind));
+            match client.get(&health_url).send().await {
+                Ok(resp) if resp.status().is_success() => {
+                    println!("Verified running server: {} (healthy)", health_url);
+                }
+                _ => {
+                    println!("Service restarted (bind: {}). Check status with `legion --status` if still warming up.", target_bind);
+                }
+            }
+        }
+    }
+    else if binary_prefix == "legion" && target_data_dir.is_none() {
         println!(
-            "If upgrading across schema generations (e.g. v0.3.5 -> v0.3.6), stop the running legion server, run `{} --data-dir <data-dir>`, then start legion again.",
+            "No registered service or data directory detected automatically. Run `{} --data-dir <data-dir>` if migrating manually.",
             rec_bin_name
         );
     }
@@ -547,5 +1247,55 @@ mod tests {
         assert!(is_newer_version("0.1.0", "v0.2.0"));
         assert!(!is_newer_version("0.2.0", "v0.2.0"));
         assert!(!is_newer_version("0.2.0", "v0.1.9"));
+    }
+
+    #[test]
+    fn test_service_arg_parsers() {
+        let plist = r#"
+<plist version="1.0"><dict>
+  <key>Label</key><string>com.legion.server</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/Users/test/.local/bin/legion</string>
+    <string>--bind</string>
+    <string>0.0.0.0:12910</string>
+    <string>--data-dir</string>
+    <string>/Users/test/legion/data</string>
+    <string>--key-file=/Users/test/keys/legion.key</string>
+  </array>
+</dict></plist>"#;
+        let parsed_plist = parse_launchd_plist_args(plist);
+        assert_eq!(parsed_plist.bind.as_deref(), Some("0.0.0.0:12910"));
+        assert_eq!(parsed_plist.data_dir.as_deref(), Some("/Users/test/legion/data"));
+        assert_eq!(parsed_plist.key_file.as_deref(), Some("/Users/test/keys/legion.key"));
+
+        let unit = "[Unit]\nDescription=Legion\n[Service]\nExecStart=/home/u/.local/bin/legion --bind 127.0.0.1:12911 --data-dir \"/home/u/legion data\"\n";
+        let parsed_systemd = parse_systemd_exec_start(unit);
+        assert_eq!(parsed_systemd.bind.as_deref(), Some("127.0.0.1:12911"));
+        assert_eq!(parsed_systemd.data_dir.as_deref(), Some("/home/u/legion data"));
+
+        let win_args = "--bind \"0.0.0.0:12910\" --data-dir \"C:\\Users\\Me\\legion data\"";
+        let parsed_win = parse_cli_flag_args(win_args);
+        assert_eq!(parsed_win.bind.as_deref(), Some("0.0.0.0:12910"));
+        assert_eq!(parsed_win.data_dir.as_deref(), Some("C:\\Users\\Me\\legion data"));
+    }
+
+    #[test]
+    fn test_ensure_vexillum_aliases_preserves_unrelated_files() {
+        let dir = std::env::temp_dir().join(format!("legion_alias_test_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let target_name = if cfg!(windows) { "vexillum.exe" } else { "vexillum" };
+        let vex_path = dir.join(target_name);
+        fs::write(&vex_path, b"dummy").unwrap();
+
+        let vx_name = if cfg!(windows) { "vx.cmd" } else { "vx" };
+        let unrelated_vx = dir.join(vx_name);
+        fs::write(&unrelated_vx, b"keep-me").unwrap();
+
+        let created = ensure_vexillum_aliases(&vex_path).unwrap();
+        assert!(!created.iter().any(|item| item == vx_name));
+        assert_eq!(fs::read(&unrelated_vx).unwrap(), b"keep-me");
+        let _ = fs::remove_dir_all(&dir);
     }
 }

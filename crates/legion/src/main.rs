@@ -40,9 +40,26 @@ struct ServerCli {
     #[arg(long, default_value_t = false)]
     status: bool,
 
-    /// Update legion binary from the latest GitHub Release
+    /// Update legion (plus companion recension/vexillum), migrate DB, and restart service
     #[arg(long, default_value_t = false)]
     update: bool,
+
+    /// Target release tag when running --update (e.g. v0.3.5 for downgrade, default: latest)
+    #[arg(long = "version-tag", visible_alias = "target-version")]
+    version_tag: Option<String>,
+
+    /// Automatically accept downgrade data-loss warning during --update
+    #[arg(short = 'y', long = "yes", default_value_t = false)]
+    yes: bool,
+}
+
+fn has_explicit_cli_or_env_flag(flag_name: &str, env_name: &str) -> bool {
+    let equals_prefix = format!("{}=", flag_name);
+    let from_args = std::env::args().any(|arg| arg == flag_name || arg.starts_with(&equals_prefix));
+    let from_env = std::env::var_os(env_name)
+        .map(|value| !value.is_empty())
+        .unwrap_or(false);
+    from_args || from_env
 }
 
 #[tokio::main]
@@ -58,7 +75,26 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         return Ok(());
     }
     if parsed_arguments.update {
-        ops::run_self_update("legion", env!("CARGO_PKG_VERSION")).await?;
+        let explicit_data_dir = if has_explicit_cli_or_env_flag("--data-dir", "LEGION_DATA_DIR") {
+            Some(parsed_arguments.data_dir.clone())
+        }
+        else {
+            None
+        };
+        let explicit_bind = if has_explicit_cli_or_env_flag("--bind", "LEGION_BIND") {
+            Some(parsed_arguments.bind.clone())
+        }
+        else {
+            None
+        };
+        let update_options = ops::SelfUpdateOptions {
+            explicit_data_dir,
+            key_file: parsed_arguments.key_file.clone(),
+            explicit_bind,
+            requested_version: parsed_arguments.version_tag.clone(),
+            assume_yes: parsed_arguments.yes,
+        };
+        ops::run_self_update_with_options("legion", env!("CARGO_PKG_VERSION"), update_options).await?;
         return Ok(());
     }
     broker::run_server(
