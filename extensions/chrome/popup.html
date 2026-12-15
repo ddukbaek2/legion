@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Vexillum Web Wake Bridge</title>
+    <link rel="stylesheet" href="popup.css" />
+  </head>
+  <body>
+    <main class="popup-shell">
+      <header class="popup-header">
+        <div class="brand-row">
+          <img class="brand-icon" src="icons/icon-48.png" alt="Vexillum" width="28" height="28" />
+          <div>
+            <h1 id="popupTitle">Vexillum Web Wake</h1>
+            <p id="popupSubtitle" class="subtitle"></p>
+          </div>
+        </div>
+        <span id="statusBadge" class="status-badge" data-state="idle">IDLE</span>
+      </header>
+
+      <section id="identityCard" class="identity-card hidden">
+        <span id="identityLabel" class="muted-label"></span>
+        <strong id="identityValue"></strong>
+      </section>
+
+      <section id="errorBanner" class="error-banner hidden"></section>
+
+      <section class="form-section">
+        <label class="field-label" for="serverHostInput" id="serverHostLabel"></label>
+        <input
+          id="serverHostInput"
+          class="text-input"
+          type="url"
+          placeholder="https://imlegion.com"
+          autocomplete="off"
+        />
+
+        <label class="field-label" for="agentTokenInput" id="agentTokenLabel"></label>
+        <div class="token-row">
+          <input
+            id="agentTokenInput"
+            class="text-input"
+            type="password"
+            placeholder="Bearer / agent token"
+            autocomplete="off"
+          />
+          <button id="toggleTokenButton" class="secondary-button compact-button" type="button"></button>
+        </div>
+
+        <label class="toggle-row" for="wakeEnabledCheckbox">
+          <input id="wakeEnabledCheckbox" type="checkbox" />
+          <span id="wakeEnabledLabel"></span>
+        </label>
+
+        <label class="toggle-row" for="autoFillCheckbox">
+          <input id="autoFillCheckbox" type="checkbox" />
+          <span id="autoFillLabel"></span>
+        </label>
+
+        <label class="toggle-row" for="autoSubmitCheckbox">
+          <input id="autoSubmitCheckbox" type="checkbox" />
+          <span id="autoSubmitLabel"></span>
+        </label>
+
+        <div class="tab-binding-box">
+          <div class="tab-binding-header">
+            <span id="boundTabLabel" class="muted-label"></span>
+            <span id="boundTabValue" class="bound-tab-value"></span>
+          </div>
+          <div class="button-row">
+            <button id="bindCurrentTabButton" class="secondary-button" type="button"></button>
+            <button id="clearBoundTabButton" class="ghost-button" type="button"></button>
+          </div>
+        </div>
+
+        <div class="button-row primary-actions">
+          <button id="saveSettingsButton" class="primary-button" type="button"></button>
+          <button id="testConnectionButton" class="secondary-button" type="button"></button>
+        </div>
+      </section>
+
+      <section class="recent-section">
+        <div class="recent-header">
+          <h2 id="recentWakesTitle"></h2>
+          <button id="clearRecentButton" class="ghost-button" type="button"></button>
+        </div>
+        <ul id="recentWakesList" class="recent-list"></ul>
+        <p id="emptyRecentLabel" class="empty-state"></p>
+      </section>
+    </main>
+
+    <script src="popup.js"></script>
+  </body>
+</html>

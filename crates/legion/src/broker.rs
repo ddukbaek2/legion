@@ -1,8 +1,8 @@
 use crate::db::{
     format_agent_line, format_who_line, format_wire_lines, format_wire_lines_with_prompts,
-    normalize_channel, parse_wake_mode_int, AgentInfo, AgentUpdateFields, ChannelInfo,
-    ChannelUpdateFields, FileInfo, HistoryQuery, MessageRecord, Store, StoreError, WakeConfig,
-    MAX_AVATAR_BYTES, MAX_FILE_BYTES,
+    normalize_channel, parse_agent_scope, parse_wake_mode_int, AgentInfo, AgentUpdateFields,
+    ChannelInfo, ChannelUpdateFields, FileInfo, HistoryQuery, MessageRecord, MessageSendOptions,
+    Store, StoreError, WakeConfig, MAX_AVATAR_BYTES, MAX_FILE_BYTES,
 };
 use axum::{
     body::Bytes,
@@ -41,6 +41,17 @@ struct DebounceState {
     sender: String,
     message_id: Option<i64>,
     priority: u8,
+    call_all_or_unfiltered: bool,
+    explicit_call_all: bool,
+    call_targets: HashSet<String>,
+}
+
+struct DebounceOutcome {
+    sender: String,
+    message_id: Option<i64>,
+    call_all_or_unfiltered: bool,
+    explicit_call_all: bool,
+    call_targets: HashSet<String>,
 }
 
 #[derive(Default)]
@@ -126,12 +137,52 @@ impl WakeRegistry {
         guard.pending.remove(agent_id);
     }
 
+    pub fn rename_pending_target(&self, old_target: &str, new_target: &str) {
+        let old_trimmed = old_target.trim();
+        let new_trimmed = new_target.trim();
+        if old_trimmed.is_empty() || new_trimmed.is_empty() || old_trimmed == new_trimmed {
+            return;
+        }
+        let mut guard = self.inner.lock().unwrap();
+        for queue in guard.pending.values_mut() {
+            for event in queue.iter_mut() {
+                if event.agent == old_trimmed {
+                    event.agent = new_trimmed.to_string();
+                }
+                if event.target == old_trimmed {
+                    event.target = new_trimmed.to_string();
+                }
+                if event.sender == old_trimmed {
+                    event.sender = new_trimmed.to_string();
+                }
+            }
+        }
+        let old_debounce_key = format!("auto:{}", old_trimmed);
+        let new_debounce_key = format!("auto:{}", new_trimmed);
+        if let Some(old_state) = guard.debounce_states.remove(&old_debounce_key) {
+            guard.debounce_states.insert(new_debounce_key, old_state);
+        }
+    }
+
+    #[allow(dead_code)]
     pub fn bump_debounce_with_priority(
         &self,
         key: &str,
         sender: &str,
         message_id: Option<i64>,
         priority: u8,
+    ) -> u64 {
+        self.bump_debounce_with_call(key, sender, message_id, priority, &[], false)
+    }
+
+    pub fn bump_debounce_with_call(
+        &self,
+        key: &str,
+        sender: &str,
+        message_id: Option<i64>,
+        priority: u8,
+        call_targets: &[String],
+        call_all: bool,
     ) -> u64 {
         let mut guard = self.inner.lock().unwrap();
         let entry = guard.debounce_states.entry(key.to_string()).or_default();
@@ -143,14 +194,42 @@ impl WakeRegistry {
             entry.message_id = message_id;
             entry.priority = priority;
         }
+        if first_event {
+            entry.call_targets.clear();
+            for target_name in call_targets {
+                let trimmed = target_name.trim();
+                if !trimmed.is_empty() {
+                    entry.call_targets.insert(trimmed.to_string());
+                }
+            }
+            entry.explicit_call_all = call_all;
+            entry.call_all_or_unfiltered = call_all || entry.call_targets.is_empty();
+        }
+        else {
+            if call_all {
+                entry.explicit_call_all = true;
+                entry.call_all_or_unfiltered = true;
+            }
+            else if call_targets.is_empty() {
+                entry.call_all_or_unfiltered = true;
+            }
+            else {
+                for target_name in call_targets {
+                    let trimmed = target_name.trim();
+                    if !trimmed.is_empty() {
+                        entry.call_targets.insert(trimmed.to_string());
+                    }
+                }
+            }
+        }
         next_token
     }
 
-    pub fn take_debounce_if_latest(
+    fn take_debounce_outcome_if_latest(
         &self,
         key: &str,
         token: u64,
-    ) -> Option<(String, Option<i64>)> {
+    ) -> Option<DebounceOutcome> {
         let mut guard = self.inner.lock().unwrap();
         let matches = guard
             .debounce_states
@@ -159,10 +238,23 @@ impl WakeRegistry {
         if !matches {
             return None;
         }
-        guard
-            .debounce_states
-            .remove(key)
-            .map(|entry| (entry.sender, entry.message_id))
+        guard.debounce_states.remove(key).map(|entry| DebounceOutcome {
+            sender: entry.sender,
+            message_id: entry.message_id,
+            call_all_or_unfiltered: entry.call_all_or_unfiltered,
+            explicit_call_all: entry.explicit_call_all,
+            call_targets: entry.call_targets,
+        })
+    }
+
+    #[allow(dead_code)]
+    pub fn take_debounce_if_latest(
+        &self,
+        key: &str,
+        token: u64,
+    ) -> Option<(String, Option<i64>)> {
+        self.take_debounce_outcome_if_latest(key, token)
+            .map(|outcome| (outcome.sender, outcome.message_id))
     }
 
     pub fn remove_agent(&self, agent_id: &str) {
@@ -238,6 +330,12 @@ pub struct CreateAgentReq {
     pub device_info: Option<String>,
     #[serde(default)]
     pub memo: Option<String>,
+    #[serde(default)]
+    pub color: Option<String>,
+    #[serde(default)]
+    pub scope: Option<String>,
+    #[serde(default)]
+    pub is_active: Option<bool>,
 }
 
 #[derive(Deserialize)]
@@ -261,6 +359,12 @@ pub struct UpdateAgentReq {
     #[serde(default)]
     pub memo: Option<String>,
     #[serde(default)]
+    pub is_active: Option<bool>,
+    #[serde(default)]
+    pub color: Option<String>,
+    #[serde(default)]
+    pub scope: Option<String>,
+    #[serde(default)]
     pub wake_url: Option<String>,
     #[serde(default)]
     pub auto_wake: Option<bool>,
@@ -269,10 +373,22 @@ pub struct UpdateAgentReq {
 }
 
 #[derive(Deserialize)]
+pub struct CloneAgentReq {
+    #[serde(default)]
+    pub name: Option<String>,
+}
+
+#[derive(Deserialize)]
 pub struct CreateChannelReq {
     pub name: String,
     #[serde(default)]
     pub description: String,
+    #[serde(default)]
+    pub color: Option<String>,
+    #[serde(default)]
+    pub topic: Option<String>,
+    #[serde(default)]
+    pub memo: Option<String>,
     #[serde(default)]
     pub system_prompt: String,
 }
@@ -283,6 +399,12 @@ pub struct UpdateChannelReq {
     pub name: Option<String>,
     #[serde(default)]
     pub description: Option<String>,
+    #[serde(default)]
+    pub color: Option<String>,
+    #[serde(default)]
+    pub topic: Option<String>,
+    #[serde(default)]
+    pub memo: Option<String>,
     #[serde(default)]
     pub auto_wake: Option<bool>,
     #[serde(default)]
@@ -295,6 +417,12 @@ pub struct UpdateChannelReq {
     pub max_messages: Option<i64>,
     #[serde(default)]
     pub reset_message_limit: Option<bool>,
+}
+
+#[derive(Deserialize)]
+pub struct ChannelMemberActiveReq {
+    pub agent: String,
+    pub active: bool,
 }
 
 #[derive(Deserialize)]
@@ -334,28 +462,52 @@ pub struct AgentChannelDeleteQuery {
 
 #[derive(Deserialize)]
 pub struct PubReq {
+    #[serde(default)]
     pub target: String,
+    #[serde(default)]
     pub payload: String,
     #[serde(default = "default_true")]
     pub piggyback: bool,
     #[serde(default)]
     pub file_ids: Vec<String>,
+    #[serde(default)]
+    pub reply_to: Option<i64>,
+    #[serde(default, alias = "targets")]
+    pub call_targets: Vec<String>,
+    #[serde(default)]
+    pub call_all: bool,
+    #[serde(default)]
+    pub no_reply: bool,
 }
 
 #[derive(Deserialize)]
 pub struct UserPubReq {
     #[serde(default)]
     pub sender: Option<String>,
+    #[serde(default)]
     pub target: String,
+    #[serde(default)]
     pub payload: String,
     #[serde(default)]
     pub file_ids: Vec<String>,
+    #[serde(default)]
+    pub reply_to: Option<i64>,
+    #[serde(default, alias = "targets")]
+    pub call_targets: Vec<String>,
+    #[serde(default)]
+    pub call_all: bool,
+    #[serde(default)]
+    pub no_reply: bool,
 }
 
 #[derive(Deserialize)]
 pub struct UpdateConfigReq {
     #[serde(default)]
     pub user_name: Option<String>,
+    #[serde(default)]
+    pub user_title: Option<String>,
+    #[serde(default)]
+    pub user_description: Option<String>,
     #[serde(default)]
     pub legion_name: Option<String>,
     #[serde(default)]
@@ -577,7 +729,10 @@ pub fn build_router(state: Arc<AppState>) -> Router {
     Router::new()
         .route("/", get(dashboard))
         .route("/favicon.svg", get(favicon_svg))
-        .route("/favicon.ico", get(favicon_svg))
+        .route("/favicon.ico", get(favicon_ico))
+        .route("/icon-192.png", get(pwa_icon_192))
+        .route("/icon-512.png", get(pwa_icon_512))
+        .route("/apple-touch-icon.png", get(apple_touch_icon))
         .route("/manifest.webmanifest", get(manifest_webmanifest))
         .route("/health", get(|| async { "OK" }))
         .route("/api/auth/status", get(api_auth_status))
@@ -618,6 +773,10 @@ pub fn build_router(state: Arc<AppState>) -> Router {
                 .layer(DefaultBodyLimit::max(MAX_AVATAR_BYTES + 4096)),
         )
         .route(
+            "/api/user/agents/:name/clone",
+            post(user_clone_agent),
+        )
+        .route(
             "/api/user/agents/:name/ack-dm",
             post(user_ack_agent_dm),
         )
@@ -640,12 +799,32 @@ pub fn build_router(state: Arc<AppState>) -> Router {
             put(user_update_channel).delete(user_delete_channel),
         )
         .route(
+            "/api/user/channels/:name/avatar",
+            get(user_get_channel_avatar)
+                .post(user_upload_channel_avatar)
+                .put(user_upload_channel_avatar)
+                .delete(user_delete_channel_avatar)
+                .layer(DefaultBodyLimit::max(MAX_AVATAR_BYTES + 4096)),
+        )
+        .route(
             "/api/user/channels/:name/members",
             post(user_add_channel_member).delete(user_remove_channel_member),
         )
         .route(
+            "/api/user/channels/:name/members/active",
+            put(user_set_channel_member_active),
+        )
+        .route(
             "/api/user/channels/:name/speakers",
             put(user_set_channel_speakers),
+        )
+        .route(
+            "/api/user/profile/avatar",
+            get(user_get_user_avatar)
+                .post(user_upload_user_avatar)
+                .put(user_upload_user_avatar)
+                .delete(user_delete_user_avatar)
+                .layer(DefaultBodyLimit::max(MAX_AVATAR_BYTES + 4096)),
         )
         .route(
             "/api/user/messages",
@@ -731,28 +910,42 @@ async fn dashboard() -> Html<&'static str> {
     Html(DASHBOARD_HTML)
 }
 
-async fn favicon_svg() -> Response {
-    const FAVICON_SVG: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
-  <defs>
-    <linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="#8b92ff"/>
-      <stop offset="100%" stop-color="#5258a9"/>
-    </linearGradient>
-  </defs>
-  <rect width="64" height="64" rx="16" fill="#131318"/>
-  <path d="M32 10L50 18V33C50 44 41.5 52 32 55C22.5 52 14 44 14 33V18L32 10Z" fill="url(#g)"/>
-  <path d="M25 22V40H40V34.5H30.5V22H25Z" fill="#ffffff"/>
-</svg>"##;
-    let mut response = (StatusCode::OK, FAVICON_SVG).into_response();
+fn serve_static_asset(bytes: &'static [u8], content_type: &'static str) -> Response {
+    let mut response = (StatusCode::OK, bytes).into_response();
     response.headers_mut().insert(
         header::CONTENT_TYPE,
-        HeaderValue::from_static("image/svg+xml; charset=utf-8"),
+        HeaderValue::from_static(content_type),
     );
     response.headers_mut().insert(
         header::CACHE_CONTROL,
         HeaderValue::from_static("public, max-age=86400"),
     );
     response
+}
+
+async fn favicon_svg() -> Response {
+    const FAVICON_SVG_BYTES: &[u8] = include_bytes!("../assets/favicon.svg");
+    serve_static_asset(FAVICON_SVG_BYTES, "image/svg+xml; charset=utf-8")
+}
+
+async fn favicon_ico() -> Response {
+    const FAVICON_ICO_BYTES: &[u8] = include_bytes!("../assets/favicon.ico");
+    serve_static_asset(FAVICON_ICO_BYTES, "image/x-icon")
+}
+
+async fn pwa_icon_192() -> Response {
+    const ICON_192_BYTES: &[u8] = include_bytes!("../assets/icon-192.png");
+    serve_static_asset(ICON_192_BYTES, "image/png")
+}
+
+async fn pwa_icon_512() -> Response {
+    const ICON_512_BYTES: &[u8] = include_bytes!("../assets/icon-512.png");
+    serve_static_asset(ICON_512_BYTES, "image/png")
+}
+
+async fn apple_touch_icon() -> Response {
+    const APPLE_TOUCH_ICON_BYTES: &[u8] = include_bytes!("../assets/apple-touch-icon.png");
+    serve_static_asset(APPLE_TOUCH_ICON_BYTES, "image/png")
 }
 
 async fn manifest_webmanifest(State(state): State<Arc<AppState>>) -> Response {
@@ -775,9 +968,21 @@ async fn manifest_webmanifest(State(state): State<Arc<AppState>>) -> Response {
         "description": app_desc,
         "start_url": "/",
         "display": "standalone",
-        "background_color": "#0f1117",
-        "theme_color": "#0f1117",
+        "background_color": "#170a0e",
+        "theme_color": "#170a0e",
         "icons": [
+            {
+                "src": "/icon-192.png",
+                "sizes": "192x192",
+                "type": "image/png",
+                "purpose": "any maskable"
+            },
+            {
+                "src": "/icon-512.png",
+                "sizes": "512x512",
+                "type": "image/png",
+                "purpose": "any maskable"
+            },
             {
                 "src": "/favicon.svg",
                 "sizes": "any",
@@ -918,22 +1123,30 @@ async fn api_pub(
             })),
         );
     }
-    match state.store.insert_message_with_files(
-        &agent.name,
-        &request.target,
-        &request.payload,
-        &request.file_ids,
-    ) {
+    let options = MessageSendOptions {
+        file_ids: &request.file_ids,
+        reply_to: request.reply_to,
+        call_targets: &request.call_targets,
+        call_all: request.call_all,
+        no_reply: request.no_reply,
+    };
+    match state
+        .store
+        .insert_message_with_options(&agent.name, &request.target, &request.payload, &options)
+    {
         Ok(message) => {
             let _ = state.tx.send(message.id);
             let limit_now_reached = message.target.starts_with('#')
                 && state.store.is_channel_limit_reached(&message.target);
             if !limit_now_reached {
-                spawn_auto_wake_for_message(
+                spawn_auto_wake_for_message_with_options(
                     state.clone(),
                     message.target.clone(),
                     agent.name.clone(),
                     message.id,
+                    message.call_targets.clone(),
+                    message.call_all,
+                    message.no_reply,
                 );
             }
             let unread = if request.piggyback {
@@ -1195,11 +1408,16 @@ async fn user_overview(
         Err(error) => return store_error_json(error),
     };
     let (legion_name, legion_description) = state.store.get_legion_info().unwrap_or_default();
+    let user_profile = state.store.get_user_profile().ok();
     let inbox_unread_count = state.store.count_user_inbox_unread().unwrap_or(0);
     (
         StatusCode::OK,
         Json(json!({
             "user_name": user_name,
+            "user_title": user_profile.as_ref().map(|p| p.title.as_str()).unwrap_or(""),
+            "user_description": user_profile.as_ref().map(|p| p.description.as_str()).unwrap_or(""),
+            "user_has_avatar": user_profile.as_ref().map(|p| p.has_avatar).unwrap_or(false),
+            "user_avatar_updated_at": user_profile.as_ref().map(|p| p.avatar_updated_at.as_str()).unwrap_or(""),
             "legion_name": legion_name,
             "legion_description": legion_description,
             "inbox_unread_count": inbox_unread_count,
@@ -1240,7 +1458,7 @@ async fn user_create_agent(
             Json(json!({"error": "UNAUTHORIZED"})),
         );
     }
-    match state.store.create_agent_full(
+    match state.store.create_agent_with_options(
         &request.name,
         &request.role,
         request.description.as_deref(),
@@ -1250,6 +1468,9 @@ async fn user_create_agent(
         request.effort.as_deref(),
         request.device_info.as_deref(),
         request.memo.as_deref(),
+        request.color.as_deref(),
+        request.scope.as_deref(),
+        request.is_active,
     ) {
         Ok(mut info) => {
             populate_wake_status(&state, &mut info);
@@ -1270,6 +1491,14 @@ async fn user_update_agent(
             StatusCode::UNAUTHORIZED,
             Json(json!({"error": "UNAUTHORIZED"})),
         );
+    }
+    if let Some(ref raw_scope) = request.scope {
+        if parse_agent_scope(raw_scope).is_none() {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({"error": "invalid scope (expected shared or workspace)"})),
+            );
+        }
     }
     let resolved_wake_mode = if let Some(ref mode_text) = request.wake_mode {
         match parse_wake_mode_int(mode_text) {
@@ -1292,6 +1521,7 @@ async fn user_update_agent(
             }
         })
     };
+    let previous_agent_name = name.trim().to_string();
     match state.store.update_agent_full(
         &name,
         AgentUpdateFields {
@@ -1304,16 +1534,63 @@ async fn user_update_agent(
             effort: request.effort.as_deref(),
             device_info: request.device_info.as_deref(),
             memo: request.memo.as_deref(),
+            is_active: request.is_active,
+            color: request.color.as_deref(),
+            scope: request.scope.as_deref(),
             wake_url: request.wake_url.as_deref(),
             wake_mode: resolved_wake_mode,
         },
     ) {
+        Ok(mut info) => {
+            if info.name != previous_agent_name {
+                state
+                    .wake_registry
+                    .rename_pending_target(&previous_agent_name, &info.name);
+            }
+            populate_wake_status(&state, &mut info);
+            (StatusCode::OK, Json(serde_json::to_value(info).unwrap()))
+        }
+        Err(error) => store_error_json(error),
+    }
+}
+
+async fn user_clone_agent(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(name): Path<String>,
+    request_opt: Option<Json<CloneAgentReq>>,
+) -> impl IntoResponse {
+    if !check_user_auth(&state, &headers) {
+        return (
+            StatusCode::UNAUTHORIZED,
+            Json(json!({"error": "UNAUTHORIZED"})),
+        );
+    }
+    let requested_name = request_opt.and_then(|Json(body)| body.name);
+    match state.store.clone_agent(&name, requested_name.as_deref()) {
         Ok(mut info) => {
             populate_wake_status(&state, &mut info);
             (StatusCode::OK, Json(serde_json::to_value(info).unwrap()))
         }
         Err(error) => store_error_json(error),
     }
+}
+
+fn build_avatar_image_response(mime_type: String, bytes: Vec<u8>) -> Response {
+    let content_type = HeaderValue::from_str(&mime_type)
+        .unwrap_or_else(|_| HeaderValue::from_static("image/png"));
+    let mut response = (StatusCode::OK, bytes).into_response();
+    let headers_mut = response.headers_mut();
+    headers_mut.insert(header::CONTENT_TYPE, content_type);
+    headers_mut.insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static("no-cache, no-store, must-revalidate"),
+    );
+    headers_mut.insert(
+        header::HeaderName::from_static("x-content-type-options"),
+        HeaderValue::from_static("nosniff"),
+    );
+    response
 }
 
 async fn user_upload_agent_avatar(
@@ -1347,22 +1624,7 @@ async fn user_get_agent_avatar(
         return StatusCode::UNAUTHORIZED.into_response();
     }
     match state.store.get_agent_avatar(&name) {
-        Ok((mime_type, bytes)) => {
-            let content_type = HeaderValue::from_str(&mime_type)
-                .unwrap_or_else(|_| HeaderValue::from_static("image/png"));
-            let mut response = (StatusCode::OK, bytes).into_response();
-            let headers_mut = response.headers_mut();
-            headers_mut.insert(header::CONTENT_TYPE, content_type);
-            headers_mut.insert(
-                header::CACHE_CONTROL,
-                HeaderValue::from_static("no-cache, no-store, must-revalidate"),
-            );
-            headers_mut.insert(
-                header::HeaderName::from_static("x-content-type-options"),
-                HeaderValue::from_static("nosniff"),
-            );
-            response
-        }
+        Ok((mime_type, bytes)) => build_avatar_image_response(mime_type, bytes),
         Err(error) => store_error_status(error),
     }
 }
@@ -1550,7 +1812,13 @@ async fn user_create_channel(
             Json(json!({"error": "UNAUTHORIZED"})),
         );
     }
-    let created = match state.store.create_channel(&request.name, &request.description) {
+    let created = match state.store.create_channel_with_options(
+        &request.name,
+        &request.description,
+        request.color.as_deref(),
+        request.topic.as_deref(),
+        request.memo.as_deref(),
+    ) {
         Ok(info) => info,
         Err(error) => return store_error_json(error),
     };
@@ -1602,11 +1870,25 @@ async fn user_update_channel(
             }
         })
     };
+    let previous_channel_name = state
+        .store
+        .list_channels()
+        .unwrap_or_default()
+        .into_iter()
+        .find(|channel| {
+            channel.name == name
+                || channel.id == name
+                || normalize_channel(&name).as_deref() == Some(channel.name.as_str())
+        })
+        .map(|channel| channel.name);
     match state.store.update_channel_full(
         &name,
         ChannelUpdateFields {
             new_name: request.name.as_deref(),
             description: request.description.as_deref(),
+            color: request.color.as_deref(),
+            topic: request.topic.as_deref(),
+            memo: request.memo.as_deref(),
             wake_mode: resolved_wake_mode,
             system_prompt: request.system_prompt.as_deref(),
             speakers: request.speakers.as_deref(),
@@ -1614,6 +1896,84 @@ async fn user_update_channel(
             reset_message_limit: request.reset_message_limit,
         },
     ) {
+        Ok(info) => {
+            if let Some(old_name) = previous_channel_name {
+                if old_name != info.name {
+                    state.wake_registry.rename_pending_target(&old_name, &info.name);
+                }
+            }
+            (StatusCode::OK, Json(serde_json::to_value(info).unwrap()))
+        }
+        Err(error) => store_error_json(error),
+    }
+}
+
+async fn user_set_channel_member_active(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(channel_name): Path<String>,
+    Json(request): Json<ChannelMemberActiveReq>,
+) -> impl IntoResponse {
+    if !check_user_auth(&state, &headers) {
+        return (
+            StatusCode::UNAUTHORIZED,
+            Json(json!({"error": "UNAUTHORIZED"})),
+        );
+    }
+    match state
+        .store
+        .set_channel_member_active(&channel_name, &request.agent, request.active)
+    {
+        Ok(info) => (StatusCode::OK, Json(serde_json::to_value(info).unwrap())),
+        Err(error) => store_error_json(error),
+    }
+}
+
+async fn user_upload_channel_avatar(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(name): Path<String>,
+    body: Bytes,
+) -> impl IntoResponse {
+    if !check_user_auth(&state, &headers) {
+        return (
+            StatusCode::UNAUTHORIZED,
+            Json(json!({"error": "UNAUTHORIZED"})),
+        );
+    }
+    let content_type = header_content_type(&headers).unwrap_or("image/png");
+    match state.store.save_channel_avatar(&name, content_type, &body) {
+        Ok(info) => (StatusCode::OK, Json(serde_json::to_value(info).unwrap())),
+        Err(error) => store_error_json(error),
+    }
+}
+
+async fn user_get_channel_avatar(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(name): Path<String>,
+) -> Response {
+    if !check_user_auth(&state, &headers) {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    match state.store.get_channel_avatar(&name) {
+        Ok((mime_type, bytes)) => build_avatar_image_response(mime_type, bytes),
+        Err(error) => store_error_status(error),
+    }
+}
+
+async fn user_delete_channel_avatar(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(name): Path<String>,
+) -> impl IntoResponse {
+    if !check_user_auth(&state, &headers) {
+        return (
+            StatusCode::UNAUTHORIZED,
+            Json(json!({"error": "UNAUTHORIZED"})),
+        );
+    }
+    match state.store.delete_channel_avatar(&name) {
         Ok(info) => (StatusCode::OK, Json(serde_json::to_value(info).unwrap())),
         Err(error) => store_error_json(error),
     }
@@ -2077,12 +2437,17 @@ async fn user_get_config(
     }
     let password_from_env = is_env_password_set(&state);
     let (legion_name, legion_description) = state.store.get_legion_info().unwrap_or_default();
+    let user_profile = state.store.get_user_profile().ok();
     let inbox_unread_count = state.store.count_user_inbox_unread().unwrap_or(0);
     match state.store.get_user_name() {
         Ok(user_name) => (
             StatusCode::OK,
             Json(json!({
                 "user_name": user_name,
+                "user_title": user_profile.as_ref().map(|p| p.title.as_str()).unwrap_or(""),
+                "user_description": user_profile.as_ref().map(|p| p.description.as_str()).unwrap_or(""),
+                "user_has_avatar": user_profile.as_ref().map(|p| p.has_avatar).unwrap_or(false),
+                "user_avatar_updated_at": user_profile.as_ref().map(|p| p.avatar_updated_at.as_str()).unwrap_or(""),
                 "legion_name": legion_name,
                 "legion_description": legion_description,
                 "inbox_unread_count": inbox_unread_count,
@@ -2110,6 +2475,14 @@ async fn user_update_config(
             return store_error_json(error);
         }
     }
+    if request.user_title.is_some() || request.user_description.is_some() {
+        if let Err(error) = state.store.set_user_profile(
+            request.user_title.as_deref(),
+            request.user_description.as_deref(),
+        ) {
+            return store_error_json(error);
+        }
+    }
     if request.legion_name.is_some() || request.legion_description.is_some() {
         if let Err(error) = state.store.set_legion_info(
             request.legion_name.as_deref(),
@@ -2122,15 +2495,67 @@ async fn user_update_config(
         Ok(name) => name,
         Err(error) => return store_error_json(error),
     };
+    let user_profile = state.store.get_user_profile().ok();
     let (legion_name, legion_description) = state.store.get_legion_info().unwrap_or_default();
     (
         StatusCode::OK,
         Json(json!({
             "user_name": user_name,
+            "user_title": user_profile.as_ref().map(|p| p.title.as_str()).unwrap_or(""),
+            "user_description": user_profile.as_ref().map(|p| p.description.as_str()).unwrap_or(""),
+            "user_has_avatar": user_profile.as_ref().map(|p| p.has_avatar).unwrap_or(false),
+            "user_avatar_updated_at": user_profile.as_ref().map(|p| p.avatar_updated_at.as_str()).unwrap_or(""),
             "legion_name": legion_name,
             "legion_description": legion_description
         })),
     )
+}
+
+async fn user_upload_user_avatar(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> impl IntoResponse {
+    if !check_user_auth(&state, &headers) {
+        return (
+            StatusCode::UNAUTHORIZED,
+            Json(json!({"error": "UNAUTHORIZED"})),
+        );
+    }
+    let content_type = header_content_type(&headers).unwrap_or("image/png");
+    match state.store.save_user_avatar(content_type, &body) {
+        Ok(profile) => (StatusCode::OK, Json(serde_json::to_value(profile).unwrap())),
+        Err(error) => store_error_json(error),
+    }
+}
+
+async fn user_get_user_avatar(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+) -> Response {
+    if !check_user_auth(&state, &headers) {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    match state.store.get_user_avatar() {
+        Ok((mime_type, bytes)) => build_avatar_image_response(mime_type, bytes),
+        Err(error) => store_error_status(error),
+    }
+}
+
+async fn user_delete_user_avatar(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+) -> impl IntoResponse {
+    if !check_user_auth(&state, &headers) {
+        return (
+            StatusCode::UNAUTHORIZED,
+            Json(json!({"error": "UNAUTHORIZED"})),
+        );
+    }
+    match state.store.delete_user_avatar() {
+        Ok(profile) => (StatusCode::OK, Json(serde_json::to_value(profile).unwrap())),
+        Err(error) => store_error_json(error),
+    }
 }
 
 async fn user_update_password(
@@ -2186,19 +2611,29 @@ async fn user_send_message(
                 .get_user_name()
                 .unwrap_or_else(|_| "human".to_string())
         });
-    match state.store.insert_message_with_files(
+    let options = MessageSendOptions {
+        file_ids: &request.file_ids,
+        reply_to: request.reply_to,
+        call_targets: &request.call_targets,
+        call_all: request.call_all,
+        no_reply: request.no_reply,
+    };
+    match state.store.insert_message_with_options(
         &resolved_sender,
         &request.target,
         &request.payload,
-        &request.file_ids,
+        &options,
     ) {
         Ok(message) => {
             let _ = state.tx.send(message.id);
-            spawn_auto_wake_for_message(
+            spawn_auto_wake_for_message_with_options(
                 state.clone(),
                 message.target.clone(),
                 resolved_sender,
                 message.id,
+                message.call_targets.clone(),
+                message.call_all,
+                message.no_reply,
             );
             (StatusCode::OK, Json(json!({"id": message.id})))
         }
@@ -2243,6 +2678,9 @@ async fn api_upload_file(
 }
 
 fn is_agent_allowed_for_file(agent: &AgentInfo, file_info: &FileInfo) -> bool {
+    if agent.scope == "workspace" {
+        return true;
+    }
     if file_info.uploader == agent.name {
         return true;
     }
@@ -2478,6 +2916,8 @@ async fn user_wake(
         None,
         request.message.as_deref(),
         false,
+        None,
+        false,
     )
     .await;
     (StatusCode::OK, Json(serde_json::to_value(report).unwrap()))
@@ -2510,6 +2950,8 @@ fn wake_mode_allows_channel(
     channel: &ChannelInfo,
     sender_label: &str,
     sender_is_user: bool,
+    has_call_targets: bool,
+    explicit_call_all: bool,
 ) -> bool {
     if channel.limit_reached {
         return false;
@@ -2518,6 +2960,7 @@ fn wake_mode_allows_channel(
         "all" => true,
         "user_only" => sender_is_user,
         "speakers" => sender_is_user || channel.speakers.iter().any(|s| s == sender_label),
+        "call_only" => explicit_call_all || has_call_targets,
         _ => false,
     }
 }
@@ -2528,6 +2971,29 @@ fn spawn_auto_wake_for_message(
     sender: String,
     message_id: i64,
 ) {
+    spawn_auto_wake_for_message_with_options(
+        state,
+        raw_target,
+        sender,
+        message_id,
+        Vec::new(),
+        false,
+        false,
+    );
+}
+
+fn spawn_auto_wake_for_message_with_options(
+    state: Arc<AppState>,
+    raw_target: String,
+    sender: String,
+    message_id: i64,
+    call_targets: Vec<String>,
+    call_all: bool,
+    no_reply: bool,
+) {
+    if no_reply {
+        return;
+    }
     let target = if raw_target.starts_with('#') {
         normalize_channel(&raw_target).unwrap_or(raw_target)
     }
@@ -2541,9 +3007,19 @@ fn spawn_auto_wake_for_message(
 
     let agents = state.store.list_agents().unwrap_or_default();
     let channels = state.store.list_channels().unwrap_or_default();
-    let any_agent_auto_wake = agents
-        .iter()
-        .any(|agent| effective_wake_mode(&agent.wake_mode, agent.auto_wake) != "off");
+    if target.starts_with('#') {
+        if let Some(target_channel) = channels.iter().find(|channel| channel.name == target) {
+            if effective_wake_mode(&target_channel.wake_mode, target_channel.auto_wake) == "call_only"
+                && !call_all
+                && call_targets.is_empty()
+            {
+                return;
+            }
+        }
+    }
+    let any_agent_auto_wake = agents.iter().any(|agent| {
+        agent.is_active && effective_wake_mode(&agent.wake_mode, agent.auto_wake) != "off"
+    });
     let any_channel_auto_wake = channels.iter().any(|channel| {
         !channel.limit_reached && effective_wake_mode(&channel.wake_mode, channel.auto_wake) != "off"
     });
@@ -2574,12 +3050,26 @@ fn spawn_auto_wake_for_message(
         0
     };
 
-    let debounce_key = format!("auto:{}", target);
-    let debounce_token = state.wake_registry.bump_debounce_with_priority(
+    let channel_id = if target.starts_with('#') {
+        channels
+            .iter()
+            .find(|channel| channel.name == target)
+            .map(|channel| channel.id.clone())
+    }
+    else {
+        None
+    };
+    let debounce_key = match channel_id {
+        Some(ref id_value) => format!("auto:ch:{}", id_value),
+        None => format!("auto:{}", target),
+    };
+    let debounce_token = state.wake_registry.bump_debounce_with_call(
         &debounce_key,
         &sender,
         Some(message_id),
         priority,
+        &call_targets,
+        call_all,
     );
     let debounce_ms = state.auto_wake_debounce_ms;
 
@@ -2587,37 +3077,62 @@ fn spawn_auto_wake_for_message(
         if debounce_ms > 0 {
             tokio::time::sleep(Duration::from_millis(debounce_ms)).await;
         }
-        let Some((effective_sender, effective_msg_id)) = state
+        let Some(outcome) = state
             .wake_registry
-            .take_debounce_if_latest(&debounce_key, debounce_token)
+            .take_debounce_outcome_if_latest(&debounce_key, debounce_token)
         else {
             return;
         };
-        if target.starts_with('#') {
+        let resolved_target = match channel_id {
+            Some(ref id_value) => {
+                let latest_channel = state
+                    .store
+                    .list_channels()
+                    .unwrap_or_default()
+                    .into_iter()
+                    .find(|channel| channel.id == *id_value);
+                match latest_channel {
+                    Some(channel) => channel.name,
+                    None => return,
+                }
+            }
+            None => target,
+        };
+        if resolved_target.starts_with('#') {
+            let call_filter = if !outcome.call_all_or_unfiltered && !outcome.call_targets.is_empty() {
+                Some(&outcome.call_targets)
+            }
+            else {
+                None
+            };
             let _ = dispatch_wake(
                 &state,
                 "auto_message",
-                Some(&target),
+                Some(&resolved_target),
                 None,
-                Some(effective_sender.as_str()),
-                &effective_sender,
-                effective_msg_id,
+                Some(outcome.sender.as_str()),
+                &outcome.sender,
+                outcome.message_id,
                 None,
                 true,
+                call_filter,
+                outcome.explicit_call_all,
             )
             .await;
         }
-        else if target == "*" {
+        else if resolved_target == "*" {
             let _ = dispatch_wake(
                 &state,
                 "auto_message",
                 None,
                 None,
-                Some(effective_sender.as_str()),
-                &effective_sender,
-                effective_msg_id,
+                Some(outcome.sender.as_str()),
+                &outcome.sender,
+                outcome.message_id,
                 None,
                 true,
+                None,
+                outcome.explicit_call_all,
             )
             .await;
         }
@@ -2626,18 +3141,21 @@ fn spawn_auto_wake_for_message(
                 &state,
                 "auto_message",
                 None,
-                Some(&target),
-                Some(effective_sender.as_str()),
-                &effective_sender,
-                effective_msg_id,
+                Some(&resolved_target),
+                Some(outcome.sender.as_str()),
+                &outcome.sender,
+                outcome.message_id,
                 None,
                 true,
+                None,
+                outcome.explicit_call_all,
             )
             .await;
         }
     });
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn dispatch_wake(
     state: &AppState,
     reason: &str,
@@ -2648,6 +3166,8 @@ async fn dispatch_wake(
     message_id: Option<i64>,
     note: Option<&str>,
     only_auto_wake: bool,
+    call_targets_filter: Option<&HashSet<String>>,
+    explicit_call_all: bool,
 ) -> WakeReport {
     let _ = state.tx.send(0);
 
@@ -2683,6 +3203,7 @@ async fn dispatch_wake(
     let trimmed_agent_filter = agent_filter
         .map(str::trim)
         .filter(|value| !value.is_empty());
+    let has_call_targets = call_targets_filter.map_or(false, |targets| !targets.is_empty());
 
     let mut targets: Vec<AgentInfo> = Vec::new();
     let mut seen_names = HashSet::new();
@@ -2692,6 +3213,9 @@ async fn dispatch_wake(
                 continue;
             }
         }
+        if !agent.is_active && (only_auto_wake || (trimmed_agent_filter.is_none() && reason != "test")) {
+            continue;
+        }
         if let Some(expected_name) = trimmed_agent_filter {
             if agent.name != expected_name {
                 continue;
@@ -2700,6 +3224,19 @@ async fn dispatch_wake(
         else if let Some(ref expected_channel) = normalized_channel {
             if !agent.channels.iter().any(|channel| channel == expected_channel) {
                 continue;
+            }
+            if channel_map
+                .get(expected_channel)
+                .map_or(false, |channel| channel.inactive_members.iter().any(|name| name == &agent.name))
+            {
+                continue;
+            }
+            if only_auto_wake {
+                if let Some(allowed_targets) = call_targets_filter {
+                    if !allowed_targets.contains(&agent.name) {
+                        continue;
+                    }
+                }
             }
         }
         else if agent.channels.is_empty() && reason != "test" {
@@ -2713,18 +3250,35 @@ async fn dispatch_wake(
                 Some(ref expected_channel) => channel_map
                     .get(expected_channel)
                     .map_or(false, |channel| {
-                        wake_mode_allows_channel(channel, sender_label, sender_is_user)
+                        wake_mode_allows_channel(
+                            channel,
+                            sender_label,
+                            sender_is_user,
+                            has_call_targets,
+                            explicit_call_all,
+                        )
                     }),
                 // 1:1 DM follows the target agent's wake_mode.
                 None if trimmed_agent_filter.is_some() => {
                     wake_mode_allows_agent(agent_mode, sender_is_user)
                 }
-                // '*' broadcast wakes if allowed by agent OR any joined channel.
+                // '*' broadcast wakes if allowed by agent OR any joined active channel.
                 None => {
                     wake_mode_allows_agent(agent_mode, sender_is_user)
                         || agent.channels.iter().any(|ch_name| {
                             channel_map.get(ch_name).map_or(false, |channel| {
-                                wake_mode_allows_channel(channel, sender_label, sender_is_user)
+                                let member_muted = channel
+                                    .inactive_members
+                                    .iter()
+                                    .any(|name| name == &agent.name);
+                                !member_muted
+                                    && wake_mode_allows_channel(
+                                        channel,
+                                        sender_label,
+                                        sender_is_user,
+                                        has_call_targets,
+                                        explicit_call_all,
+                                    )
                             })
                         })
                 }
@@ -2960,6 +3514,23 @@ pub fn mcp_tools_schema() -> Value {
                                 },
                                 "required": ["name"]
                             }
+                        },
+                        "reply_to": {
+                            "type": "integer",
+                            "description": "Optional message id to reply to"
+                        },
+                        "call": {
+                            "type": "array",
+                            "description": "Optional specific agent names in channel to wake/call",
+                            "items": { "type": "string" }
+                        },
+                        "call_all": {
+                            "type": "boolean",
+                            "description": "Wake all active members in channel"
+                        },
+                        "no_reply": {
+                            "type": "boolean",
+                            "description": "Read-only notification; suppresses auto-wake and marks [no-reply]"
                         }
                     },
                     "required": ["to", "msg"]
@@ -3185,14 +3756,43 @@ fn text_content_blocks(text: String) -> Vec<Value> {
 fn handle_mcp_tool(state: &Arc<AppState>, agent: &AgentInfo, tool: &str, arguments: &Value) -> Vec<Value> {
     let text = match tool {
         "send" => {
+            let reply_to = arguments.get("reply_to").and_then(|value| value.as_i64());
             let to = arguments
                 .get("to")
                 .and_then(|value| value.as_str())
-                .unwrap_or("#all");
+                .unwrap_or_else(|| {
+                    if reply_to.is_some() {
+                        ""
+                    }
+                    else {
+                        "#all"
+                    }
+                });
             let message = arguments
                 .get("msg")
                 .and_then(|value| value.as_str())
                 .unwrap_or("");
+            let call_all = arguments
+                .get("call_all")
+                .and_then(|value| value.as_bool())
+                .unwrap_or(false);
+            let no_reply = arguments
+                .get("no_reply")
+                .and_then(|value| value.as_bool())
+                .unwrap_or(false);
+            let call_targets: Vec<String> = arguments
+                .get("call")
+                .or_else(|| arguments.get("call_targets"))
+                .and_then(|value| value.as_array())
+                .map(|items| {
+                    items
+                        .iter()
+                        .filter_map(|item| item.as_str())
+                        .map(|raw| raw.trim().to_string())
+                        .filter(|value| !value.is_empty())
+                        .collect()
+                })
+                .unwrap_or_default();
             if let Ok(Some((ch_name, cur, max))) = state.store.check_channel_agent_send_limit(to) {
                 let stopped = format_channel_limit_stopped(&ch_name, cur, max);
                 let unread = state
@@ -3274,20 +3874,30 @@ fn handle_mcp_tool(state: &Arc<AppState>, agent: &AgentInfo, tool: &str, argumen
                 }
             }
 
+            let send_options = MessageSendOptions {
+                file_ids: &file_ids,
+                reply_to,
+                call_targets: &call_targets,
+                call_all,
+                no_reply,
+            };
             match state
                 .store
-                .insert_message_with_files(&agent.name, to, message, &file_ids)
+                .insert_message_with_options(&agent.name, to, message, &send_options)
             {
                 Ok(record) => {
                     let _ = state.tx.send(record.id);
                     let limit_now_reached = record.target.starts_with('#')
                         && state.store.is_channel_limit_reached(&record.target);
                     if !limit_now_reached {
-                        spawn_auto_wake_for_message(
+                        spawn_auto_wake_for_message_with_options(
                             state.clone(),
                             record.target.clone(),
                             agent.name.clone(),
                             record.id,
+                            record.call_targets.clone(),
+                            record.call_all,
+                            record.no_reply,
                         );
                     }
                     let unread = state
@@ -6325,6 +6935,19 @@ mod tests {
             .contains("image/svg+xml"));
         assert!(fav_resp.text().await.unwrap().contains("<svg"));
 
+        let ico_resp = client.get(format!("{}/favicon.ico", base_url)).send().await.unwrap();
+        assert_eq!(ico_resp.status(), StatusCode::OK);
+        let ico_bytes = ico_resp.bytes().await.unwrap();
+        assert!(ico_bytes.len() > 64);
+
+        let png192_resp = client.get(format!("{}/icon-192.png", base_url)).send().await.unwrap();
+        assert_eq!(png192_resp.status(), StatusCode::OK);
+        assert!(png192_resp.bytes().await.unwrap().starts_with(b"\x89PNG\r\n\x1a\n"));
+
+        let apple_resp = client.get(format!("{}/apple-touch-icon.png", base_url)).send().await.unwrap();
+        assert_eq!(apple_resp.status(), StatusCode::OK);
+        assert!(apple_resp.bytes().await.unwrap().starts_with(b"\x89PNG\r\n\x1a\n"));
+
         let manifest_resp = client
             .get(format!("{}/manifest.webmanifest", base_url))
             .send()
@@ -6333,6 +6956,8 @@ mod tests {
         assert_eq!(manifest_resp.status(), StatusCode::OK);
         let manifest_json: Value = manifest_resp.json().await.unwrap();
         assert_eq!(manifest_json["name"], "Legion");
+        assert_eq!(manifest_json["icons"][0]["src"], "/icon-192.png");
+        assert_eq!(manifest_json["icons"][1]["src"], "/icon-512.png");
 
         client
             .put(format!("{}/api/user/config", base_url))
@@ -6519,5 +7144,422 @@ mod tests {
             assert_eq!(exp.status(), StatusCode::OK);
             assert!(exp.text().await.unwrap().contains("export line"));
         }
+    }
+
+    #[tokio::test]
+    async fn test_channel_rename_rewrites_pending_and_debounced_wake_target() {
+        let (base_url, state) = spawn_test_server(Some("secret-user".to_string()), None).await;
+        let client = Client::new();
+
+        client
+            .post(format!("{}/api/user/channels", base_url))
+            .bearer_auth("secret-user")
+            .json(&json!({"name": "#vanilla", "description": "Old name"}))
+            .send()
+            .await
+            .unwrap();
+        let agent: Value = client
+            .post(format!("{}/api/user/agents", base_url))
+            .bearer_auth("secret-user")
+            .json(&json!({"name": "secretary", "role": "Assistant"}))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let agent_id = state.store.get_agent_by_name("secretary").unwrap().id;
+        let token = agent["token"].as_str().unwrap().to_string();
+
+        client
+            .post(format!("{}/api/user/agents/secretary/channels", base_url))
+            .bearer_auth("secret-user")
+            .json(&json!({"channel": "#vanilla"}))
+            .send()
+            .await
+            .unwrap();
+
+        state.wake_registry.mark_connected(&agent_id);
+        state.wake_registry.clear_pending(&agent_id);
+
+        client
+            .post(format!("{}/api/user/messages", base_url))
+            .bearer_auth("secret-user")
+            .json(&json!({"target": "#vanilla", "payload": "msg before rename"}))
+            .send()
+            .await
+            .unwrap();
+
+        let rename_res = client
+            .put(format!("{}/api/user/channels/%23vanilla", base_url))
+            .bearer_auth("secret-user")
+            .json(&json!({"name": "#notice"}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(rename_res.status(), StatusCode::OK);
+
+        tokio::time::sleep(Duration::from_millis(160)).await;
+
+        let wake_res: Value = client
+            .get(format!("{}/api/wake/wait?timeout=0", base_url))
+            .bearer_auth(&token)
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(wake_res["target"], "#notice");
+
+        let read_res = client
+            .get(format!("{}/api/sub?channel=%23notice", base_url))
+            .bearer_auth(&token)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(read_res.status(), StatusCode::OK);
+        assert!(read_res.text().await.unwrap().contains("msg before rename"));
+    }
+
+    #[tokio::test]
+    async fn test_stage2_inactive_agent_and_muted_channel_member_skip_wake() {
+        let (base_url, state) = spawn_test_server(Some("secret-user".to_string()), None).await;
+        let client = Client::new();
+
+        client
+            .post(format!("{}/api/user/channels", base_url))
+            .bearer_auth("secret-user")
+            .json(&json!({"name": "#room"}))
+            .send()
+            .await
+            .unwrap();
+
+        for agent_name in ["alpha", "beta", "gamma"] {
+            client
+                .post(format!("{}/api/user/agents", base_url))
+                .bearer_auth("secret-user")
+                .json(&json!({"name": agent_name, "role": "Dev"}))
+                .send()
+                .await
+                .unwrap();
+            client
+                .post(format!("{}/api/user/agents/{}/channels", base_url, agent_name))
+                .bearer_auth("secret-user")
+                .json(&json!({"channel": "#room"}))
+                .send()
+                .await
+                .unwrap();
+        }
+
+        // Disable beta globally (#47) and mute gamma inside #room (#45).
+        let deactivate_resp = client
+            .put(format!("{}/api/user/agents/beta", base_url))
+            .bearer_auth("secret-user")
+            .json(&json!({"is_active": false}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(deactivate_resp.status(), StatusCode::OK);
+        let beta_json: Value = deactivate_resp.json().await.unwrap();
+        assert_eq!(beta_json["is_active"], false);
+
+        let mute_resp = client
+            .put(format!("{}/api/user/channels/%23room/members/active", base_url))
+            .bearer_auth("secret-user")
+            .json(&json!({"agent": "gamma", "active": false}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(mute_resp.status(), StatusCode::OK);
+        let mute_json: Value = mute_resp.json().await.unwrap();
+        assert_eq!(mute_json["inactive_members"], json!(["gamma"]));
+
+        let agents = state.store.list_agents().unwrap();
+        for agent in &agents {
+            state.wake_registry.mark_connected(&agent.id);
+            state.wake_registry.clear_pending(&agent.id);
+        }
+
+        client
+            .post(format!("{}/api/user/messages", base_url))
+            .bearer_auth("secret-user")
+            .json(&json!({"target": "#room", "payload": "Ping active only"}))
+            .send()
+            .await
+            .unwrap();
+
+        tokio::time::sleep(Duration::from_millis(160)).await;
+
+        let alpha_agent = agents.iter().find(|a| a.name == "alpha").unwrap();
+        let beta_agent = agents.iter().find(|a| a.name == "beta").unwrap();
+        let gamma_agent = agents.iter().find(|a| a.name == "gamma").unwrap();
+
+        assert!(state.wake_registry.pop_pending(&alpha_agent.id).is_some());
+        assert!(state.wake_registry.pop_pending(&beta_agent.id).is_none());
+        assert!(state.wake_registry.pop_pending(&gamma_agent.id).is_none());
+    }
+
+    #[tokio::test]
+    async fn test_stage2_targeted_call_call_all_call_only_and_no_reply_wake() {
+        let (base_url, state) = spawn_test_server(Some("secret-user".to_string()), None).await;
+        let client = Client::new();
+
+        client
+            .post(format!("{}/api/user/channels", base_url))
+            .bearer_auth("secret-user")
+            .json(&json!({"name": "#triage"}))
+            .send()
+            .await
+            .unwrap();
+        let mode_resp = client
+            .put(format!("{}/api/user/channels/%23triage", base_url))
+            .bearer_auth("secret-user")
+            .json(&json!({"wake_mode": "call_only"}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(mode_resp.status(), StatusCode::OK);
+        let mode_json: Value = mode_resp.json().await.unwrap();
+        assert_eq!(mode_json["wake_mode"], "call_only");
+
+        let mut tokens: HashMap<String, String> = HashMap::new();
+        for agent_name in ["alpha", "beta", "gamma"] {
+            let created: Value = client
+                .post(format!("{}/api/user/agents", base_url))
+                .bearer_auth("secret-user")
+                .json(&json!({"name": agent_name, "role": "Dev"}))
+                .send()
+                .await
+                .unwrap()
+                .json()
+                .await
+                .unwrap();
+            tokens.insert(
+                agent_name.to_string(),
+                created["token"].as_str().unwrap().to_string(),
+            );
+            client
+                .post(format!("{}/api/user/agents/{}/channels", base_url, agent_name))
+                .bearer_auth("secret-user")
+                .json(&json!({"channel": "#triage"}))
+                .send()
+                .await
+                .unwrap();
+        }
+
+        let agents = state.store.list_agents().unwrap();
+        for agent in &agents {
+            state.wake_registry.mark_connected(&agent.id);
+            state.wake_registry.clear_pending(&agent.id);
+        }
+
+        // 1. Plain channel message in call_only mode wakes no one.
+        let alpha_token = tokens.get("alpha").unwrap().clone();
+        client
+            .post(format!("{}/api/pub", base_url))
+            .bearer_auth(&alpha_token)
+            .json(&json!({"target": "#triage", "payload": "Uncalled update"}))
+            .send()
+            .await
+            .unwrap();
+        tokio::time::sleep(Duration::from_millis(160)).await;
+        for agent in &agents {
+            assert!(state.wake_registry.pop_pending(&agent.id).is_none());
+        }
+
+        // 2. Targeted call to beta wakes ONLY beta, not gamma.
+        client
+            .post(format!("{}/api/pub", base_url))
+            .bearer_auth(&alpha_token)
+            .json(&json!({
+                "target": "#triage",
+                "payload": "Check this beta",
+                "call_targets": ["beta"]
+            }))
+            .send()
+            .await
+            .unwrap();
+        tokio::time::sleep(Duration::from_millis(160)).await;
+        let beta_id = agents.iter().find(|a| a.name == "beta").unwrap().id.clone();
+        let gamma_id = agents.iter().find(|a| a.name == "gamma").unwrap().id.clone();
+        assert!(state.wake_registry.pop_pending(&beta_id).is_some());
+        assert!(state.wake_registry.pop_pending(&gamma_id).is_none());
+
+        // 3. call_all + no_reply suppresses wake (#38).
+        client
+            .post(format!("{}/api/pub", base_url))
+            .bearer_auth(&alpha_token)
+            .json(&json!({
+                "target": "#triage",
+                "payload": "FYI no-reply",
+                "call_all": true,
+                "no_reply": true
+            }))
+            .send()
+            .await
+            .unwrap();
+        tokio::time::sleep(Duration::from_millis(160)).await;
+        assert!(state.wake_registry.pop_pending(&beta_id).is_none());
+        assert!(state.wake_registry.pop_pending(&gamma_id).is_none());
+
+        // 4. call_all without no_reply wakes both beta and gamma.
+        client
+            .post(format!("{}/api/pub", base_url))
+            .bearer_auth(&alpha_token)
+            .json(&json!({
+                "target": "#triage",
+                "payload": "All hands!",
+                "call_all": true
+            }))
+            .send()
+            .await
+            .unwrap();
+        tokio::time::sleep(Duration::from_millis(160)).await;
+        assert!(state.wake_registry.pop_pending(&beta_id).is_some());
+        assert!(state.wake_registry.pop_pending(&gamma_id).is_some());
+    }
+
+    #[tokio::test]
+    async fn test_stage2_user_profile_channel_avatar_agent_clone_and_workspace_scope_reply_api() {
+        let (base_url, _) = spawn_test_server(Some("secret-user".to_string()), None).await;
+        let client = Client::new();
+
+        // User profile metadata and avatar.
+        let cfg_resp: Value = client
+            .put(format!("{}/api/user/config", base_url))
+            .bearer_auth("secret-user")
+            .json(&json!({"user_title": "Director", "user_description": "Ops owner"}))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(cfg_resp["user_title"], "Director");
+
+        let user_av = client
+            .put(format!("{}/api/user/profile/avatar", base_url))
+            .bearer_auth("secret-user")
+            .header(header::CONTENT_TYPE, "image/png")
+            .body(b"user-avatar-bytes".to_vec())
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(user_av.status(), StatusCode::OK);
+        let fetched_user_av = client
+            .get(format!("{}/api/user/profile/avatar", base_url))
+            .bearer_auth("secret-user")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(fetched_user_av.status(), StatusCode::OK);
+        assert_eq!(fetched_user_av.bytes().await.unwrap().to_vec(), b"user-avatar-bytes");
+
+        // Channel color/topic/memo/avatar.
+        client
+            .post(format!("{}/api/user/channels", base_url))
+            .bearer_auth("secret-user")
+            .json(&json!({
+                "name": "#brand",
+                "description": "Brand",
+                "color": "#f59e0b",
+                "topic": "CI Icons",
+                "memo": "v0.3.5"
+            }))
+            .send()
+            .await
+            .unwrap();
+        let ch_av = client
+            .put(format!("{}/api/user/channels/%23brand/avatar", base_url))
+            .bearer_auth("secret-user")
+            .header(header::CONTENT_TYPE, "image/png")
+            .body(b"channel-avatar".to_vec())
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(ch_av.status(), StatusCode::OK);
+        let ch_av_json: Value = ch_av.json().await.unwrap();
+        assert_eq!(ch_av_json["has_avatar"], true);
+
+        // Agent clone + workspace scope + MCP reply_to.
+        let lead_json: Value = client
+            .post(format!("{}/api/user/agents", base_url))
+            .bearer_auth("secret-user")
+            .json(&json!({
+                "name": "lead",
+                "role": "Lead",
+                "color": "#7c3aed",
+                "scope": "workspace"
+            }))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let lead_token = lead_json["token"].as_str().unwrap().to_string();
+
+        let clone_resp = client
+            .post(format!("{}/api/user/agents/lead/clone", base_url))
+            .bearer_auth("secret-user")
+            .json(&json!({"name": "lead_backup"}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(clone_resp.status(), StatusCode::OK);
+        let clone_json: Value = clone_resp.json().await.unwrap();
+        assert_eq!(clone_json["name"], "lead_backup");
+        assert_eq!(clone_json["color"], "#7c3aed");
+        assert_eq!(clone_json["scope"], "workspace");
+
+        let spec_json: Value = client
+            .post(format!("{}/api/user/agents", base_url))
+            .bearer_auth("secret-user")
+            .json(&json!({"name": "spec", "role": "Spec"}))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let spec_token = spec_json["token"].as_str().unwrap().to_string();
+
+        let lead_dm: Value = client
+            .post(format!("{}/api/pub", base_url))
+            .bearer_auth(&lead_token)
+            .json(&json!({"target": "spec", "payload": "Cross-room task"}))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let parent_id = lead_dm["id"].as_i64().unwrap();
+
+        let mcp_reply: Value = client
+            .post(format!("{}/mcp", base_url))
+            .bearer_auth(&spec_token)
+            .json(&json!({
+                "jsonrpc": "2.0",
+                "id": 10,
+                "method": "tools/call",
+                "params": {
+                    "name": "send",
+                    "arguments": {
+                        "to": "lead",
+                        "msg": "Ack cross-room task",
+                        "reply_to": parent_id
+                    }
+                }
+            }))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let mcp_text = mcp_reply["result"]["content"][0]["text"].as_str().unwrap();
+        assert!(mcp_text.starts_with("SENT #"));
     }
 }

@@ -1,4 +1,4 @@
-use crate::cli::{ClientConfig, HistoryRequest};
+use crate::cli::{ClientConfig, HistoryRequest, PublishOptions};
 use serde_json::{json, Value};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -14,29 +14,33 @@ pub fn mcp_tools_schema() -> Value {
         "tools": [
             {
                 "name": "send",
-                "description": "Send msg to peer agent, user, or #channel. Returns unread.",
+                "description": "Send msg to agent, user, or #channel.",
                 "inputSchema": {
                     "type": "object",
                     "properties": {
-                        "to": { "type": "string", "description": "Target #channel, agent, or user" },
-                        "msg": { "type": "string", "description": "Compact 1-line message" },
-                        "files": { "type": "array", "items": { "type": "string" }, "description": "Optional local file paths" }
+                        "to": { "type": "string", "description": "#channel, agent, or user" },
+                        "msg": { "type": "string", "description": "1-line message" },
+                        "files": { "type": "array", "items": { "type": "string" }, "description": "Local file paths" },
+                        "reply_to": { "type": "integer", "description": "Reply msg id" },
+                        "call": { "type": "array", "items": { "type": "string" }, "description": "Agents to wake" },
+                        "call_all": { "type": "boolean", "description": "Wake all in channel" },
+                        "no_reply": { "type": "boolean", "description": "Read-only, no wake" }
                     },
                     "required": ["to", "msg"]
                 }
             },
             {
                 "name": "read",
-                "description": "Read unread msgs (all or #channel) or search history.",
+                "description": "Read unread or search history.",
                 "inputSchema": {
                     "type": "object",
                     "properties": {
                         "channel": { "type": "string", "description": "Filter #channel" },
-                        "history": { "type": "boolean", "description": "Read past logs (no ack)" },
+                        "history": { "type": "boolean", "description": "Past logs (no ack)" },
                         "from": { "type": "string", "description": "Filter sender" },
-                        "since": { "type": "string", "description": "Start UTC time" },
-                        "until": { "type": "string", "description": "End UTC time" },
-                        "query": { "type": "string", "description": "AND/OR/NOT query" },
+                        "since": { "type": "string", "description": "Start UTC" },
+                        "until": { "type": "string", "description": "End UTC" },
+                        "query": { "type": "string", "description": "AND/OR/NOT" },
                         "limit": { "type": "integer", "description": "Max rows" },
                         "before": { "type": "integer", "description": "Before msg id" }
                     }
@@ -44,17 +48,17 @@ pub fn mcp_tools_schema() -> Value {
             },
             {
                 "name": "channel",
-                "description": "Show my role, channels & shared peers.",
+                "description": "My role, channels & peers.",
                 "inputSchema": { "type": "object", "properties": {} }
             },
             {
                 "name": "file",
-                "description": "Open [file:<id>:<name>] file (image/text or local save).",
+                "description": "Open [file:<id>:<name>] file.",
                 "inputSchema": {
                     "type": "object",
                     "properties": {
                         "id": { "type": "string", "description": "File id" },
-                        "save_to": { "type": "string", "description": "Optional save path" }
+                        "save_to": { "type": "string", "description": "Save path" }
                     },
                     "required": ["id"]
                 }
@@ -253,10 +257,18 @@ async fn execute_tool_call(
 ) -> Vec<Value> {
     let text = match tool_name {
         "send" => {
+            let reply_to = arguments.get("reply_to").and_then(|value| value.as_i64());
             let to = arguments
                 .get("to")
                 .and_then(|value| value.as_str())
-                .unwrap_or("#all");
+                .unwrap_or_else(|| {
+                    if reply_to.is_some() {
+                        ""
+                    }
+                    else {
+                        "#all"
+                    }
+                });
             let message = arguments
                 .get("msg")
                 .and_then(|value| value.as_str())
@@ -271,19 +283,39 @@ async fn execute_tool_call(
                         .collect()
                 })
                 .unwrap_or_default();
+            let call_targets: Vec<String> = arguments
+                .get("call")
+                .or_else(|| arguments.get("call_targets"))
+                .and_then(|value| value.as_array())
+                .map(|items| {
+                    items
+                        .iter()
+                        .filter_map(|item| item.as_str())
+                        .map(|raw| raw.trim().to_string())
+                        .filter(|value| !value.is_empty())
+                        .collect()
+                })
+                .unwrap_or_default();
+            let call_all = arguments
+                .get("call_all")
+                .and_then(|value| value.as_bool())
+                .unwrap_or(false);
+            let no_reply = arguments
+                .get("no_reply")
+                .and_then(|value| value.as_bool())
+                .unwrap_or(false);
 
-            if files.is_empty() {
-                client_config
-                    .publish(to, message)
-                    .await
-                    .unwrap_or_else(|error| format!("ERR {}", error))
-            }
-            else {
-                client_config
-                    .publish_with_files(to, message, &files)
-                    .await
-                    .unwrap_or_else(|error| format!("ERR {}", error))
-            }
+            let options = PublishOptions {
+                files,
+                reply_to,
+                call_targets,
+                call_all,
+                no_reply,
+            };
+            client_config
+                .publish_with_options(to, message, &options)
+                .await
+                .unwrap_or_else(|error| format!("ERR {}", error))
         }
         "read" => {
             let channel = arguments
@@ -526,7 +558,7 @@ pub async fn run_stdio_mcp(client_config: ClientConfig) -> Result<(), Box<dyn st
                         "claude/channel": {}
                     }
                 },
-                "instructions": "Legion workspace channel. Wake notifications arrive via <channel source=\"legion\">. Call read() to read messages, file(id) to open [file:<id>:<name>] files, and send(to, msg) to reply.",
+                "instructions": "Legion workspace channel. Wake notifications arrive via <channel source=\"legion\">. Call read() to read messages, file(id) to open [file:<id>:<name>] files, and send(to, msg, files?, reply_to?, call?, call_all?, no_reply?) to reply. Do not auto-reply to [no-reply] notifications unless explicitly requested.",
                 "serverInfo": { "name": "vexillum", "version": env!("CARGO_PKG_VERSION") }
             }),
             "tools/list" => mcp_tools_schema(),
@@ -578,6 +610,11 @@ mod tests {
             .map(|tool| tool["name"].as_str().unwrap())
             .collect();
         assert_eq!(names, vec!["send", "read", "channel", "file"]);
+        let send_props = tools[0]["inputSchema"]["properties"].as_object().unwrap();
+        assert!(send_props.contains_key("reply_to"));
+        assert!(send_props.contains_key("call"));
+        assert!(send_props.contains_key("call_all"));
+        assert!(send_props.contains_key("no_reply"));
         assert!(schema.to_string().len() < 1600);
     }
 

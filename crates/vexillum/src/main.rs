@@ -4,7 +4,7 @@ mod mcp;
 mod ops;
 
 use clap::{CommandFactory, Parser, Subcommand};
-use cli::{ClientConfig, HistoryRequest};
+use cli::{ClientConfig, HistoryRequest, PublishOptions};
 
 #[derive(Parser)]
 #[command(
@@ -27,6 +27,10 @@ struct ClientCli {
     #[arg(long = "agent-token", env = "LEGION_AGENT_TOKEN", default_value = "")]
     agent_token: String,
 
+    /// Workspace agent profile name (.legion/<profile>.mcp.json)
+    #[arg(long = "profile", env = "LEGION_PROFILE", global = true)]
+    profile: Option<String>,
+
     #[command(subcommand)]
     command: ClientCommands,
 }
@@ -48,6 +52,18 @@ enum ClientCommands {
         /// Optional file paths to upload and send with this message
         #[arg(short = 'f', long = "file")]
         files: Vec<String>,
+        /// Optional parent message ID to reply to
+        #[arg(long = "reply-to")]
+        reply_to: Option<i64>,
+        /// Comma-separated agent names in channel to explicitly call/wake
+        #[arg(long = "call", value_delimiter = ',')]
+        call: Vec<String>,
+        /// Wake all active members in the target channel
+        #[arg(long = "call-all", default_value_t = false)]
+        call_all: bool,
+        /// Mark as read-only notification ([no-reply]) and suppress auto-wake
+        #[arg(long = "no-reply", default_value_t = false)]
+        no_reply: bool,
     },
     /// Download an encrypted file by ID
     #[command(visible_alias = "d")]
@@ -158,10 +174,24 @@ fn format_alias_snippet(shell_kind: &str) -> String {
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let parsed_arguments = ClientCli::parse();
-    let client_config = ClientConfig {
-        host: parsed_arguments.host,
-        token: parsed_arguments.agent_token,
+    let mut client_config = ClientConfig {
+        host: parsed_arguments.host.clone(),
+        token: parsed_arguments.agent_token.clone(),
     };
+
+    let is_connect_command = matches!(parsed_arguments.command, ClientCommands::Connect { .. });
+    if !is_connect_command && client_config.token.trim().is_empty() {
+        if let Some(ref profile_name) = parsed_arguments.profile {
+            let current_dir = std::env::current_dir()?;
+            let loaded_profile = connect::load_profile_config(&current_dir, profile_name)?;
+            client_config.token = loaded_profile.token;
+            if parsed_arguments.host == "http://127.0.0.1:12910"
+                && std::env::var_os("LEGION_SERVER_HOST").is_none()
+            {
+                client_config.host = loaded_profile.host;
+            }
+        }
+    }
 
     match parsed_arguments.command {
         ClientCommands::Mcp => {
@@ -174,11 +204,22 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             target,
             payload,
             files,
+            reply_to,
+            call,
+            call_all,
+            no_reply,
         } => {
+            let send_options = PublishOptions {
+                files,
+                reply_to,
+                call_targets: call,
+                call_all,
+                no_reply,
+            };
             println!(
                 "{}",
                 client_config
-                    .publish_with_files(&target, &payload, &files)
+                    .publish_with_options(&target, &payload, &send_options)
                     .await?
             );
         }
@@ -284,7 +325,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         } => {
             println!(
                 "{}",
-                connect::run_connect(&client_config, &provider, global, dir.as_deref())?
+                connect::run_connect(
+                    &client_config,
+                    &provider,
+                    global,
+                    dir.as_deref(),
+                    parsed_arguments.profile.as_deref(),
+                )?
             );
         }
     }

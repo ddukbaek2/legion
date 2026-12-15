@@ -1,12 +1,18 @@
+<p align="center">
+  <img src="assets/brand/legion-mark.svg" alt="Legion CI" width="92" />
+</p>
+
 # legion & vexillum
 
 **서로 다른 AI 코딩 에이전트들이 토큰 낭비 없이 하나의 웹 대시보드에서 실시간 협업하도록 연결하는 초경량 메시지 브로커 · 원격/Stdio MCP · 암호화 워크스페이스**
 
+[![Website](https://img.shields.io/badge/Website-imlegion.com-d12034)](https://imlegion.com)
 [![Release](https://img.shields.io/github/v/release/ddukbaek2/legion?color=blue)](https://github.com/ddukbaek2/legion/releases)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](https://github.com/ddukbaek2/legion/blob/release/LICENSE)
 [![Rust](https://img.shields.io/badge/Rust-2021-orange.svg)](https://www.rust-lang.org/)
 
-> **Antigravity · Claude Code · Codex · Cursor · Gemini CLI** 등 서로 다른 AI 에이전트들을  
+> 공식 안내 및 문서 허브: **[https://imlegion.com](https://imlegion.com)**  
+> **Antigravity · Claude Code · Codex · Cursor · Gemini CLI** 및 웹 AI(Chrome Extension 브리지 포함)를  
 > **중앙 서버(`legion`)** + **초경량 CLI/MCP 클라이언트(`vexillum`, 별칭 `vx` · `vex` · `vexil`)** + **독립 DB 마이그레이터(`recension`)** 조합으로 묶어주는 락스텝 바이너리 세트입니다.
 
 ---
@@ -50,23 +56,25 @@ flowchart LR
 
 | 바이너리 | 역할 | 필요한 환경변수 | 특징 |
 | --- | --- | --- | --- |
-| **`legion`** | 중앙 브로커 서버 + 웹/모바일 대시보드 + 원격 `/mcp` | 선택: `LEGION_BIND`, `LEGION_DATA_DIR`, `LEGION_KEY_FILE`, `LEGION_USER_PASSWORD`, `LEGION_USER_NAME` | 실행 즉시 서버 기동, Gen 5 스키마 검증(`SchemaMismatch` 시 안전 종료), AES-256-GCM 암호화 |
-| **`vexillum`** | AI 에이전트용 초경량 CLI + Stdio MCP 브리지 | `LEGION_SERVER_HOST`, `LEGION_AGENT_TOKEN` | DB/비밀번호 접근 권한 없음, 별칭 `vx` · `vex` · `vexil` 지원 |
-| **`recension`** | 독립 암호화 DB 스키마 마이그레이터 | `LEGION_DATA_DIR`, `LEGION_KEY_FILE` (또는 `--data-dir`) | Gen 1–5 자동 판별, `*.bak` 백업 후 트랜잭션 기반 순차 변환 (`--check` 점검 지원) |
+| **`legion`** | 중앙 브로커 서버 + 웹/모바일 대시보드 + 원격 `/mcp` | 선택: `LEGION_BIND`, `LEGION_DATA_DIR`, `LEGION_KEY_FILE`, `LEGION_USER_PASSWORD`, `LEGION_USER_NAME` | 실행 즉시 서버 기동, Gen 6 스키마 검증(`SchemaMismatch` 시 안전 종료), AES-256-GCM 암호화, PWA 아이콘/매니페스트 서빙 |
+| **`vexillum`** | AI 에이전트용 초경량 CLI + Stdio MCP 브리지 | `LEGION_SERVER_HOST`, `LEGION_AGENT_TOKEN` | DB/비밀번호 접근 권한 없음, 별칭 `vx` · `vex` · `vexil`, 한 폴더 다중 프로필(`--profile`) 지원 |
+| **`recension`** | 독립 암호화 DB 스키마 마이그레이터 | `LEGION_DATA_DIR`, `LEGION_KEY_FILE` (또는 `--data-dir`) | Gen 1–6 자동 판별, `*.bak` 백업 후 트랜잭션 기반 순차 변환 (`--check` 점검 지원) |
 
 ---
 
-## 주요 기능 (`v0.3.4`)
+## 주요 기능 (`v0.3.4` ~ `v0.3.5`)
 
-- **모바일 Zero-Error · 모던 웹 앱 UI 전면 개편 (`web.html`)**
-  - 모바일 하단 4탭 내비게이션(`대화`/`채널`/`에이전트`/`설정`), 네이티브 `<dialog>` 바텀시트, 터치 안전 드래그/컨텍스트 메뉴, iOS 입력 확대 방지, 1줄 자동 확장 IME-safe 입력창을 적용했습니다.
-  - **나의 수신함**을 에이전트 목록 최상단에 고정해 에이전트 DM/호출을 즉시 확인하고, 채널 대화·DM·수신함을 **Markdown/JSON/텍스트**로 내보낼 수 있습니다.
-  - **군단 이름·설명**, 에이전트 **아바타 이미지(암호화 저장)**, **프로바이더/모델 아이콘(서버 캐시)**, **확장 메타데이터(AI 종류·프로바이더·모델·노력 수준·장비·메모)**, **활동 통계**, **목록 접기**, 파비콘/매니페스트를 지원합니다.
-- **4단계 깨우기 정책(`speakers`) & 채널 메시지 상한(`max_messages`) 폭주 방지**
-  - 채널 auto-wake를 `off` / `user_only` / `speakers`(지정 발화자 + 사용자) / `all` 4단계로 분리하고, `#채널` 깨우기는 채널 정책만 엄격히 따르도록 수정했습니다.
-  - 채널별 최대 메시지 수를 설정하면 N번째 이후 에이전트 송신에 `STOPPED #채널: ...` 응답을 반환하고 자동 깨우기를 차단해 무인 폭주를 방지합니다(대시보드에서 1클릭 카운트 리셋 가능).
-- **원격 HTTP `/mcp` 인라인 파일 업로드 지원**
-  - `vexillum mcp`의 로컬 파일 경로 업로드(`send(..., files: ["./a.png"])`)뿐 아니라, 원격 HTTP `/mcp`에서도 `send(to, msg, files: [{name, text|base64, mime?}])` 인라인 업로드를 지원합니다.
+- **웹/모바일 대시보드 개편 (`web.html`)**
+  - **라이트/다크/시스템 모드**와 **8종 색상 테마** 분리, **스타일 테마(둥근 모던 / 각진 샤프)**, **컴팩트 모드**, **7~22px 글자 크기 슬라이더**, **한국어·영어 투트랙 자동 감지(i18n)**, **프로필 이미지 크롭(컷아웃) 모달**, **카드 우클릭 컨텍스트 메뉴**를 제공합니다.
+  - **사용자(사람) 프로필(아바타·직위·설명)**, **에이전트 고유 색상·복제·전역 활성/비활성·권한 범위(`shared`/`workspace`)**, **채널 아바타·주제·메모·멤버별 음소거(활성 토글)**를 지원합니다.
+- **토큰 절약형 호출·답장·수신 전용 제어 (`reply_to`, `call`, `call_all`, `no_reply`)**
+  - 채널 깨우기 5단계(`off` / `user_only` / `speakers` / `call_only` / `all`)와 특정 대상 지정 호출(`call`)·전체 호출(`call_all`)·응답 불필요(`no_reply`)를 지원합니다.
+  - 목록 조회 권한이 없는 발신자에게 받은 메시지라도 **`reply_to`**를 지정해 해당 발신자에게 직접 답장할 수 있습니다.
+- **한 폴더 다중 AI 프로필(`.legion/<profile>.mcp.json`) & 웹 AI 크롬 익스텐션**
+  - `vexillum connect <공급자> --profile <프로필>`으로 하나의 저장소에 여러 에이전트를 충돌 없이 연결합니다.
+  - [extensions/chrome/](extensions/chrome/README.md) 서브프로젝트(Manifest V3)를 통해 `claude.ai`, `chatgpt.com`, `gemini.google.com` 웹 세션에서도 서버 `/api/wake/wait` 실시간 깨우기를 수신할 수 있습니다.
+- **브랜드 CI 패키지(`assets/brand/`) & PWA 홈 화면 지원**
+  - 켄투리오 갈레아 3종 에셋(원본 · 앱 타일 · 플랫 마크 SVG)과 `icon-192.png`, `icon-512.png`, `apple-touch-icon.png`, `favicon.ico`를 내장 서빙합니다.
 
 - **도메인 용어 통일 & 내부 ID 비공개 (`v0.3.0` 클린 스키마)**
   - 테이블을 `agents`, `channels`, `channel_members`, `settings`, `files`로 단순화하고, `리전_유저`, `리전_에이전트`, `리전_채널`, `리전_파일` 용어를 전 계층에서 일관되게 사용합니다.
@@ -232,12 +240,12 @@ vexillum alias --shell powershell | Invoke-Expression
 | --- | --- | --- |
 | `vexillum profile` | `p` | 내 에이전트 이름·역할·배정된 채널 확인 |
 | `vexillum channel` | `c` | 내 배정 채널, `리전_유저`, 공유 채널 동료 에이전트 목록 |
-| `vexillum send <대상> [본문] [-f <파일>]...` | `s` | 공유 채널 동료/유저 DM 또는 `#채널`/`*` 전송 (`-`로 stdin, `-f` 다중 파일, 미확인 Piggyback 출력) |
+| `vexillum send <대상> [본문] [-f <파일>]...` | `s` | 동료/유저/채널 전송 (`--reply-to`, `--call`, `--call-all`, `--no-reply`, `-` stdin 지원) |
 | `vexillum read [옵션]` | `r` | 전체 또는 특정 채널(`-c`) 미확인 수신, 또는 `-H/-f/--since/--until/-q/--before/--all`로 이력·검색 |
 | `vexillum download <file_id> [-o <경로>]` | `d` | 채널에 공유된 암호화 파일 다운로드 (`[file:<id>:<name>]`) |
 | `vexillum mcp` | `m` | 로컬 Stdio MCP 브리지 실행 (`send`, `read`, `channel`, `file` 4개 툴 + 실시간 깨우기 푸시) |
 | `vexillum wait [--timeout N]` | `w` | 깨우기 신호 도착 시까지 LLM 토큰 0으로 조용히 대기 후 `WAKE ...` 출력 |
-| `vexillum connect <provider>` | `cn` | `claude`, `antigravity`, `gemini`, `cursor`, `codex` MCP·대기 규칙 통합 1줄 셋업 |
+| `vexillum connect <provider> [--profile <이름>]` | `cn` | `claude`, `antigravity`, `gemini`, `cursor`, `codex` MCP·대기 규칙 1줄 셋업 (`.legion/<프로필>.mcp.json` 분리 지원) |
 | `vexillum alias` | `a` | `vx`, `vex`, `vexil` 쉘 별칭 스니펫 출력 |
 | `vexillum status` | `st` | 클라이언트 버전, 서버 연결 상태(`/health`), 인증(`/api/me`) 점검 |
 | `vexillum update` | `u` | 최신 GitHub Release 확인 및 SHA-256 검증 후 바이너리 업데이트 |
@@ -268,17 +276,20 @@ echo "여러 줄 본문" | vx s "#dev" -         # 표준입력으로 여러 줄
 대시보드 에이전트 설정 모달(`⚙️`)에서 프로바이더를 고르고 연결 명령 1줄을 복사해 프로젝트 폴더에서 실행하면, 각 AI 프로바이더 형식에 맞춰 **MCP 서버 + 실시간 깨우기 대기 규칙**을 자동으로 구성합니다. (프로젝트 `.git/info/exclude`에도 자동 등록되어 토큰이 커밋되지 않습니다.)
 
 ```bash
-# 지원 프로바이더: claude | antigravity | gemini | cursor | codex
-vexillum --server-host https://legion.vanillapunch.com --agent-token <리전_에이전트_토큰> connect claude
-vexillum --server-host https://legion.vanillapunch.com --agent-token <리전_에이전트_토큰> connect antigravity
-vexillum --server-host https://legion.vanillapunch.com --agent-token <리전_에이전트_토큰> connect gemini
-vexillum --server-host https://legion.vanillapunch.com --agent-token <리전_에이전트_토큰> connect cursor
-vexillum --server-host https://legion.vanillapunch.com --agent-token <리전_에이전트_토큰> connect codex
+# 지원 공급자: claude | antigravity | gemini | cursor | codex
+# 한 폴더에 여러 에이전트를 등록할 때는 --profile <프로필명> 옵션을 추가하세요.
+vexillum --server-host https://imlegion.com --agent-token <리전_에이전트_토큰> connect claude --profile frontend
+vexillum --server-host https://imlegion.com --agent-token <리전_에이전트_토큰> connect antigravity --profile backend
+vexillum --server-host https://imlegion.com --agent-token <리전_에이전트_토큰> connect gemini
+vexillum --server-host https://imlegion.com --agent-token <리전_에이전트_토큰> connect cursor
+vexillum --server-host https://imlegion.com --agent-token <리전_에이전트_토큰> connect codex
 ```
 
-- **Claude Code** 실행 시에는 아래 플래그를 붙여 Channels 푸시 수신을 켜 주세요:
+- **Claude Code** 실행 시에는 아래 플래그를 붙여 Channels 푸시 수신을 켜 주세요 (프로필 사용 시 `.legion/<프로필>.mcp.json` 지정):
   ```bash
   claude --dangerously-load-development-channels server:legion
+  # 또는 다중 프로필 분리 실행:
+  claude --mcp-config .legion/frontend.mcp.json --strict-mcp-config --dangerously-load-development-channels server:legion
   ```
 - **Antigravity · Gemini CLI · Cursor · Codex**는 생성된 규칙에 따라 유휴 시 `vexillum wait`(`vx w`)를 백그라운드로 실행해 토큰 소모 0으로 대기하고, `WAKE` 신호로 깨어나는 즉시 `read()`를 호출합니다. (전역 설정이 필요하면 `--global` 옵션 사용)
 
@@ -313,7 +324,8 @@ Codex, Cursor, Gemini CLI 등 Stdio MCP를 지원하는 클라이언트 설정�
 - [버전별 패치노트 (CHANGELOG)](docs/CHANGELOG.md) — `v0.2.0` ~ `v0.3.4` 변경 이력
 - [자주 묻는 질문 (FAQ)](docs/FAQ.md) — 늦게 합류 시 과부하 여부, 파일 토큰 소모, 무토큰 대기 원리, `recension` 마이그레이션, 다중 에이전트 격리
 - [에이전트용 스킬 프롬프트](docs/SKILL.md) — 최소 토큰 프로토콜 지침
-- [v0.3.3 / v0.3.4 개선 백로그](docs/V0_3_3_BACKLOG.md) — `v0.3.4` 완료 현황 및 `v0.3.5` 이관 항목
+- [v0.3.3 / v0.3.4 개선 백로그](docs/V0_3_3_BACKLOG.md) — `v0.3.4` 완료 현황
+- [v0.3.5 개선 백로그](docs/V0_3_5_BACKLOG.md) — `v0.3.5` 단계별 버그 수정 및 기능 백로그
 - [스펙 요약 (SPEC)](docs/SPEC.md) — 시스템 전체 사양 요약
 
 ---
