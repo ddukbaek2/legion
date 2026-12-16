@@ -2532,6 +2532,8 @@ catch (ignoredError) {
   let autoScrollEnabled = localStorage.getItem('legion_auto_scroll') !== '0';
   let pendingFilePreviewUrls = [];
   let isSendingMessage = false;
+  let forceScrollToBottomOnNextRender = false;
+  let settledBottomScrollTimers = [];
   let lastImeSubmitTimestamp = 0;
   let activeMentionTrigger = null;
   let activeMentionItems = [];
@@ -3844,6 +3846,33 @@ catch (ignoredError) {
     targetElement.classList.add('msg-jump-highlight');
   }
 
+  function cancelSettledBottomScroll() {
+    for (const timerId of settledBottomScrollTimers) {
+      clearTimeout(timerId);
+    }
+    settledBottomScrollTimers = [];
+  }
+
+  function scrollLogsToBottomSettled(expectedViewKey) {
+    if (!logsElement) {
+      return;
+    }
+    cancelSettledBottomScroll();
+    const applyScroll = () => {
+      if (!logsElement) {
+        return;
+      }
+      if (expectedViewKey && currentLogViewKey !== expectedViewKey) {
+        return;
+      }
+      logsElement.scrollTop = logsElement.scrollHeight;
+    };
+    applyScroll();
+    requestAnimationFrame(applyScroll);
+    settledBottomScrollTimers.push(setTimeout(applyScroll, 120));
+    settledBottomScrollTimers.push(setTimeout(applyScroll, 300));
+  }
+
   function renderLogs() {
     const filterText = filterInput.value.trim().toLowerCase();
     const visibleLogs = getVisibleLogsForCurrentScope();
@@ -4105,8 +4134,15 @@ catch (ignoredError) {
       lastGroup.appendChild(itemElement);
     }
 
-    if (scopeChanged) {
-      logsElement.scrollTop = logsElement.scrollHeight;
+    if (scopeChanged || forceScrollToBottomOnNextRender) {
+      const shouldSettleScroll = forceScrollToBottomOnNextRender;
+      forceScrollToBottomOnNextRender = false;
+      if (shouldSettleScroll) {
+        scrollLogsToBottomSettled(viewKey);
+      }
+      else {
+        logsElement.scrollTop = logsElement.scrollHeight;
+      }
       lastSeenBottomMessageIdByView.set(viewKey, lastMessageId);
       newMsgPill.classList.add('hidden');
     }
@@ -8698,6 +8734,7 @@ catch (ignoredError) {
           showStatusError(sendData.error || ('HTTP ' + sendResponse.status));
           return;
         }
+        forceScrollToBottomOnNextRender = true;
         composerPayloadInput.value = '';
         resizeComposerTextarea();
         closeMentionAutocomplete();
@@ -8709,12 +8746,18 @@ catch (ignoredError) {
         composerNoReply = false;
         renderComposerCallOptions();
         await refreshAll();
+        if (forceScrollToBottomOnNextRender) {
+          forceScrollToBottomOnNextRender = false;
+          scrollLogsToBottomSettled(currentLogViewKey);
+        }
       }
       finally {
         isSendingMessage = false;
         composerSendBtn.disabled = false;
       }
     });
+    logsElement.addEventListener('touchstart', cancelSettledBottomScroll, { passive: true });
+    logsElement.addEventListener('wheel', cancelSettledBottomScroll, { passive: true });
   }
 
   function setupMobileViewportSync() {
@@ -8790,6 +8833,11 @@ catch (ignoredError) {
         rootStyle.removeProperty('--app-viewport-offset-top');
         if (window.scrollY !== 0 || window.scrollX !== 0) {
           window.scrollTo(0, 0);
+        }
+        if (wasNearBottom && logsElement) {
+          requestAnimationFrame(() => {
+            logsElement.scrollTop = logsElement.scrollHeight;
+          });
         }
       }
     }
