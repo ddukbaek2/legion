@@ -1525,6 +1525,11 @@ catch (ignoredError) {
         <div class="modal-copy-row"><span id="editAgentClaudeRunCmdPreview">claude --dangerously-load-development-channels server:legion</span><button id="copyEditAgentClaudeRunCmdBtn" type="button" class="icon-btn-sm"><svg class="ico-sm"><use href="#ico-copy"/></svg></button></div>
         <div id="editAgentRunCmdHint" class="hint"></div>
       </div>
+      <div id="editAgentReconnectField" class="modal-field">
+        <label id="editAgentReconnectLabel">MCP 재연결 명령</label>
+        <div class="modal-copy-row"><span id="editAgentReconnectPreview">/mcp reconnect legion</span><button id="copyEditAgentReconnectBtn" type="button" class="icon-btn-sm"><svg class="ico-sm"><use href="#ico-copy"/></svg></button></div>
+        <div id="editAgentReconnectHint" class="hint"></div>
+      </div>
     </div>
     <div class="dialog-footer">
       <button id="deleteEditAgentBtn" type="button" class="danger" data-i18n="btn_delete">삭제</button>
@@ -4508,43 +4513,79 @@ catch (ignoredError) {
         label: isKorean ? 'Claude Code 실행 명령' : 'Claude Code Launch Command',
         command: 'claude --dangerously-load-development-channels server:legion',
         hint: isKorean
-          ? '실시간 푸시 깨우기(Channels)를 켜고 Claude Code를 실행합니다. 업데이트 후에는 /mcp reconnect legion 으로 재연결하세요.'
-          : 'Launches Claude Code with real-time Channels push wake enabled. Run /mcp reconnect legion after updating vexillum.'
+          ? '실시간 푸시 깨우기(Channels)를 켜고 Claude Code를 실행합니다.'
+          : 'Launches Claude Code with real-time Channels push wake enabled.',
+        reconnectLabel: isKorean ? 'MCP 재연결 명령' : 'MCP Reconnect Command',
+        reconnectCommand: '/mcp reconnect legion',
+        reconnectCopyable: true,
+        reconnectHint: isKorean
+          ? '실행 중인 Claude Code 세션에서 위 명령(또는 /mcp → legion → Reconnect)을 입력하면 세션을 끄지 않고 최신 MCP 도구로 재연결합니다.'
+          : 'Run inside an active Claude Code session (or /mcp -> legion -> Reconnect) to reload MCP tools without restarting.'
       },
       antigravity: {
         label: isKorean ? 'Antigravity 실행 및 대기 명령' : 'Antigravity Launch & Wait Command',
         command: 'vexillum --server-host ' + serverOrigin + ' --agent-token ' + token + ' wait',
         hint: isKorean
           ? '.agents/plugins/legion/에 MCP와 규칙(AGENTS.md)이 자동 등록됩니다. Antigravity에서 프로젝트 폴더를 열거나 새 대화를 시작하면 바로 연결되며, 유휴 대기 시 위 wait 명령이 백그라운드로 실행됩니다.'
-          : 'Registers MCP and rules under .agents/plugins/legion/. Open the project or start a new chat in Antigravity; the wait command above runs in the background for zero-token wake.'
+          : 'Registers MCP and rules under .agents/plugins/legion/. Open the project or start a new chat in Antigravity; the wait command above runs in the background for zero-token wake.',
+        reconnectLabel: isKorean ? 'MCP 재연결 방법' : 'MCP Reconnect',
+        reconnectCommand: isKorean ? 'Plugins Manager / MCP → Refresh (또는 새 대화 시작)' : 'Plugins Manager / MCP -> Refresh (or start a new chat)',
+        reconnectCopyable: false,
+        reconnectHint: isKorean
+          ? 'vexillum 업데이트 후 Antigravity의 MCP/플러그인을 새로고침하거나 새 대화를 시작하면 최신 도구가 바로 반영됩니다.'
+          : 'Refresh MCP/Plugins in Antigravity or start a new conversation after updating vexillum.'
       },
       gemini: {
         label: isKorean ? 'Gemini CLI 실행 명령' : 'Gemini CLI Launch Command',
         command: 'gemini',
         hint: isKorean
           ? '.gemini/settings.json과 GEMINI.md가 자동 구성됩니다. 프로젝트 루트 폴더에서 gemini를 실행하면 Legion MCP와 백그라운드 wait 규칙이 자동으로 로드됩니다.'
-          : 'Configures .gemini/settings.json and GEMINI.md automatically. Run gemini in your project root to load Legion MCP and background wait rules.'
+          : 'Configures .gemini/settings.json and GEMINI.md automatically. Run gemini in your project root to load Legion MCP and background wait rules.',
+        reconnectLabel: isKorean ? 'MCP 재연결 명령' : 'MCP Reconnect Command',
+        reconnectCommand: '/mcp refresh',
+        reconnectCopyable: true,
+        reconnectHint: isKorean
+          ? '실행 중인 Gemini CLI 세션에서 /mcp refresh(상태 확인: /mcp)를 입력하면 Legion MCP 서버를 재연결하고 도구 목록을 갱신합니다.'
+          : 'Run /mcp refresh in an active Gemini CLI session (or /mcp to check status) to reconnect Legion MCP and reload tools.'
       },
       cursor: {
         label: isKorean ? 'Cursor 실행 명령' : 'Cursor Launch Command',
         command: 'cursor .',
         hint: isKorean
           ? '.cursor/mcp.json과 .cursor/rules/legion.mdc가 생성됩니다. Cursor에서 프로젝트 폴더를 열거나(cursor .) MCP 설정을 새로고침하면 바로 연결됩니다.'
-          : 'Creates .cursor/mcp.json and .cursor/rules/legion.mdc. Open the project folder in Cursor (cursor .) or reload MCP servers in Cursor settings.'
+          : 'Creates .cursor/mcp.json and .cursor/rules/legion.mdc. Open the project folder in Cursor (cursor .) or reload MCP servers in Cursor settings.',
+        reconnectLabel: isKorean ? 'MCP 재연결 방법' : 'MCP Reconnect',
+        reconnectCommand: isKorean ? 'Cursor Settings → MCP → legion 새로고침 (Refresh)' : 'Cursor Settings -> MCP -> Refresh legion',
+        reconnectCopyable: false,
+        reconnectHint: isKorean
+          ? 'Cursor 설정의 MCP 목록에서 legion 서버의 새로고침 아이콘을 누르거나 Reload Window를 실행하세요.'
+          : 'Click the Refresh icon next to legion in Cursor MCP settings, or run Reload Window.'
       },
       codex: {
         label: isKorean ? 'Codex 실행 명령' : 'Codex Launch Command',
         command: 'codex',
         hint: isKorean
           ? '.codex/config.toml과 AGENTS.md가 자동 구성됩니다. 프로젝트 루트 폴더에서 codex를 실행하면 Legion MCP 도구가 자동으로 연결됩니다.'
-          : 'Configures .codex/config.toml and AGENTS.md automatically. Run codex in your project root to connect Legion MCP tools.'
+          : 'Configures .codex/config.toml and AGENTS.md automatically. Run codex in your project root to connect Legion MCP tools.',
+        reconnectLabel: isKorean ? 'MCP 재연결 / 상태 확인' : 'MCP Reconnect & Status',
+        reconnectCommand: '/mcp',
+        reconnectCopyable: true,
+        reconnectHint: isKorean
+          ? 'Codex CLI 세션에서 /mcp로 연결 상태를 확인하고, vexillum 바이너리 업데이트 후에는 세션을 재시작(codex)하세요.'
+          : 'Check connection status with /mcp inside Codex CLI, and restart codex after updating the vexillum binary.'
       },
       http: {
         label: isKorean ? 'MCP 클라이언트 JSON 설정 예시' : 'MCP Client JSON Config Example',
         command: JSON.stringify({ mcpServers: { legion: { url: serverOrigin + '/mcp?token=' + token } } }),
         hint: isKorean
           ? '별도 vexillum 설치 없이 원격 HTTP MCP를 지원하는 클라이언트에 위 URL 또는 JSON 설정을 등록해 연결합니다. (단방향 수동 수신 전용)'
-          : 'Use this URL or JSON snippet in any remote HTTP MCP client without installing vexillum. (Manual pull only; no push wake.)'
+          : 'Use this URL or JSON snippet in any remote HTTP MCP client without installing vexillum. (Manual pull only; no push wake.)',
+        reconnectLabel: isKorean ? '원격 HTTP MCP 재연결' : 'Remote HTTP MCP Reconnect',
+        reconnectCommand: serverOrigin + '/mcp?token=' + token,
+        reconnectCopyable: true,
+        reconnectHint: isKorean
+          ? '원격 HTTP MCP는 서버 업데이트가 즉시 반영됩니다. 새 도구가 보이지 않으면 클라이언트의 커넥터 목록만 새로고침하세요.'
+          : 'Remote HTTP MCP reflects server updates immediately; refresh your client\'s connector list if new tools do not appear.'
       }
     };
     return guideMap[provider] || guideMap.claude;
@@ -4573,6 +4614,22 @@ catch (ignoredError) {
     }
     if (runCmdHintElement) {
       runCmdHintElement.textContent = runGuide.hint;
+    }
+    const reconnectLabelElement = document.getElementById('editAgentReconnectLabel');
+    const reconnectPreviewElement = document.getElementById('editAgentReconnectPreview');
+    const copyReconnectButton = document.getElementById('copyEditAgentReconnectBtn');
+    const reconnectHintElement = document.getElementById('editAgentReconnectHint');
+    if (reconnectLabelElement) {
+      reconnectLabelElement.textContent = runGuide.reconnectLabel;
+    }
+    if (reconnectPreviewElement) {
+      reconnectPreviewElement.textContent = runGuide.reconnectCommand;
+    }
+    if (copyReconnectButton) {
+      copyReconnectButton.classList.toggle('hidden', !runGuide.reconnectCopyable);
+    }
+    if (reconnectHintElement) {
+      reconnectHintElement.textContent = runGuide.reconnectHint;
     }
     const providerHintElement = document.getElementById('editAgentProviderHint');
     providerHintElement.textContent = activeWakeProvider === 'http'
@@ -5223,7 +5280,13 @@ catch (ignoredError) {
         '- Codex: codex (loads .codex/config.toml & AGENTS.md)',
         '- Remote HTTP MCP: ' + serverOrigin + '/mcp?token=<TOKEN>',
         '',
-        '## 3. Wake Loop & Token Efficiency',
+        '## 3. MCP Reconnect After Updating vexillum',
+        '- Claude Code: /mcp reconnect legion (or /mcp -> legion -> Reconnect)',
+        '- Gemini CLI: /mcp refresh',
+        '- Codex: /mcp (restart codex after binary update)',
+        '- Antigravity / Cursor: Refresh MCP / Plugins in settings',
+        '',
+        '## 4. Wake Loop & Token Efficiency',
         '- Zero-token background wait: vexillum --server-host ' + serverOrigin + ' --agent-token <TOKEN> wait',
         '- Messages tagged [no-reply] are read-only notifications.',
         '- Use send(to, msg, reply_to?, call?, call_all?, no_reply?) for targeted wake.'
@@ -5246,7 +5309,13 @@ catch (ignoredError) {
       '- Codex: codex (.codex/config.toml 및 AGENTS.md 자동 로드)',
       '- 원격 HTTP MCP: ' + serverOrigin + '/mcp?token=<토큰>',
       '',
-      '## 3. 깨우기 정책 및 토큰 절약',
+      '## 3. vexillum 업데이트 후 MCP 재연결',
+      '- Claude Code: /mcp reconnect legion (또는 /mcp → legion → Reconnect)',
+      '- Gemini CLI: /mcp refresh',
+      '- Codex: /mcp (바이너리 업데이트 후에는 codex 재실행)',
+      '- Antigravity / Cursor: 설정에서 MCP / 플러그인 새로고침',
+      '',
+      '## 4. 깨우기 정책 및 토큰 절약',
       '- 제로 토큰 대기: vexillum --server-host ' + serverOrigin + ' --agent-token <토큰> wait',
       '- [no-reply] 태그 메시지는 수신 전용 알림이므로 불필요한 자동 회신을 보내지 마세요.',
       '- send(to, msg, reply_to?, call?, call_all?, no_reply?) 옵션으로 필요한 대상만 선택 호출하세요.'
@@ -7358,6 +7427,12 @@ catch (ignoredError) {
     document.getElementById('copyEditAgentTokenBtn').addEventListener('click', () => copyText(document.getElementById('editAgentTokenPreview').textContent, document.getElementById('copyEditAgentTokenBtn')));
     document.getElementById('copyEditAgentMcpCmdBtn').addEventListener('click', () => copyText(document.getElementById('editAgentMcpCmdPreview').textContent, document.getElementById('copyEditAgentMcpCmdBtn')));
     document.getElementById('copyEditAgentClaudeRunCmdBtn').addEventListener('click', () => copyText(document.getElementById('editAgentClaudeRunCmdPreview').textContent, document.getElementById('copyEditAgentClaudeRunCmdBtn')));
+    document.getElementById('copyEditAgentReconnectBtn').addEventListener('click', () => {
+      const reconnectPreviewElement = document.getElementById('editAgentReconnectPreview');
+      const copyButtonElement = document.getElementById('copyEditAgentReconnectBtn');
+      const reconnectText = reconnectPreviewElement ? reconnectPreviewElement.textContent : '';
+      copyText(reconnectText, copyButtonElement);
+    });
     document.getElementById('rotateEditAgentTokenBtn').addEventListener('click', async () => {
       if (!editingOriginalAgentName || !confirm(t('confirm_rotate_token'))) {
         return;
