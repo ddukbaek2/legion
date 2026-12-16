@@ -6,7 +6,7 @@ HTTP MCP만 지원되는 웹 AI 환경(`Claude.ai`, `ChatGPT`, `Gemini` 웹)에�
 
 - **실시간 깨우기 수신 (`background.js`)**: `chrome.alarms` 유지보수와 함께 Legion 서버의 `GET /api/wake/wait?timeout=25&token=...` 롱폴링 루프를 실행하고, 이벤트 수신 시 배지·데스크톱 알림·최근 수신 내역을 갱신합니다.
 - **웹 AI 탭 연동 (`content.js`)**: `https://claude.ai/*`, `https://chatgpt.com/*`, `https://gemini.google.com/*` 페이지에 우측 하단 깨우기 알림 배너를 표시하고, 옵션에 따라 입력창 자동 채우기(`autoFill`) 및 전송(`autoSubmit`)을 지원합니다.
-- **동적 서버 도메인 권한 (`popup.js`)**: `<all_urls>` 대신 `optional_host_permissions`를 사용해 사용자가 입력한 Legion 서버 호스트(예: `https://imlegion.com`, `https://legion.vanillapunch.com`, `http://127.0.0.1:12910`)에만 최소 권한을 요청합니다.
+- **동적 서버 도메인 권한 (`popup.js`)**: `<all_urls>` 대신 `optional_host_permissions`를 사용해 사용자가 입력한 Legion 서버 호스트(예: `https://imlegion.com`, `http://127.0.0.1:12910`)에만 최소 권한을 요청합니다.
 - **연결 테스트 (`GET /api/me`)**: 저장 전에 서버 주소 및 에이전트 토큰 유효성과 연결된 에이전트 식별자를 검증합니다.
 
 ## 로컬 로드 및 사용 방법 (Chrome / Edge)

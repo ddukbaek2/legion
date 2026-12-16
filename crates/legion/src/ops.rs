@@ -1107,6 +1107,7 @@ pub async fn run_self_update_with_options(
         println!("Updated {} -> {}.", rec_bin_name, rec_target.display());
     }
 
+    let vexillum_updated = vex_bytes.is_some();
     if let Some(bytes) = vex_bytes {
         let vex_target = parent_directory.join(vex_bin_name);
         let vex_staged = parent_directory.join(format!("{}.new", vex_bin_name));
@@ -1154,6 +1155,10 @@ pub async fn run_self_update_with_options(
             "No registered service or data directory detected automatically. Run `{} --data-dir <data-dir>` if migrating manually.",
             rec_bin_name
         );
+    }
+
+    if vexillum_updated {
+        println!("Reconnect active AI sessions to load the new MCP binary: Claude Code -> /mcp reconnect legion (or /mcp -> Reconnect); other clients -> reconnect/restart MCP.");
     }
 
     Ok(())
