@@ -6,7 +6,7 @@ use rusqlite::ffi;
 use rusqlite::serialize::OwnedData;
 use rusqlite::{params, Connection, DatabaseName};
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -3947,6 +3947,47 @@ impl Store {
         Ok(hydrated.into_iter().next().unwrap())
     }
 
+    fn build_reply_preview(
+        parent_message: &StoredMessage,
+        agent_id_to_name: &HashMap<String, String>,
+        channel_id_to_name: &HashMap<String, String>,
+    ) -> ReplyPreview {
+        let parent_sender = match parent_message.sender_id.as_ref() {
+            Some(agent_id) => agent_id_to_name
+                .get(agent_id)
+                .cloned()
+                .unwrap_or_else(|| parent_message.sender.clone()),
+            None => parent_message.sender.clone(),
+        };
+        let parent_target = match parent_message.target_id.as_ref() {
+            Some(entity_id) => channel_id_to_name
+                .get(entity_id)
+                .or_else(|| agent_id_to_name.get(entity_id))
+                .cloned()
+                .unwrap_or_else(|| parent_message.target.clone()),
+            None => parent_message.target.clone(),
+        };
+        let single_line = parent_message
+            .payload
+            .replace('\r', " ")
+            .replace('\n', " ");
+        let trimmed_payload = single_line.trim();
+        let char_count = trimmed_payload.chars().count();
+        let payload_excerpt = if char_count > 120 {
+            let prefix: String = trimmed_payload.chars().take(117).collect();
+            format!("{}...", prefix)
+        }
+        else {
+            trimmed_payload.to_string()
+        };
+        ReplyPreview {
+            id: parent_message.id,
+            sender: parent_sender,
+            target: parent_target,
+            payload_excerpt,
+        }
+    }
+
     fn hydrate_messages_locked(
         &self,
         connection: &Connection,
@@ -3992,7 +4033,54 @@ impl Store {
             }
         }
 
-        let mut reply_cache: HashMap<i64, Option<ReplyPreview>> = HashMap::new();
+        let mut in_batch_lookup: HashMap<i64, usize> =
+            HashMap::with_capacity(stored_messages.len());
+        for (index, message) in stored_messages.iter().enumerate() {
+            in_batch_lookup.insert(message.id, index);
+        }
+
+        let mut missing_reply_ids: HashSet<i64> = HashSet::new();
+        for message in &stored_messages {
+            if let Some(reply_id) = message.reply_to {
+                if !in_batch_lookup.contains_key(&reply_id) {
+                    missing_reply_ids.insert(reply_id);
+                }
+            }
+        }
+
+        let fetched_reply_parents = if missing_reply_ids.is_empty() {
+            HashMap::new()
+        }
+        else {
+            self.segments.find_messages_by_ids(&missing_reply_ids)?
+        };
+
+        let mut reply_previews: HashMap<i64, ReplyPreview> = HashMap::new();
+        for message in &stored_messages {
+            let Some(reply_id) = message.reply_to else {
+                continue;
+            };
+            if reply_previews.contains_key(&reply_id) {
+                continue;
+            }
+            if let Some(&parent_index) = in_batch_lookup.get(&reply_id) {
+                let preview = Self::build_reply_preview(
+                    &stored_messages[parent_index],
+                    &agent_id_to_name,
+                    &channel_id_to_name,
+                );
+                reply_previews.insert(reply_id, preview);
+            }
+            else if let Some(parent_message) = fetched_reply_parents.get(&reply_id) {
+                let preview = Self::build_reply_preview(
+                    parent_message,
+                    &agent_id_to_name,
+                    &channel_id_to_name,
+                );
+                reply_previews.insert(reply_id, preview);
+            }
+        }
+
         let mut records = Vec::with_capacity(stored_messages.len());
         for message in stored_messages {
             let sender = match message.sender_id.as_ref() {
@@ -4019,57 +4107,9 @@ impl Store {
                 }
             }
 
-            let reply_preview = if let Some(reply_id) = message.reply_to {
-                if let Some(cached_preview) = reply_cache.get(&reply_id) {
-                    cached_preview.clone()
-                }
-                else {
-                    let computed_preview = match self.segments.find_message_by_id(reply_id) {
-                        Ok(Some((_, parent_message))) => {
-                            let parent_sender = match parent_message.sender_id.as_ref() {
-                                Some(agent_id) => agent_id_to_name
-                                    .get(agent_id)
-                                    .cloned()
-                                    .unwrap_or(parent_message.sender),
-                                None => parent_message.sender,
-                            };
-                            let parent_target = match parent_message.target_id.as_ref() {
-                                Some(entity_id) => channel_id_to_name
-                                    .get(entity_id)
-                                    .or_else(|| agent_id_to_name.get(entity_id))
-                                    .cloned()
-                                    .unwrap_or(parent_message.target),
-                                None => parent_message.target,
-                            };
-                            let single_line = parent_message
-                                .payload
-                                .replace('\r', " ")
-                                .replace('\n', " ");
-                            let trimmed_payload = single_line.trim();
-                            let char_count = trimmed_payload.chars().count();
-                            let payload_excerpt = if char_count > 120 {
-                                let prefix: String = trimmed_payload.chars().take(117).collect();
-                                format!("{}...", prefix)
-                            }
-                            else {
-                                trimmed_payload.to_string()
-                            };
-                            Some(ReplyPreview {
-                                id: parent_message.id,
-                                sender: parent_sender,
-                                target: parent_target,
-                                payload_excerpt,
-                            })
-                        }
-                        _ => None,
-                    };
-                    reply_cache.insert(reply_id, computed_preview.clone());
-                    computed_preview
-                }
-            }
-            else {
-                None
-            };
+            let reply_preview = message
+                .reply_to
+                .and_then(|reply_id| reply_previews.get(&reply_id).cloned());
 
             records.push(MessageRecord {
                 id: message.id,
@@ -4566,11 +4606,7 @@ impl Store {
             return Err(StoreError::NotFound("channel not found".to_string()));
         };
         let clamped_limit = limit.clamp(1, 50_000);
-        let mut channel_messages = self.segments.read_stream_all(&channel_id)?;
-        if channel_messages.len() > clamped_limit {
-            let drain_count = channel_messages.len() - clamped_limit;
-            channel_messages.drain(0..drain_count);
-        }
+        let channel_messages = self.segments.read_stream_tail(&channel_id, clamped_limit)?;
         self.hydrate_messages_locked(&connection, channel_messages)
     }
 
@@ -4626,6 +4662,74 @@ impl Store {
         Ok(combined)
     }
 
+    fn collect_workspace_messages_tail_locked(
+        &self,
+        connection: &Connection,
+        workspace_id: &str,
+        limit: usize,
+    ) -> StoreResult<Vec<StoredMessage>> {
+        let default_ws_id = self.default_workspace_id_locked(connection).unwrap_or_default();
+        let is_default_ws = workspace_id == default_ws_id;
+        let workspace_count: i64 = connection
+            .query_row("SELECT COUNT(*) FROM workspaces", [], |row| row.get(0))
+            .unwrap_or(1);
+        let single_workspace = workspace_count <= 1;
+        let (ws_agent_ids, ws_channel_ids) =
+            self.workspace_entity_sets_locked(connection, workspace_id)?;
+        let mut combined = Vec::new();
+        for stream_key in self.segments.stream_keys() {
+            if stream_key == STREAM_DM {
+                let messages = if single_workspace {
+                    self.segments.read_stream_tail(&stream_key, limit)?
+                }
+                else {
+                    self.segments.read_stream_all(&stream_key)?
+                };
+                for message in messages {
+                    let sender_in_ws = message
+                        .sender_id
+                        .as_deref()
+                        .map_or(false, |sid| ws_agent_ids.contains(sid));
+                    let target_in_ws = message
+                        .target_id
+                        .as_deref()
+                        .map_or(false, |tid| ws_agent_ids.contains(tid));
+                    let legacy_untagged =
+                        message.sender_id.is_none() && message.target_id.is_none() && is_default_ws;
+                    if sender_in_ws || target_in_ws || legacy_untagged {
+                        combined.push(message);
+                    }
+                }
+            }
+            else if stream_key == STREAM_BROADCAST || stream_key == STREAM_MISC {
+                let messages = if single_workspace {
+                    self.segments.read_stream_tail(&stream_key, limit)?
+                }
+                else {
+                    self.segments.read_stream_all(&stream_key)?
+                };
+                for message in messages {
+                    let in_ws = message
+                        .sender_id
+                        .as_deref()
+                        .map_or(is_default_ws, |sid| ws_agent_ids.contains(sid));
+                    if in_ws {
+                        combined.push(message);
+                    }
+                }
+            }
+            else if ws_channel_ids.contains(&stream_key) {
+                combined.extend(self.segments.read_stream_tail(&stream_key, limit)?);
+            }
+        }
+        combined.sort_by_key(|message| message.id);
+        if combined.len() > limit {
+            let drain_count = combined.len() - limit;
+            combined.drain(0..drain_count);
+        }
+        Ok(combined)
+    }
+
     pub fn list_all_messages_in_workspace(
         &self,
         raw_workspace_id: &str,
@@ -4634,11 +4738,8 @@ impl Store {
         let clamped_limit = limit.clamp(1, 50_000);
         let connection = self.connection.lock().unwrap();
         let workspace_id = self.resolve_workspace_id_locked(&connection, Some(raw_workspace_id))?;
-        let mut combined = self.collect_workspace_messages_locked(&connection, &workspace_id)?;
-        if combined.len() > clamped_limit {
-            let drain_count = combined.len() - clamped_limit;
-            combined.drain(0..drain_count);
-        }
+        let combined =
+            self.collect_workspace_messages_tail_locked(&connection, &workspace_id, clamped_limit)?;
         self.hydrate_messages_locked(&connection, combined)
     }
 
@@ -4741,16 +4842,48 @@ impl Store {
                 .and_then(|v| v.parse::<i64>().ok())
                 .unwrap_or(0);
         }
-        let items =
-            self.collect_user_inbox_stored_in_workspace(connection, workspace_id, &user_name)?;
-        let count = items
-            .into_iter()
-            .filter(|msg| {
-                msg.id > cursor
-                    && msg.sender != SYSTEM_SENDER
-                    && !msg.sender.eq_ignore_ascii_case(&user_name)
-            })
-            .count() as i64;
+        let (ws_agent_ids, ws_channel_ids) =
+            self.workspace_entity_sets_locked(connection, workspace_id)?;
+        let is_default_ws = workspace_id == default_ws_id;
+        let mut count: i64 = 0;
+        for stream_key in self.segments.stream_keys() {
+            if stream_key == STREAM_DM {
+                for message in self.segments.read_stream_after(&stream_key, cursor, None)? {
+                    if message.sender == SYSTEM_SENDER
+                        || message.sender.eq_ignore_ascii_case(&user_name)
+                    {
+                        continue;
+                    }
+                    let to_user = message.target_id.is_none()
+                        && message.target.eq_ignore_ascii_case(&user_name)
+                        && message
+                            .sender_id
+                            .as_deref()
+                            .map_or(is_default_ws, |sid| ws_agent_ids.contains(sid));
+                    let from_user = message.sender_id.is_none()
+                        && message.sender.eq_ignore_ascii_case(&user_name)
+                        && message
+                            .target_id
+                            .as_deref()
+                            .map_or(is_default_ws, |tid| ws_agent_ids.contains(tid));
+                    if to_user || from_user {
+                        count += 1;
+                    }
+                }
+            }
+            else if ws_channel_ids.contains(&stream_key)
+                || ((stream_key == STREAM_BROADCAST || stream_key == STREAM_MISC) && is_default_ws)
+            {
+                for message in self.segments.read_stream_after(&stream_key, cursor, None)? {
+                    if message.sender != SYSTEM_SENDER
+                        && !message.sender.eq_ignore_ascii_case(&user_name)
+                        && payload_mentions_user(&message.payload, &user_name)
+                    {
+                        count += 1;
+                    }
+                }
+            }
+        }
         Ok(count)
     }
 
@@ -7831,6 +7964,87 @@ pub(crate) mod tests {
             .unwrap();
         assert_eq!(stamped, CURRENT_SCHEMA_VERSION);
         drop(reopened);
+        let _ = fs::remove_dir_all(&data_dir);
+    }
+
+    #[test]
+    fn test_list_channel_messages_tail_and_batch_reply_preview_across_segments() {
+        let unique_suffix = Uuid::new_v4().to_string();
+        let data_dir = std::env::temp_dir().join(format!("legion_tail_reply_{}", unique_suffix));
+        let data_string = data_dir.to_string_lossy().to_string();
+
+        let store = Store::open_encrypted_with_segment_bytes(&data_string, None, 320).unwrap();
+        store.create_channel("#fast", "Fast channel").unwrap();
+        store.create_agent("worker_a", "Dev").unwrap();
+        store.assign_agent_channel("#fast", "worker_a").unwrap();
+
+        let root_old = store
+            .insert_message("human", "#fast", "root message in oldest segment")
+            .unwrap();
+        let mut recent_parent_id = root_old.id;
+        for index in 1..=26 {
+            let reply_target = if index == 25 {
+                Some(root_old.id)
+            }
+            else if index == 26 {
+                Some(recent_parent_id)
+            }
+            else {
+                None
+            };
+            let inserted = store
+                .insert_message_with_options(
+                    "worker_a",
+                    "#fast",
+                    &format!("payload item {}", index),
+                    &MessageSendOptions {
+                        reply_to: reply_target,
+                        ..MessageSendOptions::default()
+                    },
+                )
+                .unwrap();
+            if index == 22 {
+                recent_parent_id = inserted.id;
+            }
+        }
+
+        store
+            .insert_message("worker_a", "#fast", "@human ping in inbox")
+            .unwrap();
+        let default_ws = store.default_workspace_id().unwrap();
+        assert_eq!(
+            store.count_user_inbox_unread_in_workspace(&default_ws).unwrap(),
+            1
+        );
+
+        let loaded = store
+            .list_channel_messages_in_workspace(&default_ws, "#fast", 10)
+            .unwrap();
+        assert_eq!(loaded.len(), 10);
+        let reply_old = loaded
+            .iter()
+            .find(|item| item.payload == "payload item 25")
+            .unwrap();
+        assert_eq!(
+            reply_old.reply_preview.as_ref().unwrap().payload_excerpt,
+            "root message in oldest segment"
+        );
+        let reply_in_batch = loaded
+            .iter()
+            .find(|item| item.payload == "payload item 26")
+            .unwrap();
+        assert_eq!(
+            reply_in_batch.reply_preview.as_ref().unwrap().payload_excerpt,
+            "payload item 22"
+        );
+
+        let all_tail = store
+            .list_all_messages_in_workspace(&default_ws, 5)
+            .unwrap();
+        assert_eq!(all_tail.len(), 5);
+        assert_eq!(all_tail.last().unwrap().payload, "@human ping in inbox");
+
+        drop(store);
         let _ = fs::remove_dir_all(&data_dir);
     }
 }

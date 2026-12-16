@@ -2323,6 +2323,7 @@ catch (ignoredError) {
 
   const lastSeenBottomMessageIdByView = new Map();
   const fileBlobCache = new Map();
+  const fileBlobPending = new Map();
   const avatarUrlCache = new Map();
   const avatarPending = new Map();
   const providerIconCache = new Map();
@@ -2908,6 +2909,7 @@ catch (ignoredError) {
       URL.revokeObjectURL(url);
     }
     fileBlobCache.clear();
+    fileBlobPending.clear();
     for (const url of avatarUrlCache.values()) {
       if (url && url !== 'MISS') {
         URL.revokeObjectURL(url);
@@ -3646,18 +3648,66 @@ catch (ignoredError) {
     }
   }
 
+  const mediaLazyObserver = (typeof IntersectionObserver === 'function')
+    ? new IntersectionObserver((entries, observer) => {
+      for (const entry of entries) {
+        if (!entry.isIntersecting) {
+          continue;
+        }
+        const targetElement = entry.target;
+        const pendingFileId = targetElement.getAttribute('data-lazy-file-id');
+        observer.unobserve(targetElement);
+        if (!pendingFileId) {
+          continue;
+        }
+        fetchFileBlobUrl(pendingFileId).then((objectUrl) => {
+          targetElement.src = objectUrl;
+        }).catch(() => {
+        });
+      }
+    }, { rootMargin: '400px 0px' })
+    : null;
+
+  function hydrateFileMediaLazily(mediaElement, fileId) {
+    if (fileBlobCache.has(fileId)) {
+      mediaElement.src = fileBlobCache.get(fileId);
+      return;
+    }
+    if (!mediaLazyObserver) {
+      fetchFileBlobUrl(fileId).then((objectUrl) => {
+        mediaElement.src = objectUrl;
+      }).catch(() => {
+      });
+      return;
+    }
+    mediaElement.setAttribute('data-lazy-file-id', fileId);
+    mediaLazyObserver.observe(mediaElement);
+  }
+
   async function fetchFileBlobUrl(fileId) {
     if (fileBlobCache.has(fileId)) {
       return fileBlobCache.get(fileId);
     }
-    const response = await fetch('/api/user/files/' + encodeURIComponent(fileId), { headers: buildAuthOnlyHeaders() });
-    if (!response.ok) {
-      throw new Error('HTTP ' + response.status);
+    if (fileBlobPending.has(fileId)) {
+      return fileBlobPending.get(fileId);
     }
-    const blob = await response.blob();
-    const objectUrl = URL.createObjectURL(blob);
-    fileBlobCache.set(fileId, objectUrl);
-    return objectUrl;
+    const fetchPromise = (async () => {
+      const response = await fetch('/api/user/files/' + encodeURIComponent(fileId), { headers: buildAuthOnlyHeaders() });
+      if (!response.ok) {
+        throw new Error('HTTP ' + response.status);
+      }
+      const blob = await response.blob();
+      const objectUrl = URL.createObjectURL(blob);
+      fileBlobCache.set(fileId, objectUrl);
+      return objectUrl;
+    })();
+    fileBlobPending.set(fileId, fetchPromise);
+    try {
+      return await fetchPromise;
+    }
+    finally {
+      fileBlobPending.delete(fileId);
+    }
   }
 
   async function downloadFileRecord(fileRecord) {
@@ -3751,10 +3801,8 @@ catch (ignoredError) {
       const thumbImg = document.createElement('img');
       thumbImg.className = 'file-thumb';
       thumbImg.alt = fileRecord.name;
-      fetchFileBlobUrl(fileRecord.id).then((url) => {
-        thumbImg.src = url;
-      }).catch(() => {
-      });
+      thumbImg.loading = 'lazy';
+      hydrateFileMediaLazily(thumbImg, fileRecord.id);
       thumbImg.addEventListener('click', () => openMediaPreviewModal(fileRecord));
       cardElement.appendChild(thumbImg);
     }
@@ -3762,20 +3810,14 @@ catch (ignoredError) {
       const audioElement = document.createElement('audio');
       audioElement.className = 'file-audio';
       audioElement.controls = true;
-      fetchFileBlobUrl(fileRecord.id).then((url) => {
-        audioElement.src = url;
-      }).catch(() => {
-      });
+      hydrateFileMediaLazily(audioElement, fileRecord.id);
       cardElement.appendChild(audioElement);
     }
     else if (mediaKind === 'video') {
       const videoElement = document.createElement('video');
       videoElement.className = 'file-video';
       videoElement.controls = true;
-      fetchFileBlobUrl(fileRecord.id).then((url) => {
-        videoElement.src = url;
-      }).catch(() => {
-      });
+      hydrateFileMediaLazily(videoElement, fileRecord.id);
       cardElement.appendChild(videoElement);
     }
 
@@ -4992,14 +5034,33 @@ catch (ignoredError) {
     if (!agent) {
       return;
     }
+    const previousWakeMode = agent.wake_mode;
+    const previousAutoWake = agent.auto_wake;
     const nextMode = nextWakeMode(effectiveWakeMode(agent), false);
-    const response = await fetch('/api/user/agents/' + encodeURIComponent(agentName), {
-      method: 'PUT',
-      headers: buildHeaders(),
-      body: JSON.stringify({ wake_mode: nextMode })
-    });
-    if (response.ok) {
-      await refreshAll();
+    agent.wake_mode = nextMode;
+    agent.auto_wake = nextMode !== 'off';
+    renderAgents(cachedAgents);
+    try {
+      const response = await fetch('/api/user/agents/' + encodeURIComponent(agentName), {
+        method: 'PUT',
+        headers: buildHeaders(),
+        body: JSON.stringify({ wake_mode: nextMode })
+      });
+      if (!response.ok) {
+        const errorData = await response.json().catch(() => ({}));
+        throw new Error(errorData.error || ('HTTP ' + response.status));
+      }
+      const updatedAgent = await response.json().catch(() => null);
+      if (updatedAgent && updatedAgent.name) {
+        Object.assign(agent, updatedAgent);
+        renderAgents(cachedAgents);
+      }
+    }
+    catch (error) {
+      agent.wake_mode = previousWakeMode;
+      agent.auto_wake = previousAutoWake;
+      renderAgents(cachedAgents);
+      showStatusError(error.message);
     }
   }
 
@@ -5008,14 +5069,33 @@ catch (ignoredError) {
     if (!channelInfo) {
       return;
     }
+    const previousWakeMode = channelInfo.wake_mode;
+    const previousAutoWake = channelInfo.auto_wake;
     const nextMode = nextWakeMode(effectiveWakeMode(channelInfo), true);
-    const response = await fetch('/api/user/channels/' + encodeURIComponent(channelName), {
-      method: 'PUT',
-      headers: buildHeaders(),
-      body: JSON.stringify({ wake_mode: nextMode })
-    });
-    if (response.ok) {
-      await refreshAll();
+    channelInfo.wake_mode = nextMode;
+    channelInfo.auto_wake = nextMode !== 'off';
+    renderChannels(cachedChannels);
+    try {
+      const response = await fetch('/api/user/channels/' + encodeURIComponent(channelName), {
+        method: 'PUT',
+        headers: buildHeaders(),
+        body: JSON.stringify({ wake_mode: nextMode })
+      });
+      if (!response.ok) {
+        const errorData = await response.json().catch(() => ({}));
+        throw new Error(errorData.error || ('HTTP ' + response.status));
+      }
+      const updatedChannel = await response.json().catch(() => null);
+      if (updatedChannel && updatedChannel.name) {
+        Object.assign(channelInfo, updatedChannel);
+        renderChannels(cachedChannels);
+      }
+    }
+    catch (error) {
+      channelInfo.wake_mode = previousWakeMode;
+      channelInfo.auto_wake = previousAutoWake;
+      renderChannels(cachedChannels);
+      showStatusError(error.message);
     }
   }
 
@@ -5233,6 +5313,14 @@ catch (ignoredError) {
         activeDmAgent = null;
       }
 
+      renderWorkspaceNavigation();
+      renderAgents(cachedAgents);
+      renderChannels(cachedChannels);
+      applyScopeSelectionUi();
+      updateAllMessagesCountBadge();
+      updateStatusBar('connected', latencyMs);
+      clearStatusError();
+
       if (activeScope === 'inbox') {
         await loadInboxMessages();
       }
@@ -5242,18 +5330,13 @@ catch (ignoredError) {
       else if (activeScope === 'dm' && activeDmAgent) {
         await loadDmMessagesForAgent(activeDmAgent);
       }
+      else {
+        renderLogs();
+      }
 
-      renderWorkspaceNavigation();
-      renderAgents(cachedAgents);
-      renderChannels(cachedChannels);
-      applyScopeSelectionUi();
-      updateAllMessagesCountBadge();
-      renderLogs();
       if (activeFeedTab === 'files') {
         renderFilesArchive();
       }
-      updateStatusBar('connected', latencyMs);
-      clearStatusError();
     }
     catch (error) {
       updateStatusBar('error');
