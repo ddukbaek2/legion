@@ -4417,26 +4417,9 @@ catch (ignoredError) {
     return 'vexillum --server-host ' + serverOrigin + ' --agent-token ' + token + ' connect ' + provider + profileFlag;
   }
 
-  function sanitizeProfileSlug(rawName) {
-    const trimmedName = (rawName || '').trim();
-    if (!trimmedName) {
-      return 'agent';
-    }
-    const normalizedHyphens = trimmedName
-      .replace(/\s+/g, '-')
-      .replace(/[^\p{L}\p{N}_-]/gu, '')
-      .replace(/-+/g, '-')
-      .replace(/^[-_]+|[-_]+$/g, '');
-    if (!normalizedHyphens) {
-      return 'agent';
-    }
-    return normalizedHyphens;
-  }
-
   function updateEditAgentConnectPreview(token) {
-    const editAgentNameInput = document.getElementById('editAgentName');
-    const nameValue = editAgentNameInput.value.trim();
-    const safeProfile = sanitizeProfileSlug(nameValue);
+    const normalizedToken = String(token || '').replace(/[^a-zA-Z0-9_-]/g, '');
+    const safeProfile = normalizedToken.slice(0, 8) || 'agent';
     const previewCommand = buildConnectCommand(activeWakeProvider, token, safeProfile);
     const mcpCmdPreviewElement = document.getElementById('editAgentMcpCmdPreview');
     mcpCmdPreviewElement.textContent = previewCommand;
@@ -6779,12 +6762,6 @@ catch (ignoredError) {
         document.getElementById('providerTabs').querySelectorAll('.tab-btn').forEach((tabButton) => tabButton.classList.toggle('active', tabButton === button));
         updateEditAgentConnectPreview(document.getElementById('editAgentTokenPreview').textContent || '');
       });
-    });
-    const editAgentNameInputElement = document.getElementById('editAgentName');
-    editAgentNameInputElement.addEventListener('input', () => {
-      const editAgentTokenPreviewElement = document.getElementById('editAgentTokenPreview');
-      const tokenText = editAgentTokenPreviewElement.textContent || '';
-      updateEditAgentConnectPreview(tokenText);
     });
     document.getElementById('copyEditAgentTokenBtn').addEventListener('click', () => copyText(document.getElementById('editAgentTokenPreview').textContent, document.getElementById('copyEditAgentTokenBtn')));
     document.getElementById('copyEditAgentMcpCmdBtn').addEventListener('click', () => copyText(document.getElementById('editAgentMcpCmdPreview').textContent, document.getElementById('copyEditAgentMcpCmdBtn')));
