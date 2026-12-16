@@ -7,8 +7,9 @@ use crate::db::{
 };
 use axum::{
     body::Bytes,
-    extract::{DefaultBodyLimit, Path, Query, State},
+    extract::{DefaultBodyLimit, Path, Query, Request, State},
     http::{header, HeaderMap, HeaderValue, StatusCode},
+    middleware::{self, Next},
     response::{Html, IntoResponse, Response},
     routing::{get, post, put},
     Json, Router,
@@ -953,8 +954,64 @@ pub fn build_router(state: Arc<AppState>) -> Router {
             get(user_get_wake_config).put(user_update_wake_config),
         )
         .route("/api/user/wake", post(user_wake))
+        .layer(middleware::from_fn(request_logging_middleware))
         .layer(CorsLayer::permissive())
         .with_state(state)
+}
+
+async fn request_logging_middleware(request: Request, next: Next) -> Response {
+    let method = request.method().clone();
+    let uri_text = request.uri().to_string();
+    let sanitized_uri = crate::logging::sanitize_uri(&uri_text);
+    let path = request.uri().path().to_string();
+    let workspace_header = request
+        .headers()
+        .get("x-workspace-id")
+        .and_then(|value| value.to_str().ok())
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .unwrap_or("-")
+        .to_string();
+    let is_long_poll = path == "/api/wake/wait" || path == "/api/events";
+    let started_at = Instant::now();
+
+    let response = next.run(request).await;
+
+    let elapsed_ms = started_at.elapsed().as_millis();
+    let status_code = response.status().as_u16();
+    let is_optional_asset_miss = status_code == 404
+        && (path.starts_with("/api/user/provider-icon/") || path.ends_with("/avatar"));
+
+    if status_code >= 500 {
+        crate::logging::log_error(
+            "http",
+            &format!(
+                "{} {} status={} duration_ms={} ws={}",
+                method, sanitized_uri, status_code, elapsed_ms, workspace_header
+            ),
+        );
+    }
+    else if status_code >= 400 && !is_optional_asset_miss {
+        crate::logging::log_warn(
+            "http",
+            &format!(
+                "{} {} status={} duration_ms={} ws={}",
+                method, sanitized_uri, status_code, elapsed_ms, workspace_header
+            ),
+        );
+    }
+
+    if !is_long_poll && elapsed_ms >= 500 {
+        crate::logging::log_warn(
+            "slow",
+            &format!(
+                "{} {} status={} duration_ms={} ws={}",
+                method, sanitized_uri, status_code, elapsed_ms, workspace_header
+            ),
+        );
+    }
+
+    response
 }
 
 pub async fn run_server(
@@ -965,10 +1022,41 @@ pub async fn run_server(
     user_name: Option<String>,
     reset_password: bool,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let store = Store::open_encrypted(data_dir, key_file)?;
+    let log_path = crate::logging::init_server_logging(data_dir);
+    crate::logging::log_info(
+        "startup",
+        &format!(
+            "legion v{} starting (bind={}, data_dir={}, log_file={})",
+            env!("CARGO_PKG_VERSION"),
+            bind,
+            data_dir,
+            log_path.display()
+        ),
+    );
+
+    let store = match Store::open_encrypted(data_dir, key_file) {
+        Ok(opened) => opened,
+        Err(error) => {
+            crate::logging::log_error(
+                "startup",
+                &format!("Store::open_encrypted failed: {}", error),
+            );
+            return Err(error.into());
+        }
+    };
 
     if reset_password {
-        let temporary_password = store.reset_user_password_random()?;
+        let temporary_password = match store.reset_user_password_random() {
+            Ok(password) => password,
+            Err(error) => {
+                crate::logging::log_error(
+                    "startup",
+                    &format!("reset_user_password_random failed: {}", error),
+                );
+                return Err(error.into());
+            }
+        };
+        crate::logging::log_info("startup", "dashboard password was reset to a temporary value");
         println!("==================================================");
         println!("Dashboard password has been reset.");
         println!("Temporary password: {}", temporary_password);
@@ -978,9 +1066,26 @@ pub async fn run_server(
 
     if let Some(resolved_user_name) = user_name {
         if !resolved_user_name.trim().is_empty() {
-            store.set_user_name(&resolved_user_name)?;
+            if let Err(error) = store.set_user_name(&resolved_user_name) {
+                crate::logging::log_error(
+                    "startup",
+                    &format!("set_user_name failed: {}", error),
+                );
+                return Err(error.into());
+            }
         }
     }
+
+    let workspace_count = store.list_workspaces().map(|items| items.len()).unwrap_or(0);
+    let agent_count = store.list_agents().map(|items| items.len()).unwrap_or(0);
+    let channel_count = store.list_channels().map(|items| items.len()).unwrap_or(0);
+    crate::logging::log_info(
+        "startup",
+        &format!(
+            "store ready (workspaces={}, default_ws_agents={}, default_ws_channels={})",
+            workspace_count, agent_count, channel_count
+        ),
+    );
 
     let (tx, _) = broadcast::channel(256);
     let (wake_tx, _) = broadcast::channel(256);
@@ -1000,9 +1105,23 @@ pub async fn run_server(
     });
     let app = build_router(state);
 
-    let listener = tokio::net::TcpListener::bind(bind).await?;
+    let listener = match tokio::net::TcpListener::bind(bind).await {
+        Ok(bound) => bound,
+        Err(error) => {
+            crate::logging::log_error(
+                "startup",
+                &format!("failed to bind {}: {}", bind, error),
+            );
+            return Err(error.into());
+        }
+    };
+    crate::logging::log_info("startup", &format!("listening on http://{}", bind));
     println!("legion server listening on http://{}", bind);
-    axum::serve(listener, app).await?;
+    if let Err(error) = axum::serve(listener, app).await {
+        crate::logging::log_error("startup", &format!("axum::serve exited with error: {}", error));
+        return Err(error.into());
+    }
+    crate::logging::log_info("shutdown", "server stopped cleanly");
     Ok(())
 }
 
@@ -1501,42 +1620,68 @@ fn store_error_json(error: StoreError) -> (StatusCode, Json<Value>) {
             (StatusCode::BAD_REQUEST, Json(json!({"error": message})))
         }
         StoreError::Forbidden(message) => {
+            crate::logging::log_warn("store", &format!("forbidden: {}", message));
             (StatusCode::FORBIDDEN, Json(json!({"error": message})))
         }
         StoreError::NotFound(message) => (StatusCode::NOT_FOUND, Json(json!({"error": message}))),
-        StoreError::SchemaMismatch(message) => (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(json!({"error": message})),
-        ),
-        StoreError::Crypto(message) => (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(json!({"error": message})),
-        ),
-        StoreError::Io(io_error) => (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(json!({"error": io_error.to_string()})),
-        ),
-        StoreError::Sqlite(sqlite_error) => (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(json!({"error": sqlite_error.to_string()})),
-        ),
+        StoreError::SchemaMismatch(message) => {
+            crate::logging::log_error("store", &format!("schema mismatch: {}", message));
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({"error": message})),
+            )
+        }
+        StoreError::Crypto(message) => {
+            crate::logging::log_error("store", &format!("crypto error: {}", message));
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({"error": message})),
+            )
+        }
+        StoreError::Io(io_error) => {
+            let text = io_error.to_string();
+            crate::logging::log_error("store", &format!("io error: {}", text));
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({"error": text})),
+            )
+        }
+        StoreError::Sqlite(sqlite_error) => {
+            let text = sqlite_error.to_string();
+            crate::logging::log_error("store", &format!("sqlite error: {}", text));
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({"error": text})),
+            )
+        }
     }
 }
 
 fn store_error_status(error: StoreError) -> Response {
     match error {
         StoreError::Validation(message) => (StatusCode::BAD_REQUEST, message).into_response(),
-        StoreError::Forbidden(message) => (StatusCode::FORBIDDEN, message).into_response(),
+        StoreError::Forbidden(message) => {
+            crate::logging::log_warn("store", &format!("forbidden: {}", message));
+            (StatusCode::FORBIDDEN, message).into_response()
+        }
         StoreError::NotFound(message) => (StatusCode::NOT_FOUND, message).into_response(),
         StoreError::SchemaMismatch(message) => {
+            crate::logging::log_error("store", &format!("schema mismatch: {}", message));
             (StatusCode::INTERNAL_SERVER_ERROR, message).into_response()
         }
-        StoreError::Crypto(message) => (StatusCode::INTERNAL_SERVER_ERROR, message).into_response(),
+        StoreError::Crypto(message) => {
+            crate::logging::log_error("store", &format!("crypto error: {}", message));
+            (StatusCode::INTERNAL_SERVER_ERROR, message).into_response()
+        }
         StoreError::Io(io_error) => {
-            (StatusCode::INTERNAL_SERVER_ERROR, io_error.to_string()).into_response()
+            let text = io_error.to_string();
+            crate::logging::log_error("store", &format!("io error: {}", text));
+            (StatusCode::INTERNAL_SERVER_ERROR, text).into_response()
         }
         StoreError::Sqlite(sqlite_error) => {
-            (StatusCode::INTERNAL_SERVER_ERROR, sqlite_error.to_string()).into_response()
+            let text = sqlite_error.to_string();
+            crate::logging::log_error("store", &format!("sqlite error: {}", text));
+            (StatusCode::INTERNAL_SERVER_ERROR, text).into_response()
         }
     }
 }
@@ -4009,10 +4154,21 @@ async fn dispatch_wake(
                     webhooks_sent += 1;
                 }
                 else {
-                    webhook_errors.push(format!("{} -> HTTP {}", webhook_url, response.status()));
+                    let safe_url = crate::logging::sanitize_uri(&webhook_url);
+                    let status = response.status();
+                    crate::logging::log_warn(
+                        "webhook",
+                        &format!("wake webhook failed: {} -> HTTP {}", safe_url, status),
+                    );
+                    webhook_errors.push(format!("{} -> HTTP {}", webhook_url, status));
                 }
             }
             Err(error) => {
+                let safe_url = crate::logging::sanitize_uri(&webhook_url);
+                crate::logging::log_warn(
+                    "webhook",
+                    &format!("wake webhook error: {} -> {}", safe_url, error),
+                );
                 webhook_errors.push(format!("{} -> {}", webhook_url, error));
             }
         }

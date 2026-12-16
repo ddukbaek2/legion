@@ -258,6 +258,23 @@ pub async fn run_server_status(
         println!("files: {} (none)", files_path.display());
     }
 
+    let log_summary = crate::logging::summarize_log_file(data_dir);
+    if log_summary.exists {
+        println!(
+            "logs: {} ({} bytes, {} errors, {} warnings)",
+            log_summary.path.display(),
+            log_summary.size_bytes,
+            log_summary.error_count,
+            log_summary.warn_count
+        );
+        if let Some(last_error) = log_summary.last_error_line {
+            println!("last_error: {}", last_error);
+        }
+    }
+    else {
+        println!("logs: {} (none)", log_summary.path.display());
+    }
+
     let base_url = probe_base_url(bind);
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(3))

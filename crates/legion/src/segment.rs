@@ -651,6 +651,14 @@ fn encode_message_frame(key: &[u8; 32], message: &StoredMessage) -> StoreResult<
 }
 
 fn truncate_segment_file(path: &Path, valid_end_offset: u64) -> StoreResult<()> {
+    crate::logging::log_warn(
+        "segment",
+        &format!(
+            "truncated corrupt tail in {} to offset {}",
+            path.display(),
+            valid_end_offset
+        ),
+    );
     let file = OpenOptions::new().write(true).open(path)?;
     file.set_len(valid_end_offset)?;
     file.sync_data()?;
