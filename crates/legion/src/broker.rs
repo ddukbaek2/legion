@@ -2276,6 +2276,7 @@ async fn user_delete_agent(
             if let Some(agent_id) = removed_agent_id {
                 state.wake_registry.remove_agent(&agent_id);
             }
+            let _ = state.tx.send(0);
             StatusCode::OK.into_response()
         }
         Err(error) => store_error_status(error),

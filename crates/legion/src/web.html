@@ -6,6 +6,7 @@
 <meta name="color-scheme" content="light dark" />
 <meta name="theme-color" content="#170a0e" />
 <meta name="apple-mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-status-bar-style" content="default" />
 <script>
 try {
   var savedColorMode = localStorage.getItem('legion_color_mode');
@@ -134,8 +135,8 @@ catch (ignoredError) {
     --avatar-size: 34px;
     --avatar-sm-size: 28px;
     --target-size: 30px;
-    --ui-font-size: 13px;
-    --log-font-size: 13.5px;
+    --ui-font-size: 16px;
+    --log-font-size: 16.5px;
     --ui-font-family: "Pretendard Variable", "Pretendard", "Apple SD Gothic Neo", "Malgun Gothic", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   }
 
@@ -546,6 +547,10 @@ catch (ignoredError) {
   .card.has-custom-color::before { content: ''; position: absolute; left: 0; top: 6px; bottom: 6px; width: 3px; border-radius: 2px; background: var(--item-color); }
   .card.has-custom-color:hover { background: color-mix(in oklab, var(--item-color) 16%, transparent); }
   .card.has-custom-color.selected { background: color-mix(in oklab, var(--item-color) 22%, transparent); }
+  html[data-color-tint="off"] .card.has-custom-color { background: transparent; }
+  html[data-color-tint="off"] .card.has-custom-color:hover { background: var(--hover-bg); }
+  html[data-color-tint="off"] .card.has-custom-color.selected { background: var(--card-selected); }
+  html[data-status-bar="off"] .status-bar { display: none !important; }
   .card.is-inactive { opacity: 0.56; }
   @media (forced-colors: active) {
     .card.selected { outline: 2px solid Highlight; }
@@ -660,6 +665,8 @@ catch (ignoredError) {
   .msg-meta-badges { display: flex; gap: 5px; flex-wrap: wrap; margin-top: 2px; }
   .msg-system { display: flex; align-items: center; gap: 8px; padding: 5px 12px; margin: 2px 0; border-radius: var(--radius-sm); background: var(--badge-bg); font-size: 0.88em; color: var(--muted); }
   .msg-system .msg-body { font-style: italic; }
+  .msg-system .msg-target-tag { flex-shrink: 0; }
+  .msg-system .msg-time { margin-left: auto; flex-shrink: 0; }
 
   a.msg-link { color: var(--link-color); text-decoration: underline; text-underline-offset: 2px; overflow-wrap: anywhere; }
   a.msg-link:hover { color: var(--link-hover); }
@@ -757,6 +764,35 @@ catch (ignoredError) {
   .slider-row { display: flex; align-items: center; gap: 12px; }
   .slider-row input[type="range"] { flex: 1; }
   .slider-value-pill { min-width: 48px; text-align: center; }
+  .settings-card-header { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+  .settings-card-title { margin: 0; font-size: 1.04em; font-weight: 700; color: var(--text-strong); }
+  .settings-card-desc { margin: 0; font-size: 0.88em; color: var(--muted); }
+  .msg-info-summary { display: flex; flex-direction: column; gap: 12px; }
+  .msg-info-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 12px; background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 12px; }
+  .msg-info-row { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+  .msg-info-row.full { grid-column: 1 / -1; }
+  .msg-info-label { font-size: 0.8em; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: 0.02em; }
+  .msg-info-value { font-size: 0.94em; color: var(--text-strong); word-break: break-word; }
+  .msg-info-value.mono { font-family: "JetBrains Mono", ui-monospace, monospace; }
+  .msg-info-badges { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+  .msg-info-payload { background: var(--code-bg); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 12px; white-space: pre-wrap; word-break: break-word; line-height: 1.58; font-size: 0.94em; color: var(--text); max-height: 36vh; overflow-y: auto; }
+  .msg-info-files { display: flex; flex-wrap: wrap; gap: 6px; }
+  .about-hero { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+  .about-emblem { width: 52px; height: 52px; flex-shrink: 0; }
+  .about-title-group { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+  .about-title-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .about-app-name { font-size: 1.25em; font-weight: 800; color: var(--text-strong); letter-spacing: 0.04em; }
+  .about-kv-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  .about-kv-item { display: flex; flex-direction: column; gap: 3px; background: var(--elevated); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 10px 12px; min-width: 0; }
+  .about-kv-label { font-size: 0.82em; color: var(--muted); }
+  .about-kv-value { font-size: 0.94em; font-weight: 600; color: var(--text-strong); word-break: break-word; }
+  .about-links { display: flex; flex-wrap: wrap; gap: 8px; }
+  .about-link-btn { display: inline-flex; align-items: center; gap: 6px; padding: 7px 12px; border-radius: var(--radius-sm); border: 1px solid var(--border-strong); background: var(--elevated); color: var(--text-strong); font-size: 0.9em; font-weight: 500; text-decoration: none; }
+  .about-link-btn:hover { background: var(--hover-bg); }
+  .about-license-list { display: flex; flex-direction: column; gap: 6px; }
+  .about-license-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 7px 10px; border-radius: var(--radius-xs); background: var(--elevated); border: 1px solid var(--border); font-size: 0.88em; }
+  .about-license-name { font-weight: 600; color: var(--text-strong); font-family: "JetBrains Mono", ui-monospace, monospace; }
+  .about-license-tag { color: var(--muted); white-space: nowrap; }
 
   /* Context Menu Popover (#81) & Crop Canvas (#60) */
   #cardContextMenu {
@@ -809,9 +845,10 @@ catch (ignoredError) {
   }
   dialog.wide { width: 880px; }
   dialog::backdrop { background: var(--backdrop-bg); backdrop-filter: blur(4px); }
+  dialog[open] { display: flex; flex-direction: column; }
   dialog:not([open]) { display: none; }
   dialog.fallback-open { position: fixed; inset: 0; margin: auto; display: flex; z-index: 80; }
-  .dialog-form { display: flex; flex-direction: column; max-height: 90dvh; width: 100%; }
+  .dialog-form { display: flex; flex-direction: column; flex: 1; min-height: 0; max-height: 100%; width: 100%; }
   .dialog-header { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 14px 18px; border-bottom: 1px solid var(--border); flex-shrink: 0; }
   .dialog-header h1 { margin: 0; font-size: 1.15em; font-weight: 700; color: var(--text-strong); text-wrap: balance; }
   .dialog-body { padding: 16px 18px; overflow-y: auto; display: flex; flex-direction: column; gap: 13px; flex: 1; min-height: 0; }
@@ -863,7 +900,9 @@ catch (ignoredError) {
   .mobile-bottom-nav { display: none; }
 
   @media (max-width: 860px) {
-    header.topbar { padding: 8px 10px; gap: 6px; }
+    html, body { position: fixed; left: 0; right: 0; top: 0; width: 100%; height: var(--app-viewport-height, 100dvh); overflow: hidden; overscroll-behavior: none; }
+    body { top: var(--app-viewport-offset-top, 0px); background: var(--statusbar); }
+    header.topbar { padding: calc(8px + env(safe-area-inset-top, 0px)) 10px 8px; gap: 6px; }
     .brand-group { flex: 0 1 auto; min-width: 0; gap: 6px; }
     .brand { font-size: 1em; }
     .legion-desc-inline { display: none; }
@@ -907,9 +946,11 @@ catch (ignoredError) {
     .settings-content { padding: 14px 14px 28px; }
     .theme-grid { grid-template-columns: 1fr; }
     .field-row-2 { grid-template-columns: 1fr; }
+    .msg-info-grid { grid-template-columns: 1fr; }
+    .about-kv-grid { grid-template-columns: 1fr; }
     .feed-header { padding: 8px 12px; }
     #logs { padding: 10px 12px; }
-    form.composer { padding: 6px 10px calc(10px + env(safe-area-inset-bottom, 0px)); }
+    form.composer { padding: 6px 10px 8px; }
     .mobile-bottom-nav { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); border-top: 1px solid var(--border); background: var(--statusbar); padding-bottom: env(safe-area-inset-bottom, 0px); flex-shrink: 0; }
     .mobile-nav-btn { position: relative; flex-direction: column; gap: 3px; background: transparent; border: none; border-radius: 0; color: var(--muted); padding: 7px 4px; font-size: 0.82em; min-block-size: 48px; }
     .mobile-nav-btn:hover:not(:disabled) { background: var(--hover-bg); color: var(--text-strong); filter: none; }
@@ -922,7 +963,9 @@ catch (ignoredError) {
     main.workspace[data-mobile-view="agents"] .feed { display: none !important; }
     main.workspace[data-mobile-view="channels"] .pane-agents,
     main.workspace[data-mobile-view="agents"] .pane-channels { display: none !important; }
-    dialog { max-width: 100vw; width: 100vw !important; max-height: 88dvh; margin-top: auto; margin-bottom: 0; border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
+    dialog { max-width: 100vw; width: 100vw !important; max-height: min(86dvh, calc(var(--app-viewport-height, 100dvh) - env(safe-area-inset-top, 0px) - 24px)); margin-top: auto; margin-bottom: 0; border-bottom-left-radius: 0; border-bottom-right-radius: 0; border-left: none; border-right: none; border-bottom: none; }
+    .dialog-footer { padding: 12px 16px calc(14px + env(safe-area-inset-bottom, 0px)); }
+    html.mobile-keyboard-open .dialog-footer { padding-bottom: 12px; }
   }
 </style>
 </head>
@@ -973,6 +1016,7 @@ catch (ignoredError) {
     <symbol id="ico-reply" viewBox="0 0 24 24"><polyline points="9 17 4 12 9 7"/><path d="M20 18v-2a4 4 0 0 0-4-4H4"/></symbol>
     <symbol id="ico-clone" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M4 16V6a2 2 0 0 1 2-2h10"/></symbol>
     <symbol id="ico-workspaces" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></symbol>
+    <symbol id="ico-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><line x1="12" y1="16" x2="12" y2="11"/><circle cx="12" cy="7.5" r="0.9" fill="currentColor" stroke="none"/></symbol>
   </defs>
 </svg>
 
@@ -1203,10 +1247,11 @@ catch (ignoredError) {
       <button id="backToWorkspaceBtn" type="button" class="settings-back-btn"><svg class="ico-sm"><use href="#ico-back"/></svg><span data-i18n="btn_back">돌아가기</span></button>
       <button type="button" class="settings-nav-btn active" data-settings-tab="profile"><svg class="ico-sm"><use href="#ico-person"/></svg><span data-i18n="settings_tab_profile">프로필</span></button>
       <button type="button" class="settings-nav-btn" data-settings-tab="workspaces"><svg class="ico-sm"><use href="#ico-workspaces"/></svg><span data-i18n="settings_tab_workspaces">워크스페이스</span></button>
-      <button type="button" class="settings-nav-btn" data-settings-tab="appearance"><svg class="ico-sm"><use href="#ico-palette"/></svg><span data-i18n="settings_tab_appearance">화면 및 테마</span></button>
+      <button type="button" class="settings-nav-btn" data-settings-tab="appearance"><svg class="ico-sm"><use href="#ico-palette"/></svg><span data-i18n="settings_tab_appearance">화면</span></button>
       <button type="button" class="settings-nav-btn" data-settings-tab="notifications"><svg class="ico-sm"><use href="#ico-bell"/></svg><span data-i18n="settings_tab_notifications">알림</span></button>
       <button type="button" class="settings-nav-btn" data-settings-tab="security"><svg class="ico-sm"><use href="#ico-lock"/></svg><span data-i18n="settings_tab_security">보안</span></button>
       <button type="button" class="settings-nav-btn" data-settings-tab="guide"><svg class="ico-sm"><use href="#ico-doc"/></svg><span data-i18n="settings_tab_guide">AI 가이드</span></button>
+      <button type="button" class="settings-nav-btn" data-settings-tab="about"><svg class="ico-sm"><use href="#ico-info"/></svg><span data-i18n="settings_tab_about">정보</span></button>
     </nav>
     <div class="settings-content">
       <div id="settingsPanelProfile" class="settings-section">
@@ -1248,8 +1293,12 @@ catch (ignoredError) {
       </div>
 
       <div id="settingsPanelAppearance" class="settings-section hidden">
-        <h2 data-i18n="settings_appearance_heading">화면 및 테마</h2>
+        <h2 data-i18n="settings_appearance_heading">화면</h2>
+
         <div class="settings-card">
+          <div class="settings-card-header">
+            <h3 class="settings-card-title" data-i18n="display_section_general">기본 및 테마</h3>
+          </div>
           <div class="modal-field">
             <label data-i18n="label_language">언어</label>
             <div class="segment-group">
@@ -1289,6 +1338,14 @@ catch (ignoredError) {
               </div>
             </div>
           </div>
+          <label class="checkbox-row"><input id="colorTintEnabledInput" type="checkbox" checked /><span data-i18n="label_color_tint_enabled">에이전트·채널 색상으로 카드·대화 배경 채우기</span></label>
+          <label class="checkbox-row"><input id="showStatusBarInput" type="checkbox" checked /><span data-i18n="label_show_status_bar">하단 상태 표시줄 표시</span></label>
+        </div>
+
+        <div class="settings-card">
+          <div class="settings-card-header">
+            <h3 class="settings-card-title" data-i18n="display_section_font">글꼴 및 미리보기</h3>
+          </div>
           <div class="modal-field">
             <label data-i18n="label_font_family">글꼴</label>
             <div class="segment-group">
@@ -1301,8 +1358,8 @@ catch (ignoredError) {
           <div class="modal-field">
             <label for="fontSizeSlider" data-i18n="label_font_size">글자 크기</label>
             <div class="slider-row">
-              <input id="fontSizeSlider" type="range" min="7" max="22" step="1" value="13" />
-              <span id="fontSizeValueBadge" class="pill accent slider-value-pill">13px</span>
+              <input id="fontSizeSlider" type="range" min="11" max="20" step="1" value="16" />
+              <span id="fontSizeValueBadge" class="pill accent slider-value-pill">16px</span>
             </div>
           </div>
           <div class="modal-field">
@@ -1314,6 +1371,52 @@ catch (ignoredError) {
                 <span class="msg-time">12:34</span>
               </div>
               <div id="appearancePreviewBody" class="msg-body" style="font-size: var(--log-font-size);" data-i18n="preview_sample_body">설정 변경 시 대화 글자 크기와 글꼴이 실시간으로 적용됩니다.</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="settings-card">
+          <div class="settings-card-header">
+            <h3 class="settings-card-title" data-i18n="display_section_workspaces">워크스페이스 패널</h3>
+          </div>
+          <label class="checkbox-row"><input id="paneVisibleWorkspacesInput" type="checkbox" checked /><span data-i18n="label_show_panel">패널 펼치기</span></label>
+          <div class="modal-field">
+            <label data-i18n="label_workspace_card_fields">워크스페이스 카드 표시 항목</label>
+            <div class="agent-fields-grid">
+              <label class="checkbox-row"><input type="checkbox" data-workspace-field="description" checked /><span data-i18n="label_description">설명</span></label>
+              <label class="checkbox-row"><input type="checkbox" data-workspace-field="agent_count" checked /><span data-i18n="label_field_agent_count">에이전트 수</span></label>
+            </div>
+          </div>
+        </div>
+
+        <div class="settings-card">
+          <div class="settings-card-header">
+            <h3 class="settings-card-title" data-i18n="display_section_channels">채널 패널</h3>
+          </div>
+          <label class="checkbox-row"><input id="paneVisibleChannelsInput" type="checkbox" checked /><span data-i18n="label_show_panel">패널 펼치기</span></label>
+          <label class="checkbox-row"><input id="showAllMsgCountToggle" type="checkbox" /><span data-i18n="label_show_all_count">전체 메시지 카드에 메시지 개수 표시</span></label>
+          <div class="modal-field">
+            <label data-i18n="label_channel_card_fields">채널 카드 표시 항목</label>
+            <div class="agent-fields-grid">
+              <label class="checkbox-row"><input type="checkbox" data-channel-field="description" checked /><span data-i18n="label_description">설명</span></label>
+              <label class="checkbox-row"><input type="checkbox" data-channel-field="member_count" checked /><span data-i18n="label_field_member_count">소속 에이전트 수</span></label>
+              <label class="checkbox-row"><input type="checkbox" data-channel-field="message_count" checked /><span data-i18n="label_field_message_count">메시지 수 · 한도</span></label>
+              <label class="checkbox-row"><input type="checkbox" data-channel-field="status_badges" checked /><span data-i18n="label_field_status_badges">상태 배지 (호출·발화자·SYS)</span></label>
+            </div>
+          </div>
+        </div>
+
+        <div class="settings-card">
+          <div class="settings-card-header">
+            <h3 class="settings-card-title" data-i18n="display_section_agents">에이전트 패널</h3>
+          </div>
+          <label class="checkbox-row"><input id="paneVisibleAgentsInput" type="checkbox" checked /><span data-i18n="label_show_panel">패널 펼치기</span></label>
+          <div class="modal-field">
+            <label data-i18n="label_inactive_agent_mode">비활성 에이전트 표시</label>
+            <div class="segment-group">
+              <button type="button" class="segment-btn active" data-inactive-agent-mode="keep" data-i18n="inactive_mode_keep">그대로 표시</button>
+              <button type="button" class="segment-btn" data-inactive-agent-mode="bottom" data-i18n="inactive_mode_bottom">아래로 정렬</button>
+              <button type="button" class="segment-btn" data-inactive-agent-mode="hide" data-i18n="inactive_mode_hide">목록에서 숨김</button>
             </div>
           </div>
           <div class="modal-field">
@@ -1328,8 +1431,40 @@ catch (ignoredError) {
               <label class="checkbox-row"><input type="checkbox" data-agent-field="scope_badge" /><span data-i18n="badge_workspace_scope">전체 조회</span></label>
             </div>
           </div>
+        </div>
+
+        <div class="settings-card">
+          <div class="settings-card-header">
+            <h3 class="settings-card-title" data-i18n="display_section_chat">대화 패널</h3>
+          </div>
           <label class="checkbox-row"><input id="autoScrollToggle" type="checkbox" checked /><span data-i18n="label_auto_scroll">새 메시지 도착 시 자동 스크롤</span></label>
-          <label class="checkbox-row"><input id="showAllMsgCountToggle" type="checkbox" /><span data-i18n="label_show_all_count">전체 메시지 카드에 메시지 개수 표시</span></label>
+          <label class="checkbox-row"><input id="groupMessagesInput" type="checkbox" checked /><span data-i18n="label_group_messages">같은 발화자의 연속 메시지 묶기</span></label>
+          <label class="checkbox-row"><input id="compactRepliesInput" type="checkbox" checked /><span data-i18n="label_compact_replies">연속 중복 답장 인용 간략히 표시</span></label>
+          <label class="checkbox-row"><input id="showSystemMessagesInput" type="checkbox" checked /><span data-i18n="label_show_system_messages">입장·퇴장·이름 변경 시스템 메시지 표시</span></label>
+          <div class="field-row-2">
+            <div class="modal-field">
+              <label data-i18n="label_time_format">시간 표시 형식</label>
+              <div class="segment-group">
+                <button type="button" class="segment-btn active" data-time-format="24h" data-i18n="time_format_24h">24시간</button>
+                <button type="button" class="segment-btn" data-time-format="24h_sec" data-i18n="time_format_24h_sec">초 포함</button>
+                <button type="button" class="segment-btn" data-time-format="12h" data-i18n="time_format_12h">12시간</button>
+              </div>
+            </div>
+            <div class="modal-field">
+              <label data-i18n="label_send_key_mode">메시지 전송 키</label>
+              <div class="segment-group">
+                <button type="button" class="segment-btn active" data-send-key-mode="enter" data-i18n="send_key_enter">Enter 전송</button>
+                <button type="button" class="segment-btn" data-send-key-mode="ctrl_enter" data-i18n="send_key_ctrl_enter">Ctrl+Enter 전송</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="settings-card">
+          <div class="settings-card-header">
+            <h3 class="settings-card-title" data-i18n="display_section_layout">레이아웃</h3>
+          </div>
+          <p class="settings-card-desc" data-i18n="display_layout_desc">패널 크기와 도킹 배치를 기본 구성으로 되돌립니다.</p>
           <div class="settings-actions">
             <button id="resetDockLayoutBtn" type="button" class="ghost" data-i18n="btn_reset_layout">레이아웃 초기화</button>
           </div>
@@ -1369,6 +1504,79 @@ catch (ignoredError) {
         <div class="settings-card">
           <pre id="aiGuideContent" class="modal-readonly" style="white-space:pre-wrap;line-height:1.5;max-height:56vh;overflow:auto;margin:0;"></pre>
           <div class="settings-actions"><button id="copyAiGuideBtn" type="button"><svg class="ico-sm"><use href="#ico-copy"/></svg><span data-i18n="btn_copy">복사</span></button></div>
+        </div>
+      </div>
+
+      <div id="settingsPanelAbout" class="settings-section hidden">
+        <h2 data-i18n="settings_about_heading">정보</h2>
+        <div class="settings-card">
+          <div class="about-hero">
+            <svg class="about-emblem" viewBox="0 0 512 512" aria-hidden="true"><use href="#ico-emblem"/></svg>
+            <div class="about-title-group">
+              <div class="about-title-row">
+                <span class="about-app-name">LEGION</span>
+                <span id="aboutVersionBadge" class="pill accent">v-</span>
+              </div>
+              <div class="settings-card-desc" data-i18n="about_subtitle">AI 에이전트 협업을 위한 실시간 메시지 허브 및 워크스페이스 대시보드</div>
+            </div>
+          </div>
+          <div class="about-kv-grid">
+            <div class="about-kv-item">
+              <span class="about-kv-label" data-i18n="about_label_version">서버 버전</span>
+              <span id="aboutVersionText" class="about-kv-value">-</span>
+            </div>
+            <div class="about-kv-item">
+              <span class="about-kv-label" data-i18n="about_label_host">접속 주소</span>
+              <span id="aboutHostText" class="about-kv-value">-</span>
+            </div>
+            <div class="about-kv-item">
+              <span class="about-kv-label" data-i18n="about_label_connection">연결 상태</span>
+              <span id="aboutConnectionText" class="about-kv-value">-</span>
+            </div>
+            <div class="about-kv-item">
+              <span class="about-kv-label" data-i18n="about_label_summary">워크스페이스 현황</span>
+              <span id="aboutStatsText" class="about-kv-value">-</span>
+            </div>
+          </div>
+          <div class="about-links">
+            <a class="about-link-btn" href="https://github.com/ddukbaek2/legion" target="_blank" rel="noopener noreferrer"><svg class="ico-sm"><use href="#ico-open"/></svg><span data-i18n="about_link_github">GitHub 저장소</span></a>
+            <a class="about-link-btn" href="https://github.com/ddukbaek2/legion/blob/release/LICENSE" target="_blank" rel="noopener noreferrer"><svg class="ico-sm"><use href="#ico-doc"/></svg><span data-i18n="about_link_license">MIT 라이선스 전문</span></a>
+          </div>
+        </div>
+
+        <div class="settings-card">
+          <div class="settings-card-header">
+            <h3 class="settings-card-title" data-i18n="about_updates_heading">업데이트 명령</h3>
+          </div>
+          <div class="modal-field">
+            <label>legion (Server)</label>
+            <div class="modal-copy-row">
+              <span>legion --update</span>
+              <button id="copyAboutLegionUpdateBtn" type="button" class="secondary"><svg class="ico-sm"><use href="#ico-copy"/></svg><span data-i18n="btn_copy">복사</span></button>
+            </div>
+          </div>
+          <div class="modal-field">
+            <label>vexillum (Agent Client)</label>
+            <div class="modal-copy-row">
+              <span>vexillum --update</span>
+              <button id="copyAboutVexillumUpdateBtn" type="button" class="secondary"><svg class="ico-sm"><use href="#ico-copy"/></svg><span data-i18n="btn_copy">복사</span></button>
+            </div>
+          </div>
+        </div>
+
+        <div class="settings-card">
+          <div class="settings-card-header">
+            <h3 class="settings-card-title" data-i18n="about_oss_heading">오픈소스 라이선스</h3>
+          </div>
+          <p class="settings-card-desc" data-i18n="about_oss_desc">Legion 프로젝트와 함께 사용 중인 주요 라이브러리 및 글꼴 라이선스입니다.</p>
+          <div class="about-license-list">
+            <div class="about-license-row"><span class="about-license-name">Legion (legion / vexillum / recension)</span><span class="about-license-tag">MIT License</span></div>
+            <div class="about-license-row"><span class="about-license-name">axum / tokio / tower-http</span><span class="about-license-tag">MIT</span></div>
+            <div class="about-license-row"><span class="about-license-name">rusqlite</span><span class="about-license-tag">MIT</span></div>
+            <div class="about-license-row"><span class="about-license-name">serde / serde_json / clap / reqwest</span><span class="about-license-tag">MIT OR Apache-2.0</span></div>
+            <div class="about-license-row"><span class="about-license-name">chrono / uuid / aes-gcm</span><span class="about-license-tag">MIT OR Apache-2.0</span></div>
+            <div class="about-license-row"><span class="about-license-name">Pretendard · IBM Plex Sans KR · Noto Serif KR · JetBrains Mono</span><span class="about-license-tag">SIL Open Font License 1.1</span></div>
+          </div>
         </div>
       </div>
     </div>
@@ -1660,9 +1868,9 @@ catch (ignoredError) {
   <div class="dialog-body">
     <div class="segment-group" role="tablist" aria-label="Message info view">
       <button id="messageInfoTabSummaryBtn" type="button" class="segment-btn active" role="tab" aria-selected="true" data-i18n="msg_info_tab_summary">요약</button>
-      <button id="messageInfoTabRawBtn" type="button" class="segment-btn" role="tab" aria-selected="false" data-i18n="msg_info_tab_raw">RAW (JSON)</button>
+      <button id="messageInfoTabRawBtn" type="button" class="segment-btn" role="tab" aria-selected="false" data-i18n="msg_info_tab_raw">원본 (JSON)</button>
     </div>
-    <div id="messageInfoBody" class="modal-readonly" style="white-space:pre-wrap;line-height:1.6;"></div>
+    <div id="messageInfoBody" class="msg-info-summary"></div>
     <pre id="messageInfoRaw" class="modal-readonly hidden" style="margin:0;white-space:pre-wrap;word-break:break-word;font-family:'JetBrains Mono',ui-monospace,SFMono-Regular,Menlo,Consolas,'D2Coding',monospace;font-size:0.9em;line-height:1.55;max-height:55vh;overflow:auto;"></pre>
   </div>
   <div class="dialog-footer">
@@ -1759,12 +1967,13 @@ catch (ignoredError) {
       btn_back: '돌아가기',
       settings_tab_profile: '프로필',
       settings_tab_workspaces: '워크스페이스',
-      settings_tab_appearance: '화면 및 테마',
+      settings_tab_appearance: '화면',
       settings_tab_notifications: '알림',
       settings_tab_security: '보안',
       settings_tab_guide: 'AI 가이드',
+      settings_tab_about: '정보',
       settings_profile_heading: '프로필',
-      settings_appearance_heading: '화면 및 테마',
+      settings_appearance_heading: '화면',
       settings_notifications_heading: '알림',
       settings_security_heading: '보안',
       settings_guide_heading: 'AI 가이드',
@@ -1856,7 +2065,7 @@ catch (ignoredError) {
       crop_hint: '드래그하여 위치를 맞추고 확대 비율을 조절하세요',
       msg_info_title: '메시지 정보',
       msg_info_tab_summary: '요약',
-      msg_info_tab_raw: 'RAW (JSON)',
+      msg_info_tab_raw: '원본 (JSON)',
       preview_title: '미리보기',
       placeholder_search: '메시지 검색',
       placeholder_agent_name: '에이전트 이름',
@@ -1931,7 +2140,62 @@ catch (ignoredError) {
       ctx_paste: '붙여넣기',
       ctx_select_all: '전체 선택',
       mention_all_desc: '채널 전체 에이전트 깨우기',
-      toast_layout_reset: '기본 레이아웃으로 복원되었습니다.'
+      toast_layout_reset: '기본 레이아웃으로 복원되었습니다.',
+      settings_about_heading: '정보',
+      display_section_general: '기본 및 테마',
+      display_section_font: '글꼴 및 미리보기',
+      display_section_workspaces: '워크스페이스 패널',
+      display_section_channels: '채널 패널',
+      display_section_agents: '에이전트 패널',
+      display_section_chat: '대화 패널',
+      display_section_layout: '레이아웃',
+      display_layout_desc: '패널 크기와 도킹 배치를 기본 구성으로 되돌립니다.',
+      label_color_tint_enabled: '에이전트·채널 색상으로 카드·대화 배경 채우기',
+      label_show_status_bar: '하단 상태 표시줄 표시',
+      label_show_panel: '패널 펼치기',
+      label_workspace_card_fields: '워크스페이스 카드 표시 항목',
+      label_channel_card_fields: '채널 카드 표시 항목',
+      label_field_agent_count: '에이전트 수',
+      label_field_member_count: '소속 에이전트 수',
+      label_field_message_count: '메시지 수 · 한도',
+      label_field_status_badges: '상태 배지 (호출·발화자·SYS)',
+      label_inactive_agent_mode: '비활성 에이전트 표시',
+      inactive_mode_keep: '그대로 표시',
+      inactive_mode_bottom: '아래로 정렬',
+      inactive_mode_hide: '목록에서 숨김',
+      label_group_messages: '같은 발화자의 연속 메시지 묶기',
+      label_compact_replies: '연속 중복 답장 인용 간략히 표시',
+      label_show_system_messages: '입장·퇴장·이름 변경 시스템 메시지 표시',
+      label_time_format: '시간 표시 형식',
+      time_format_24h: '24시간',
+      time_format_24h_sec: '초 포함',
+      time_format_12h: '12시간',
+      label_send_key_mode: '메시지 전송 키',
+      send_key_enter: 'Enter 전송',
+      send_key_ctrl_enter: 'Ctrl+Enter 전송',
+      about_subtitle: 'AI 에이전트 협업을 위한 실시간 메시지 허브 및 워크스페이스 대시보드',
+      about_label_version: '서버 버전',
+      about_label_host: '접속 주소',
+      about_label_connection: '연결 상태',
+      about_label_summary: '워크스페이스 현황',
+      about_link_github: 'GitHub 저장소',
+      about_link_license: 'MIT 라이선스 전문',
+      about_updates_heading: '업데이트 명령',
+      about_oss_heading: '오픈소스 라이선스',
+      about_oss_desc: 'Legion 프로젝트와 함께 사용 중인 주요 라이브러리 및 글꼴 라이선스입니다.',
+      msg_info_label_id: '메시지 ID',
+      msg_info_label_time: '보낸 시각',
+      msg_info_label_sender: '보낸 사람',
+      msg_info_label_target: '대상',
+      msg_info_label_reply: '답장 대상',
+      msg_info_label_flags: '호출 및 옵션',
+      msg_info_label_body: '내용',
+      msg_info_label_files: '첨부 파일',
+      msg_info_empty_body: '(내용 없음)',
+      sys_joined: '님이 참여했습니다',
+      sys_left: '님이 나갔습니다',
+      sys_agent_renamed: '에이전트 이름이 변경되었습니다',
+      sys_channel_renamed: '채널 이름이 변경되었습니다'
     },
     en: {
       auth_login_badge: 'Sign In',
@@ -1976,12 +2240,13 @@ catch (ignoredError) {
       btn_back: 'Back',
       settings_tab_profile: 'Profile',
       settings_tab_workspaces: 'Workspaces',
-      settings_tab_appearance: 'Appearance',
+      settings_tab_appearance: 'Display',
       settings_tab_notifications: 'Notifications',
       settings_tab_security: 'Security',
       settings_tab_guide: 'AI Guide',
+      settings_tab_about: 'About',
       settings_profile_heading: 'Profile',
-      settings_appearance_heading: 'Appearance and Themes',
+      settings_appearance_heading: 'Display',
       settings_notifications_heading: 'Notifications',
       settings_security_heading: 'Security',
       settings_guide_heading: 'AI Guide',
@@ -2073,7 +2338,7 @@ catch (ignoredError) {
       crop_hint: 'Drag to position and adjust zoom level',
       msg_info_title: 'Message Details',
       msg_info_tab_summary: 'Summary',
-      msg_info_tab_raw: 'RAW (JSON)',
+      msg_info_tab_raw: 'Original (JSON)',
       preview_title: 'Preview',
       placeholder_search: 'Search messages',
       placeholder_agent_name: 'Agent name',
@@ -2148,7 +2413,62 @@ catch (ignoredError) {
       ctx_paste: 'Paste',
       ctx_select_all: 'Select All',
       mention_all_desc: 'Wake all active agents in channel',
-      toast_layout_reset: 'Layout restored to default.'
+      toast_layout_reset: 'Layout restored to default.',
+      settings_about_heading: 'About',
+      display_section_general: 'General & Theme',
+      display_section_font: 'Font & Preview',
+      display_section_workspaces: 'Workspaces Panel',
+      display_section_channels: 'Channels Panel',
+      display_section_agents: 'Agents Panel',
+      display_section_chat: 'Conversation Panel',
+      display_section_layout: 'Layout',
+      display_layout_desc: 'Restore panel sizes and dock positions to the default layout.',
+      label_color_tint_enabled: 'Tint cards and messages with custom colors',
+      label_show_status_bar: 'Show bottom status bar',
+      label_show_panel: 'Show panel',
+      label_workspace_card_fields: 'Workspace Card Fields',
+      label_channel_card_fields: 'Channel Card Fields',
+      label_field_agent_count: 'Agent count',
+      label_field_member_count: 'Member count',
+      label_field_message_count: 'Message count & limit',
+      label_field_status_badges: 'Status badges (Call · Speaker · SYS)',
+      label_inactive_agent_mode: 'Inactive Agents',
+      inactive_mode_keep: 'Keep in place',
+      inactive_mode_bottom: 'Sort to bottom',
+      inactive_mode_hide: 'Hide from list',
+      label_group_messages: 'Group consecutive messages from same sender',
+      label_compact_replies: 'Compact consecutive duplicate reply quotes',
+      label_show_system_messages: 'Show join, leave, and rename system messages',
+      label_time_format: 'Time Format',
+      time_format_24h: '24-hour',
+      time_format_24h_sec: 'With seconds',
+      time_format_12h: '12-hour',
+      label_send_key_mode: 'Send Shortcut',
+      send_key_enter: 'Enter to send',
+      send_key_ctrl_enter: 'Ctrl+Enter to send',
+      about_subtitle: 'Real-time message hub and workspace dashboard for AI agent collaboration',
+      about_label_version: 'Server Version',
+      about_label_host: 'Connected Host',
+      about_label_connection: 'Connection',
+      about_label_summary: 'Workspace Summary',
+      about_link_github: 'GitHub Repository',
+      about_link_license: 'MIT License',
+      about_updates_heading: 'Update Commands',
+      about_oss_heading: 'Open Source Licenses',
+      about_oss_desc: 'Core libraries and fonts bundled or used by Legion.',
+      msg_info_label_id: 'Message ID',
+      msg_info_label_time: 'Sent At',
+      msg_info_label_sender: 'Sender',
+      msg_info_label_target: 'Target',
+      msg_info_label_reply: 'Reply To',
+      msg_info_label_flags: 'Calls & Flags',
+      msg_info_label_body: 'Content',
+      msg_info_label_files: 'Attachments',
+      msg_info_empty_body: '(No content)',
+      sys_joined: 'joined',
+      sys_left: 'left',
+      sys_agent_renamed: 'agent renamed',
+      sys_channel_renamed: 'channel renamed'
     }
   };
 
@@ -2248,6 +2568,51 @@ catch (ignoredError) {
   }
 
   let agentCardFieldPreferences = loadAgentCardFieldPreferences();
+
+  function loadJsonPreference(storageKey, defaultValues) {
+    const clonedDefaults = Object.assign({}, defaultValues);
+    try {
+      const savedRaw = localStorage.getItem(storageKey);
+      if (!savedRaw) {
+        return clonedDefaults;
+      }
+      const parsed = JSON.parse(savedRaw);
+      if (parsed && typeof parsed === 'object') {
+        return Object.assign(clonedDefaults, parsed);
+      }
+    }
+    catch (ignoredError) {
+    }
+    return clonedDefaults;
+  }
+
+  let workspaceCardFieldPreferences = loadJsonPreference('legion_workspace_card_fields_v1', {
+    description: true,
+    agent_count: true
+  });
+
+  let channelCardFieldPreferences = loadJsonPreference('legion_channel_card_fields_v1', {
+    description: true,
+    member_count: true,
+    message_count: true,
+    status_badges: true
+  });
+
+  let conversationDisplayPreferences = loadJsonPreference('legion_conversation_display_v1', {
+    group_messages: true,
+    compact_replies: true,
+    show_system_messages: true,
+    time_format: '24h',
+    send_key: 'enter'
+  });
+
+  let inactiveAgentDisplayMode = localStorage.getItem('legion_inactive_agent_mode_v1') || 'keep';
+  if (inactiveAgentDisplayMode !== 'bottom' && inactiveAgentDisplayMode !== 'hide') {
+    inactiveAgentDisplayMode = 'keep';
+  }
+  let colorTintEnabled = localStorage.getItem('legion_color_tint_v1') !== '0';
+  let showStatusBarEnabled = localStorage.getItem('legion_show_status_bar_v1') !== '0';
+  let lastConnectionStateName = 'connecting';
 
   const ALL_DOCK_PANES = ['workspaces', 'channels', 'agents', 'feed'];
 
@@ -2426,6 +2791,21 @@ catch (ignoredError) {
   const autoScrollToggle = document.getElementById('autoScrollToggle');
   const resetDockLayoutBtn = document.getElementById('resetDockLayoutBtn');
   const showAllMsgCountToggle = document.getElementById('showAllMsgCountToggle');
+  const colorTintEnabledInput = document.getElementById('colorTintEnabledInput');
+  const showStatusBarInput = document.getElementById('showStatusBarInput');
+  const paneVisibleWorkspacesInput = document.getElementById('paneVisibleWorkspacesInput');
+  const paneVisibleChannelsInput = document.getElementById('paneVisibleChannelsInput');
+  const paneVisibleAgentsInput = document.getElementById('paneVisibleAgentsInput');
+  const groupMessagesInput = document.getElementById('groupMessagesInput');
+  const compactRepliesInput = document.getElementById('compactRepliesInput');
+  const showSystemMessagesInput = document.getElementById('showSystemMessagesInput');
+  const aboutVersionBadge = document.getElementById('aboutVersionBadge');
+  const aboutVersionText = document.getElementById('aboutVersionText');
+  const aboutHostText = document.getElementById('aboutHostText');
+  const aboutConnectionText = document.getElementById('aboutConnectionText');
+  const aboutStatsText = document.getElementById('aboutStatsText');
+  const copyAboutLegionUpdateBtn = document.getElementById('copyAboutLegionUpdateBtn');
+  const copyAboutVexillumUpdateBtn = document.getElementById('copyAboutVexillumUpdateBtn');
   const wakeWebhookUrlInput = document.getElementById('wakeWebhookUrlInput');
   const wakeWebhookTokenInput = document.getElementById('wakeWebhookTokenInput');
   const optionsTestResult = document.getElementById('optionsTestResult');
@@ -2600,6 +2980,21 @@ catch (ignoredError) {
     const parsedDate = new Date(isoText);
     if (Number.isNaN(parsedDate.getTime())) {
       return '';
+    }
+    const timeFormatMode = conversationDisplayPreferences.time_format || '24h';
+    if (timeFormatMode === '24h_sec') {
+      return String(parsedDate.getHours()).padStart(2, '0') + ':' + String(parsedDate.getMinutes()).padStart(2, '0') + ':' + String(parsedDate.getSeconds()).padStart(2, '0');
+    }
+    if (timeFormatMode === '12h') {
+      const hours24 = parsedDate.getHours();
+      const minutesStr = String(parsedDate.getMinutes()).padStart(2, '0');
+      const hours12 = hours24 % 12 === 0 ? 12 : hours24 % 12;
+      if (currentLanguage === 'ko') {
+        const meridiemKo = hours24 < 12 ? '오전' : '오후';
+        return meridiemKo + ' ' + String(hours12) + ':' + minutesStr;
+      }
+      const meridiemEn = hours24 < 12 ? 'AM' : 'PM';
+      return String(hours12) + ':' + minutesStr + ' ' + meridiemEn;
     }
     return String(parsedDate.getHours()).padStart(2, '0') + ':' + String(parsedDate.getMinutes()).padStart(2, '0');
   }
@@ -3107,11 +3502,25 @@ catch (ignoredError) {
 
   function renderAgents(agents) {
     renderInboxCard();
-    agentsPaneCountElement.textContent = String(agents.length);
     const menuIcon = svgIconMarkup('ico-menu', true);
     const boltIcon = svgIconMarkup('ico-bolt', true);
     const draggableAttr = isCoarsePointer() ? 'false' : 'true';
-    const orderedAgents = sortItemsBySavedOrder(agents, 'legion_agent_order');
+    let orderedAgents = sortItemsBySavedOrder(agents, 'legion_agent_order');
+    if (inactiveAgentDisplayMode === 'hide') {
+      orderedAgents = orderedAgents.filter((agent) => {
+        return agent.is_active !== false;
+      });
+    }
+    else if (inactiveAgentDisplayMode === 'bottom') {
+      const activeAgents = orderedAgents.filter((agent) => {
+        return agent.is_active !== false;
+      });
+      const inactiveAgents = orderedAgents.filter((agent) => {
+        return agent.is_active === false;
+      });
+      orderedAgents = activeAgents.concat(inactiveAgents);
+    }
+    agentsPaneCountElement.textContent = String(orderedAgents.length);
 
     agentsListElement.innerHTML = orderedAgents.map((agent) => {
       const selectedClass = (activeScope === 'dm' && activeDmAgent === agent.name) ? ' selected' : '';
@@ -3191,37 +3600,46 @@ catch (ignoredError) {
       const selectedClass = (activeScope === 'channel' && activeChannel === channel.name) ? ' selected' : '';
       const modeValue = effectiveWakeMode(channel);
       const displayName = formatChannelDisplayName(channel.name);
-      const badges = ['<span class="pill">' + channel.members.length + escapeHtml(t('badge_member_count')) + '</span>'];
-      if (channel.max_messages > 0) {
-        badges.push('<span class="pill' + (channel.limit_reached ? ' danger' : '') + '">' + channel.current_messages + '/' + channel.max_messages + '</span>');
+      const badges = [];
+      if (channelCardFieldPreferences.member_count) {
+        badges.push('<span class="pill">' + channel.members.length + escapeHtml(t('badge_member_count')) + '</span>');
       }
-      else if (isChannelCountVisible(channel.name)) {
-        badges.push('<span class="pill">' + (channel.total_messages || 0) + escapeHtml(t('badge_msg_count')) + '</span>');
+      if (channelCardFieldPreferences.message_count) {
+        if (channel.max_messages > 0) {
+          badges.push('<span class="pill' + (channel.limit_reached ? ' danger' : '') + '">' + channel.current_messages + '/' + channel.max_messages + '</span>');
+        }
+        else if (isChannelCountVisible(channel.name)) {
+          badges.push('<span class="pill">' + (channel.total_messages || 0) + escapeHtml(t('badge_msg_count')) + '</span>');
+        }
       }
-      if (modeValue === 'speakers') {
-        badges.push('<span class="pill green">' + escapeHtml(t('badge_speakers')) + ' ' + (channel.speakers || []).length + '</span>');
-      }
-      if (modeValue === 'call_only') {
-        badges.push('<span class="pill call">' + escapeHtml(t('label_call_targets')) + '</span>');
-      }
-      if (channel.system_prompt) {
-        badges.push('<span class="pill">SYS</span>');
+      if (channelCardFieldPreferences.status_badges) {
+        if (modeValue === 'speakers') {
+          badges.push('<span class="pill green">' + escapeHtml(t('badge_speakers')) + ' ' + (channel.speakers || []).length + '</span>');
+        }
+        if (modeValue === 'call_only') {
+          badges.push('<span class="pill call">' + escapeHtml(t('label_call_targets')) + '</span>');
+        }
+        if (channel.system_prompt) {
+          badges.push('<span class="pill">SYS</span>');
+        }
       }
       const customColorClass = channel.color ? ' has-custom-color' : '';
       const colorStyle = channel.color
         ? (' style="--item-color:' + escapeHtml(channel.color) + ';"')
         : '';
       const avatarHtml = channel.has_avatar ? buildChannelAvatarHtml(channel, '') : '';
-      const subtitleHtml = (channel.topic || channel.description)
-        ? '<div class="card-sub">' + escapeHtml(channel.topic || channel.description) + '</div>'
+      const rawDescription = channel.topic || channel.description;
+      const subtitleHtml = (channelCardFieldPreferences.description && rawDescription)
+        ? '<div class="card-sub">' + escapeHtml(rawDescription) + '</div>'
         : '';
+      const badgesHtml = badges.length ? '<div class="card-badges">' + badges.join('') + '</div>' : '';
       return '<div class="card channel-card' + selectedClass + customColorClass + '" draggable="' + draggableAttr + '" data-channel-name="' + escapeHtml(channel.name) + '"' + colorStyle + '>'
         + '<div class="card-shell">'
         + avatarHtml
         + '<div class="card-main">'
         + '<div class="card-title-row"><span class="card-title">' + escapeHtml(displayName) + '</span></div>'
         + subtitleHtml
-        + '<div class="card-badges">' + badges.join('') + '</div>'
+        + badgesHtml
         + '</div>'
         + '<div class="card-actions">'
         + '<button type="button" class="icon-btn-sm auto-toggle-btn' + wakeButtonClassForMode(modeValue) + '" data-action="toggle-channel-auto-wake" data-channel-name="' + escapeHtml(channel.name) + '" title="' + escapeHtml(wakeModeLabel(modeValue)) + '">' + boltIcon + '</button>'
@@ -3278,6 +3696,7 @@ catch (ignoredError) {
   }
 
   function updateStatusBar(stateName, latencyMs) {
+    lastConnectionStateName = stateName;
     statusDot.className = 'status-dot ' + stateName;
     if (stateName === 'connected') {
       statusText.textContent = t('status_connected');
@@ -3296,6 +3715,9 @@ catch (ignoredError) {
     }
     if (lastSuccessfulAt) {
       statusUpdated.textContent = lastSuccessfulAt.toLocaleTimeString(currentLanguage === 'ko' ? 'ko-KR' : 'en-US', { hour12: false });
+    }
+    if (typeof updateAboutPanel === 'function') {
+      updateAboutPanel();
     }
   }
 
@@ -3329,6 +3751,33 @@ catch (ignoredError) {
     }
   }
 
+  function formatSystemMessagePayload(rawPayload) {
+    const trimmedPayload = String(rawPayload || '').trim();
+    if (!trimmedPayload) {
+      return '';
+    }
+    if (currentLanguage !== 'ko') {
+      return trimmedPayload;
+    }
+    if (trimmedPayload.startsWith('agent renamed ')) {
+      const renameDetail = trimmedPayload.slice('agent renamed '.length);
+      return t('sys_agent_renamed') + ': ' + renameDetail;
+    }
+    if (trimmedPayload.startsWith('renamed ')) {
+      const channelRenameDetail = trimmedPayload.slice('renamed '.length);
+      return t('sys_channel_renamed') + ': ' + channelRenameDetail;
+    }
+    if (trimmedPayload.endsWith(' joined')) {
+      const actorName = trimmedPayload.slice(0, -(' joined'.length)).trim();
+      return actorName + t('sys_joined');
+    }
+    if (trimmedPayload.endsWith(' left')) {
+      const actorName = trimmedPayload.slice(0, -(' left'.length)).trim();
+      return actorName + t('sys_left');
+    }
+    return trimmedPayload;
+  }
+
   function getVisibleLogsForCurrentScope() {
     const filterText = filterInput.value.trim().toLowerCase();
     let visibleLogs = [];
@@ -3347,6 +3796,11 @@ catch (ignoredError) {
     }
     else {
       visibleLogs = allLogs.slice();
+    }
+    if (conversationDisplayPreferences.show_system_messages === false) {
+      visibleLogs = visibleLogs.filter((messageRecord) => {
+        return messageRecord.sender !== 'system';
+      });
     }
     if (filterText) {
       visibleLogs = visibleLogs.filter((messageRecord) => {
@@ -3402,7 +3856,14 @@ catch (ignoredError) {
       return agent.name + ':' + (agent.color || '') + ':' + (agent.avatar_updated_at || '');
     }).join('|');
     const viewKey = (activeWorkspaceId || 'default') + '|' + activeScope + '|' + (activeChannel || '') + '|' + (activeDmAgent || '');
-    const nextSignature = viewKey + '|' + filterText + '|' + channelColorSig + '|' + agentColorSig + '|' + currentUserAvatarUpdatedAt + '|' + visibleLogs.length + '|' + lastMessageId + '|' + currentLanguage;
+    const displayPrefSig = [
+      conversationDisplayPreferences.group_messages !== false ? '1' : '0',
+      conversationDisplayPreferences.compact_replies !== false ? '1' : '0',
+      conversationDisplayPreferences.show_system_messages !== false ? '1' : '0',
+      conversationDisplayPreferences.time_format || '24h',
+      colorTintEnabled ? '1' : '0'
+    ].join(':');
+    const nextSignature = viewKey + '|' + filterText + '|' + channelColorSig + '|' + agentColorSig + '|' + currentUserAvatarUpdatedAt + '|' + visibleLogs.length + '|' + lastMessageId + '|' + currentLanguage + '|' + displayPrefSig;
     if (nextSignature === renderedSignature) {
       return;
     }
@@ -3439,13 +3900,30 @@ catch (ignoredError) {
         const systemRow = document.createElement('div');
         systemRow.className = 'msg-system';
         systemRow.setAttribute('data-message-id', String(messageRecord.id));
-        systemRow.innerHTML = '<span class="msg-body">' + escapeHtml(messageRecord.payload) + '</span><span class="msg-time">' + escapeHtml(formatShortTime(messageRecord.created_at)) + '</span>';
+        systemRow._messageRecord = messageRecord;
+        const systemBody = document.createElement('span');
+        systemBody.className = 'msg-body';
+        systemBody.textContent = formatSystemMessagePayload(messageRecord.payload);
+        systemRow.appendChild(systemBody);
+        if ((activeScope === 'all' || activeScope === 'inbox') && messageRecord.target) {
+          const systemTargetBadge = document.createElement('span');
+          systemTargetBadge.className = 'msg-target-tag';
+          systemTargetBadge.textContent = messageRecord.target.startsWith('#')
+            ? formatChannelDisplayName(messageRecord.target)
+            : messageRecord.target;
+          systemRow.appendChild(systemTargetBadge);
+        }
+        const systemTimeSpan = document.createElement('span');
+        systemTimeSpan.className = 'msg-time';
+        systemTimeSpan.textContent = formatShortTime(messageRecord.created_at);
+        systemRow.appendChild(systemTimeSpan);
         logsElement.appendChild(systemRow);
         continue;
       }
 
       const timestampMs = Date.parse(messageRecord.created_at) || 0;
-      const canGroup = lastGroup
+      const canGroup = conversationDisplayPreferences.group_messages !== false
+        && lastGroup
         && messageRecord.sender === lastSender
         && messageRecord.target === lastTarget
         && !messageRecord.reply_preview
@@ -3462,7 +3940,9 @@ catch (ignoredError) {
           : (messageRecord.target.startsWith('#') ? getChannelColorHex(messageRecord.target) : '');
         if (accentHex) {
           groupElement.style.borderLeft = '3px solid ' + accentHex;
-          groupElement.style.backgroundColor = hexToRgbaTint(accentHex, lightEffective ? 0.08 : 0.14);
+          if (colorTintEnabled) {
+            groupElement.style.backgroundColor = hexToRgbaTint(accentHex, lightEffective ? 0.08 : 0.14);
+          }
         }
 
         const avatarDiv = document.createElement('div');
@@ -3519,7 +3999,8 @@ catch (ignoredError) {
 
       if (messageRecord.reply_preview) {
         const replyTargetId = Number(messageRecord.reply_to || messageRecord.reply_preview.id || 0);
-        const isConsecutiveDuplicate = replyTargetId > 0
+        const isConsecutiveDuplicate = conversationDisplayPreferences.compact_replies !== false
+          && replyTargetId > 0
           && (replyTargetId === previousRenderedMessageId || replyTargetId === previousRenderedReplyToId);
         if (isConsecutiveDuplicate) {
           const compactChip = document.createElement('button');
@@ -4845,6 +5326,7 @@ catch (ignoredError) {
   }
 
   let activeMessageInfoMode = 'summary';
+  let activeMessageInfoSummaryPlainText = '';
 
   function setMessageInfoViewMode(viewMode) {
     const isRawMode = viewMode === 'raw';
@@ -4857,28 +5339,128 @@ catch (ignoredError) {
     messageInfoRaw.classList.toggle('hidden', !isRawMode);
   }
 
+  function createMessageInfoRow(labelText, valueText, isMono, isFullWidth) {
+    const rowElement = document.createElement('div');
+    rowElement.className = 'msg-info-row' + (isFullWidth ? ' full' : '');
+    const labelElement = document.createElement('span');
+    labelElement.className = 'msg-info-label';
+    labelElement.textContent = labelText;
+    const valueElement = document.createElement('span');
+    valueElement.className = 'msg-info-value' + (isMono ? ' mono' : '');
+    valueElement.textContent = valueText;
+    rowElement.appendChild(labelElement);
+    rowElement.appendChild(valueElement);
+    return rowElement;
+  }
+
   function openMessageInfoModal(messageRecord) {
-    const lines = [
-      'ID: #' + messageRecord.id,
-      'Sender: ' + messageRecord.sender,
-      'Target: ' + messageRecord.target,
-      'Time: ' + formatLocalTime(messageRecord.created_at)
+    const formattedTime = formatLocalTime(messageRecord.created_at);
+    const displayTarget = String(messageRecord.target || '').startsWith('#')
+      ? formatChannelDisplayName(messageRecord.target)
+      : (messageRecord.target || '-');
+    const summaryLines = [
+      t('msg_info_label_id') + ': #' + messageRecord.id,
+      t('msg_info_label_time') + ': ' + formattedTime,
+      t('msg_info_label_sender') + ': ' + messageRecord.sender,
+      t('msg_info_label_target') + ': ' + displayTarget
     ];
+
+    messageInfoBody.replaceChildren();
+
+    const gridElement = document.createElement('div');
+    gridElement.className = 'msg-info-grid';
+    gridElement.appendChild(createMessageInfoRow(t('msg_info_label_id'), '#' + String(messageRecord.id), true, false));
+    gridElement.appendChild(createMessageInfoRow(t('msg_info_label_time'), formattedTime || '-', false, false));
+    gridElement.appendChild(createMessageInfoRow(t('msg_info_label_sender'), messageRecord.sender || '-', false, false));
+    gridElement.appendChild(createMessageInfoRow(t('msg_info_label_target'), displayTarget, false, false));
+
     if (messageRecord.reply_to) {
-      lines.push('Reply To: #' + messageRecord.reply_to);
+      let replyText = '#' + String(messageRecord.reply_to);
+      if (messageRecord.reply_preview && messageRecord.reply_preview.sender) {
+        replyText += ' (' + messageRecord.reply_preview.sender + ')';
+      }
+      gridElement.appendChild(createMessageInfoRow(t('msg_info_label_reply'), replyText, false, true));
+      summaryLines.push(t('msg_info_label_reply') + ': ' + replyText);
     }
+
+    const flagItems = [];
     if (messageRecord.call_all) {
-      lines.push('Call: All');
+      flagItems.push({ className: 'pill call', text: t('badge_call_all') });
     }
-    else if (messageRecord.call_targets && messageRecord.call_targets.length) {
-      lines.push('Call: ' + messageRecord.call_targets.join(', '));
+    else if (Array.isArray(messageRecord.call_targets) && messageRecord.call_targets.length > 0) {
+      for (const callTarget of messageRecord.call_targets) {
+        flagItems.push({ className: 'pill call', text: '@' + callTarget });
+      }
     }
     if (messageRecord.no_reply) {
-      lines.push('Flag: No Reply');
+      flagItems.push({ className: 'pill warn', text: t('badge_no_reply') });
     }
-    lines.push('');
-    lines.push(messageRecord.payload || '');
-    messageInfoBody.textContent = lines.join('\n');
+    if (flagItems.length > 0) {
+      const flagsRow = document.createElement('div');
+      flagsRow.className = 'msg-info-row full';
+      const flagsLabel = document.createElement('span');
+      flagsLabel.className = 'msg-info-label';
+      flagsLabel.textContent = t('msg_info_label_flags');
+      const flagsWrap = document.createElement('div');
+      flagsWrap.className = 'msg-info-badges';
+      const flagNames = [];
+      for (const flagItem of flagItems) {
+        const badgeSpan = document.createElement('span');
+        badgeSpan.className = flagItem.className;
+        badgeSpan.textContent = flagItem.text;
+        flagsWrap.appendChild(badgeSpan);
+        flagNames.push(flagItem.text);
+      }
+      flagsRow.appendChild(flagsLabel);
+      flagsRow.appendChild(flagsWrap);
+      gridElement.appendChild(flagsRow);
+      summaryLines.push(t('msg_info_label_flags') + ': ' + flagNames.join(', '));
+    }
+
+    messageInfoBody.appendChild(gridElement);
+
+    const payloadSection = document.createElement('div');
+    payloadSection.className = 'msg-info-row full';
+    const payloadLabel = document.createElement('span');
+    payloadLabel.className = 'msg-info-label';
+    payloadLabel.textContent = t('msg_info_label_body');
+    const payloadBox = document.createElement('div');
+    payloadBox.className = 'msg-info-payload';
+    const bodyText = messageRecord.sender === 'system'
+      ? formatSystemMessagePayload(messageRecord.payload || '')
+      : (messageRecord.payload || '');
+    payloadBox.textContent = bodyText || t('msg_info_empty_body');
+    payloadSection.appendChild(payloadLabel);
+    payloadSection.appendChild(payloadBox);
+    messageInfoBody.appendChild(payloadSection);
+
+    summaryLines.push('');
+    summaryLines.push(bodyText);
+
+    if (Array.isArray(messageRecord.files) && messageRecord.files.length > 0) {
+      const filesSection = document.createElement('div');
+      filesSection.className = 'msg-info-row full';
+      const filesLabel = document.createElement('span');
+      filesLabel.className = 'msg-info-label';
+      filesLabel.textContent = t('msg_info_label_files') + ' (' + String(messageRecord.files.length) + ')';
+      const filesListContainer = document.createElement('div');
+      filesListContainer.className = 'msg-info-files';
+      const fileNames = [];
+      for (const fileItem of messageRecord.files) {
+        const filePill = document.createElement('span');
+        filePill.className = 'pill';
+        const formattedSize = typeof fileItem.size === 'number' ? (' · ' + formatBytes(fileItem.size)) : '';
+        filePill.textContent = (fileItem.name || fileItem.id || 'file') + formattedSize;
+        filesListContainer.appendChild(filePill);
+        fileNames.push(filePill.textContent);
+      }
+      filesSection.appendChild(filesLabel);
+      filesSection.appendChild(filesListContainer);
+      messageInfoBody.appendChild(filesSection);
+      summaryLines.push(t('msg_info_label_files') + ': ' + fileNames.join(', '));
+    }
+
+    activeMessageInfoSummaryPlainText = summaryLines.join('\n');
     messageInfoRaw.textContent = JSON.stringify(messageRecord, null, 2);
     setMessageInfoViewMode('summary');
     openDialogModal(messageInfoDialog);
@@ -5405,6 +5987,32 @@ catch (ignoredError) {
     ].join('\n');
   }
 
+  function updateAboutPanel() {
+    const formattedVersion = serverVersion ? ('v' + serverVersion) : '-';
+    if (aboutVersionBadge) {
+      aboutVersionBadge.textContent = formattedVersion;
+    }
+    if (aboutVersionText) {
+      aboutVersionText.textContent = formattedVersion;
+    }
+    if (aboutHostText) {
+      aboutHostText.textContent = window.location.host || 'localhost';
+    }
+    if (aboutConnectionText) {
+      let connectionLabel = t('status_connecting');
+      if (lastConnectionStateName === 'connected') {
+        connectionLabel = t('status_connected');
+      }
+      else if (lastConnectionStateName === 'error') {
+        connectionLabel = t('status_error');
+      }
+      aboutConnectionText.textContent = connectionLabel;
+    }
+    if (aboutStatsText) {
+      aboutStatsText.textContent = t('nav_workspaces') + ' ' + cachedWorkspaces.length + ' · ' + t('nav_agents') + ' ' + cachedAgents.length + ' · ' + t('nav_channels') + ' ' + cachedChannels.length;
+    }
+  }
+
   function switchSettingsTab(tabName) {
     document.querySelectorAll('.settings-nav-btn').forEach((button) => {
       button.classList.toggle('active', button.getAttribute('data-settings-tab') === tabName);
@@ -5415,10 +6023,20 @@ catch (ignoredError) {
       appearance: 'settingsPanelAppearance',
       notifications: 'settingsPanelNotifications',
       security: 'settingsPanelSecurity',
-      guide: 'settingsPanelGuide'
+      guide: 'settingsPanelGuide',
+      about: 'settingsPanelAbout'
     };
     for (const [key, panelId] of Object.entries(panelMap)) {
-      document.getElementById(panelId).classList.toggle('hidden', key !== tabName);
+      const panelElement = document.getElementById(panelId);
+      if (panelElement) {
+        panelElement.classList.toggle('hidden', key !== tabName);
+      }
+    }
+    if (tabName === 'about') {
+      updateAboutPanel();
+    }
+    if (tabName === 'appearance') {
+      syncPaneVisibilityCheckboxes();
     }
   }
 
@@ -5513,8 +6131,11 @@ catch (ignoredError) {
       const workspaceDescription = workspaceRecord.description || '';
       const countText = String(workspaceRecord.agent_count || 0) + (currentLanguage === 'ko' ? '명' : ' agents');
       const avatarMarkup = buildWorkspaceAvatarHtml(workspaceRecord, '');
-      const subtitleHtml = workspaceDescription
+      const subtitleHtml = (workspaceCardFieldPreferences.description && workspaceDescription)
         ? '<div class="card-sub">' + escapeHtml(workspaceDescription) + '</div>'
+        : '';
+      const badgesHtml = workspaceCardFieldPreferences.agent_count
+        ? '<div class="card-badges"><span class="pill">' + escapeHtml(countText) + '</span></div>'
         : '';
       return '<div class="card workspace-list-card' + (isSelected ? ' selected' : '') + '" data-workspace-id="' + safeId + '">'
         + '<div class="card-shell">'
@@ -5522,7 +6143,7 @@ catch (ignoredError) {
         + '<div class="card-main">'
         + '<div class="card-title-row"><span class="card-title">' + escapeHtml(workspaceTitle) + '</span></div>'
         + subtitleHtml
-        + '<div class="card-badges"><span class="pill">' + escapeHtml(countText) + '</span></div>'
+        + badgesHtml
         + '</div>'
         + '<div class="card-actions">'
         + '<button type="button" class="icon-btn-sm" data-ws-action="edit" data-workspace-id="' + safeId + '" title="' + editTitle + '">' + menuIcon + '</button>'
@@ -5658,6 +6279,8 @@ catch (ignoredError) {
     });
     switchSettingsTab(initialTab || 'profile');
     populateAiGuideContent();
+    updateAboutPanel();
+    syncPaneVisibilityCheckboxes();
     try {
       const configRes = await fetch('/api/user/config', { headers: buildAuthOnlyHeaders() });
       if (configRes.ok) {
@@ -5760,13 +6383,25 @@ catch (ignoredError) {
     return 'legion';
   }
 
+  function syncThemeColorMeta() {
+    const themeColorMeta = document.querySelector('meta[name="theme-color"]');
+    if (!themeColorMeta) {
+      return;
+    }
+    const computedRootStyle = getComputedStyle(document.documentElement);
+    const statusBarColor = computedRootStyle.getPropertyValue('--statusbar').trim();
+    if (statusBarColor) {
+      themeColorMeta.content = statusBarColor;
+    }
+  }
+
   function applyAppearanceSettings(colorMode, colorTheme, styleTheme, compactMode, fontFamily, fontSizePx, persist) {
     const validMode = (colorMode === 'light' || colorMode === 'dark') ? colorMode : 'system';
     const validTheme = normalizeColorTheme(colorTheme);
     const validStyle = styleTheme === 'sharp' ? 'sharp' : 'rounded';
     const validCompact = compactMode === 'compact' ? 'compact' : 'normal';
     const validFont = fontFamily || 'sans';
-    const parsedSize = Math.max(7, Math.min(22, Number(fontSizePx) || 13));
+    const parsedSize = Math.max(11, Math.min(20, Number(fontSizePx) || 16));
     const prefersLightScheme = window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches;
     const resolvedMode = (validMode === 'light' || validMode === 'dark')
       ? validMode
@@ -5782,8 +6417,11 @@ catch (ignoredError) {
     document.documentElement.setAttribute('data-style', validStyle);
     document.documentElement.setAttribute('data-compact', validCompact);
     document.documentElement.setAttribute('data-font', validFont);
+    document.documentElement.setAttribute('data-color-tint', colorTintEnabled ? 'on' : 'off');
+    document.documentElement.setAttribute('data-status-bar', showStatusBarEnabled ? 'on' : 'off');
     document.documentElement.style.setProperty('--ui-font-size', parsedSize + 'px');
     document.documentElement.style.setProperty('--log-font-size', (parsedSize + 0.5) + 'px');
+    syncThemeColorMeta();
 
     if (fontSizeSlider) {
       fontSizeSlider.value = String(parsedSize);
@@ -5836,7 +6474,7 @@ catch (ignoredError) {
     const savedStyle = localStorage.getItem('legion_style_theme') || 'rounded';
     const savedCompact = localStorage.getItem('legion_compact_mode') || 'normal';
     const savedFont = localStorage.getItem('legion_font') || 'sans';
-    const savedSize = localStorage.getItem('legion_font_size_px') || '13';
+    const savedSize = localStorage.getItem('legion_font_size_px') || '16';
     applyAppearanceSettings(savedMode, savedTheme, savedStyle, savedCompact, savedFont, savedSize, false);
   }
 
@@ -5844,8 +6482,48 @@ catch (ignoredError) {
     if (!appearancePreviewBody) {
       return;
     }
-    const fontSizeValue = getComputedStyle(document.documentElement).getPropertyValue('--log-font-size').trim() || '13.5px';
+    const fontSizeValue = getComputedStyle(document.documentElement).getPropertyValue('--log-font-size').trim() || '16.5px';
     appearancePreviewBody.style.fontSize = fontSizeValue;
+  }
+
+  function syncDisplayControlsState() {
+    if (colorTintEnabledInput) {
+      colorTintEnabledInput.checked = colorTintEnabled;
+    }
+    if (showStatusBarInput) {
+      showStatusBarInput.checked = showStatusBarEnabled;
+    }
+    document.querySelectorAll('[data-workspace-field]').forEach((checkboxElement) => {
+      const fieldKey = checkboxElement.getAttribute('data-workspace-field');
+      if (fieldKey && Object.prototype.hasOwnProperty.call(workspaceCardFieldPreferences, fieldKey)) {
+        checkboxElement.checked = Boolean(workspaceCardFieldPreferences[fieldKey]);
+      }
+    });
+    document.querySelectorAll('[data-channel-field]').forEach((checkboxElement) => {
+      const fieldKey = checkboxElement.getAttribute('data-channel-field');
+      if (fieldKey && Object.prototype.hasOwnProperty.call(channelCardFieldPreferences, fieldKey)) {
+        checkboxElement.checked = Boolean(channelCardFieldPreferences[fieldKey]);
+      }
+    });
+    document.querySelectorAll('[data-inactive-agent-mode]').forEach((buttonElement) => {
+      buttonElement.classList.toggle('active', buttonElement.getAttribute('data-inactive-agent-mode') === inactiveAgentDisplayMode);
+    });
+    if (groupMessagesInput) {
+      groupMessagesInput.checked = conversationDisplayPreferences.group_messages !== false;
+    }
+    if (compactRepliesInput) {
+      compactRepliesInput.checked = conversationDisplayPreferences.compact_replies !== false;
+    }
+    if (showSystemMessagesInput) {
+      showSystemMessagesInput.checked = conversationDisplayPreferences.show_system_messages !== false;
+    }
+    document.querySelectorAll('[data-time-format]').forEach((buttonElement) => {
+      buttonElement.classList.toggle('active', buttonElement.getAttribute('data-time-format') === (conversationDisplayPreferences.time_format || '24h'));
+    });
+    document.querySelectorAll('[data-send-key-mode]').forEach((buttonElement) => {
+      buttonElement.classList.toggle('active', buttonElement.getAttribute('data-send-key-mode') === (conversationDisplayPreferences.send_key || 'enter'));
+    });
+    syncPaneVisibilityCheckboxes();
   }
 
   function initAppearanceSettings() {
@@ -5859,6 +6537,7 @@ catch (ignoredError) {
         checkboxElement.checked = Boolean(agentCardFieldPreferences[fieldKey]);
       }
     });
+    syncDisplayControlsState();
     applySavedAppearancePreferences();
     if (!appearanceListenersBound) {
       appearanceListenersBound = true;
@@ -6322,18 +7001,37 @@ catch (ignoredError) {
     }
   }
 
-  function initSidebarPaneControls() {
-    const setPane = (paneElement, storageKey, collapsed, persist) => {
-      paneElement.classList.toggle('collapsed', collapsed);
-      if (persist) {
-        localStorage.setItem(storageKey, collapsed ? '1' : '0');
-      }
-      renderDockTree();
-    };
+  function syncPaneVisibilityCheckboxes() {
+    if (paneVisibleWorkspacesInput && workspacesPane) {
+      paneVisibleWorkspacesInput.checked = !workspacesPane.classList.contains('collapsed');
+    }
+    if (paneVisibleChannelsInput && channelsPane) {
+      paneVisibleChannelsInput.checked = !channelsPane.classList.contains('collapsed');
+    }
+    if (paneVisibleAgentsInput && agentsPane) {
+      paneVisibleAgentsInput.checked = !agentsPane.classList.contains('collapsed');
+    }
+  }
 
-    setPane(workspacesPane, 'legion_workspaces_pane_collapsed', localStorage.getItem('legion_workspaces_pane_collapsed') === '1', false);
-    setPane(agentsPane, 'legion_agents_pane_collapsed', localStorage.getItem('legion_agents_pane_collapsed') === '1', false);
-    setPane(channelsPane, 'legion_channels_pane_collapsed', localStorage.getItem('legion_channels_pane_collapsed') === '1', false);
+  function setSidebarPaneCollapsed(paneElement, storageKey, collapsed, persist) {
+    if (!paneElement) {
+      return;
+    }
+    paneElement.classList.toggle('collapsed', collapsed);
+    if (persist) {
+      localStorage.setItem(storageKey, collapsed ? '1' : '0');
+    }
+    renderDockTree();
+    syncPaneVisibilityCheckboxes();
+  }
+
+  function initSidebarPaneControls() {
+    const savedWorkspacesCollapsed = localStorage.getItem('legion_workspaces_pane_collapsed') === '1';
+    const savedAgentsCollapsed = localStorage.getItem('legion_agents_pane_collapsed') === '1';
+    const savedChannelsCollapsed = localStorage.getItem('legion_channels_pane_collapsed') === '1';
+    setSidebarPaneCollapsed(workspacesPane, 'legion_workspaces_pane_collapsed', savedWorkspacesCollapsed, false);
+    setSidebarPaneCollapsed(agentsPane, 'legion_agents_pane_collapsed', savedAgentsCollapsed, false);
+    setSidebarPaneCollapsed(channelsPane, 'legion_channels_pane_collapsed', savedChannelsCollapsed, false);
 
     const wirePaneCollapse = (paneElement, collapseButtonId, expandButtonId, storageKey) => {
       const collapseButton = document.getElementById(collapseButtonId);
@@ -6341,18 +7039,18 @@ catch (ignoredError) {
       const collapsedBar = paneElement ? paneElement.querySelector('.pane-collapsed-bar') : null;
       if (collapseButton) {
         collapseButton.addEventListener('click', () => {
-          setPane(paneElement, storageKey, true, true);
+          setSidebarPaneCollapsed(paneElement, storageKey, true, true);
         });
       }
       if (expandButton) {
         expandButton.addEventListener('click', (event) => {
           event.stopPropagation();
-          setPane(paneElement, storageKey, false, true);
+          setSidebarPaneCollapsed(paneElement, storageKey, false, true);
         });
       }
       if (collapsedBar) {
         collapsedBar.addEventListener('click', () => {
-          setPane(paneElement, storageKey, false, true);
+          setSidebarPaneCollapsed(paneElement, storageKey, false, true);
         });
       }
     };
@@ -6680,7 +7378,7 @@ catch (ignoredError) {
       }
 
       const linkElement = targetElement.closest('a.msg-link');
-      let messageItemElement = targetElement.closest('.msg-item');
+      let messageItemElement = targetElement.closest('.msg-item, .msg-system');
       if (!messageItemElement) {
         const messageGroupElement = targetElement.closest('.msg-group');
         if (messageGroupElement) {
@@ -6722,16 +7420,21 @@ catch (ignoredError) {
           icon: 'ico-copy',
           label: t('ctx_copy_message'),
           onClick: () => {
-            copyText(messageRecord.payload || '');
+            const textToCopy = messageRecord.sender === 'system'
+              ? formatSystemMessagePayload(messageRecord.payload || '')
+              : (messageRecord.payload || '');
+            copyText(textToCopy);
           }
         });
-        menuItems.push({
-          icon: 'ico-reply',
-          label: t('ctx_reply'),
-          onClick: () => {
-            startReplyToMessage(messageRecord);
-          }
-        });
+        if (messageRecord.sender !== 'system') {
+          menuItems.push({
+            icon: 'ico-reply',
+            label: t('ctx_reply'),
+            onClick: () => {
+              startReplyToMessage(messageRecord);
+            }
+          });
+        }
         menuItems.push({
           icon: 'ico-menu',
           label: t('msg_info_title'),
@@ -6857,6 +7560,118 @@ catch (ignoredError) {
     }
     if (resetDockLayoutBtn) {
       resetDockLayoutBtn.addEventListener('click', resetDockLayoutToDefault);
+    }
+    if (colorTintEnabledInput) {
+      colorTintEnabledInput.addEventListener('change', () => {
+        colorTintEnabled = colorTintEnabledInput.checked;
+        localStorage.setItem('legion_color_tint_v1', colorTintEnabled ? '1' : '0');
+        document.documentElement.setAttribute('data-color-tint', colorTintEnabled ? 'on' : 'off');
+        renderedSignature = '';
+        renderLogs();
+      });
+    }
+    if (showStatusBarInput) {
+      showStatusBarInput.addEventListener('change', () => {
+        showStatusBarEnabled = showStatusBarInput.checked;
+        localStorage.setItem('legion_show_status_bar_v1', showStatusBarEnabled ? '1' : '0');
+        document.documentElement.setAttribute('data-status-bar', showStatusBarEnabled ? 'on' : 'off');
+      });
+    }
+    if (paneVisibleWorkspacesInput) {
+      paneVisibleWorkspacesInput.addEventListener('change', () => {
+        setSidebarPaneCollapsed(workspacesPane, 'legion_workspaces_pane_collapsed', !paneVisibleWorkspacesInput.checked, true);
+      });
+    }
+    if (paneVisibleChannelsInput) {
+      paneVisibleChannelsInput.addEventListener('change', () => {
+        setSidebarPaneCollapsed(channelsPane, 'legion_channels_pane_collapsed', !paneVisibleChannelsInput.checked, true);
+      });
+    }
+    if (paneVisibleAgentsInput) {
+      paneVisibleAgentsInput.addEventListener('change', () => {
+        setSidebarPaneCollapsed(agentsPane, 'legion_agents_pane_collapsed', !paneVisibleAgentsInput.checked, true);
+      });
+    }
+    document.querySelectorAll('[data-workspace-field]').forEach((checkboxElement) => {
+      checkboxElement.addEventListener('change', () => {
+        const fieldKey = checkboxElement.getAttribute('data-workspace-field');
+        if (fieldKey) {
+          workspaceCardFieldPreferences[fieldKey] = checkboxElement.checked;
+          localStorage.setItem('legion_workspace_card_fields_v1', JSON.stringify(workspaceCardFieldPreferences));
+          renderWorkspaceNavigation();
+        }
+      });
+    });
+    document.querySelectorAll('[data-channel-field]').forEach((checkboxElement) => {
+      checkboxElement.addEventListener('change', () => {
+        const fieldKey = checkboxElement.getAttribute('data-channel-field');
+        if (fieldKey) {
+          channelCardFieldPreferences[fieldKey] = checkboxElement.checked;
+          localStorage.setItem('legion_channel_card_fields_v1', JSON.stringify(channelCardFieldPreferences));
+          renderChannels(cachedChannels);
+        }
+      });
+    });
+    document.querySelectorAll('[data-inactive-agent-mode]').forEach((buttonElement) => {
+      buttonElement.addEventListener('click', () => {
+        const selectedMode = buttonElement.getAttribute('data-inactive-agent-mode') || 'keep';
+        inactiveAgentDisplayMode = selectedMode;
+        localStorage.setItem('legion_inactive_agent_mode_v1', selectedMode);
+        syncDisplayControlsState();
+        renderAgents(cachedAgents);
+      });
+    });
+    if (groupMessagesInput) {
+      groupMessagesInput.addEventListener('change', () => {
+        conversationDisplayPreferences.group_messages = groupMessagesInput.checked;
+        localStorage.setItem('legion_conversation_display_v1', JSON.stringify(conversationDisplayPreferences));
+        renderedSignature = '';
+        renderLogs();
+      });
+    }
+    if (compactRepliesInput) {
+      compactRepliesInput.addEventListener('change', () => {
+        conversationDisplayPreferences.compact_replies = compactRepliesInput.checked;
+        localStorage.setItem('legion_conversation_display_v1', JSON.stringify(conversationDisplayPreferences));
+        renderedSignature = '';
+        renderLogs();
+      });
+    }
+    if (showSystemMessagesInput) {
+      showSystemMessagesInput.addEventListener('change', () => {
+        conversationDisplayPreferences.show_system_messages = showSystemMessagesInput.checked;
+        localStorage.setItem('legion_conversation_display_v1', JSON.stringify(conversationDisplayPreferences));
+        renderedSignature = '';
+        renderLogs();
+      });
+    }
+    document.querySelectorAll('[data-time-format]').forEach((buttonElement) => {
+      buttonElement.addEventListener('click', () => {
+        const selectedFormat = buttonElement.getAttribute('data-time-format') || '24h';
+        conversationDisplayPreferences.time_format = selectedFormat;
+        localStorage.setItem('legion_conversation_display_v1', JSON.stringify(conversationDisplayPreferences));
+        syncDisplayControlsState();
+        renderedSignature = '';
+        renderLogs();
+      });
+    });
+    document.querySelectorAll('[data-send-key-mode]').forEach((buttonElement) => {
+      buttonElement.addEventListener('click', () => {
+        const selectedSendKey = buttonElement.getAttribute('data-send-key-mode') || 'enter';
+        conversationDisplayPreferences.send_key = selectedSendKey;
+        localStorage.setItem('legion_conversation_display_v1', JSON.stringify(conversationDisplayPreferences));
+        syncDisplayControlsState();
+      });
+    });
+    if (copyAboutLegionUpdateBtn) {
+      copyAboutLegionUpdateBtn.addEventListener('click', () => {
+        copyText('legion --update', copyAboutLegionUpdateBtn);
+      });
+    }
+    if (copyAboutVexillumUpdateBtn) {
+      copyAboutVexillumUpdateBtn.addEventListener('click', () => {
+        copyText('vexillum --update', copyAboutVexillumUpdateBtn);
+      });
     }
     document.querySelectorAll('[data-agent-field]').forEach((checkboxElement) => {
       checkboxElement.addEventListener('change', () => {
@@ -7666,8 +8481,8 @@ catch (ignoredError) {
       setMessageInfoViewMode('raw');
     });
     copyMessageInfoBtn.addEventListener('click', () => {
-      const textToCopy = activeMessageInfoMode === 'raw' ? messageInfoRaw.textContent : messageInfoBody.textContent;
-      copyText(textToCopy);
+      const textToCopy = activeMessageInfoMode === 'raw' ? messageInfoRaw.textContent : activeMessageInfoSummaryPlainText;
+      copyText(textToCopy, copyMessageInfoBtn);
     });
     document.getElementById('closeMediaPreviewBtn').addEventListener('click', () => closeDialogModal(mediaPreviewDialog));
     document.getElementById('copyAiGuideBtn').addEventListener('click', () => copyText(aiGuideContent.textContent, document.getElementById('copyAiGuideBtn')));
@@ -7772,7 +8587,14 @@ catch (ignoredError) {
           return;
         }
       }
-      if (event.key === 'Enter' && !event.shiftKey) {
+      if (event.key === 'Enter') {
+        const useCtrlEnter = conversationDisplayPreferences.send_key === 'ctrl_enter';
+        const shouldSubmit = useCtrlEnter
+          ? (event.ctrlKey || event.metaKey)
+          : !event.shiftKey;
+        if (!shouldSubmit) {
+          return;
+        }
         if (performance.now() - lastImeSubmitTimestamp < 180) {
           event.preventDefault();
           return;
@@ -7901,10 +8723,36 @@ catch (ignoredError) {
       return;
     }
 
+    let baselineViewportHeight = Math.max(window.innerHeight || 0, Math.round(visualViewport.height || 0));
+    let delayedSyncTimers = [];
+
+    function isMobileTextInputFocused() {
+      const activeElement = document.activeElement;
+      if (!activeElement || !(activeElement instanceof Element)) {
+        return false;
+      }
+      const tagName = activeElement.tagName;
+      return tagName === 'INPUT' || tagName === 'TEXTAREA' || tagName === 'SELECT';
+    }
+
+    function clearDelayedSyncTimers() {
+      for (const timerId of delayedSyncTimers) {
+        clearTimeout(timerId);
+      }
+      delayedSyncTimers = [];
+    }
+
+    function scheduleDelayedViewportSync() {
+      clearDelayedSyncTimers();
+      delayedSyncTimers.push(setTimeout(syncMobileViewportHeight, 60));
+      delayedSyncTimers.push(setTimeout(syncMobileViewportHeight, 260));
+    }
+
     function syncMobileViewportHeight() {
       const rootStyle = document.documentElement.style;
       if (window.innerWidth > 860) {
         rootStyle.removeProperty('--app-viewport-height');
+        rootStyle.removeProperty('--app-viewport-offset-top');
         document.documentElement.classList.remove('mobile-keyboard-open');
         return;
       }
@@ -7913,14 +8761,22 @@ catch (ignoredError) {
         ? (logsElement.scrollHeight - logsElement.scrollTop - logsElement.clientHeight) < 120
         : false;
       const viewportHeight = Math.round(visualViewport.height);
-      if (viewportHeight > 120) {
-        rootStyle.setProperty('--app-viewport-height', viewportHeight + 'px');
+      const viewportOffsetTop = Math.max(0, Math.round(visualViewport.offsetTop || 0));
+
+      if (!isMobileTextInputFocused() && viewportHeight > 120) {
+        baselineViewportHeight = Math.max(baselineViewportHeight, viewportHeight, window.innerHeight || 0);
       }
 
-      const keyboardLikelyOpen = (window.innerHeight - viewportHeight) > 120;
+      const keyboardLikelyOpen = ((baselineViewportHeight - viewportHeight) > 120)
+        || (isMobileTextInputFocused() && viewportOffsetTop > 0);
       document.documentElement.classList.toggle('mobile-keyboard-open', keyboardLikelyOpen);
+
       if (keyboardLikelyOpen) {
-        if (window.scrollY !== 0) {
+        if (viewportHeight > 120) {
+          rootStyle.setProperty('--app-viewport-height', viewportHeight + 'px');
+        }
+        rootStyle.setProperty('--app-viewport-offset-top', viewportOffsetTop + 'px');
+        if (window.scrollY !== 0 || window.scrollX !== 0) {
           window.scrollTo(0, 0);
         }
         if (wasNearBottom && logsElement) {
@@ -7929,13 +8785,25 @@ catch (ignoredError) {
           });
         }
       }
+      else {
+        rootStyle.removeProperty('--app-viewport-height');
+        rootStyle.removeProperty('--app-viewport-offset-top');
+        if (window.scrollY !== 0 || window.scrollX !== 0) {
+          window.scrollTo(0, 0);
+        }
+      }
     }
 
     syncMobileViewportHeight();
     visualViewport.addEventListener('resize', syncMobileViewportHeight);
     visualViewport.addEventListener('scroll', syncMobileViewportHeight);
     window.addEventListener('resize', syncMobileViewportHeight);
-    window.addEventListener('orientationchange', syncMobileViewportHeight);
+    window.addEventListener('orientationchange', () => {
+      baselineViewportHeight = 0;
+      scheduleDelayedViewportSync();
+    });
+    document.addEventListener('focusin', scheduleDelayedViewportSync);
+    document.addEventListener('focusout', scheduleDelayedViewportSync);
   }
 
   async function init() {

@@ -2082,12 +2082,57 @@ impl Store {
         let Some(ref agent_id) = removed_id else {
             return Err(StoreError::NotFound("agent not found".to_string()));
         };
+        let actual_agent_name: String = connection
+            .query_row(
+                "SELECT name FROM agents WHERE id = ?1",
+                params![agent_id],
+                |row| row.get(0),
+            )
+            .map_err(|_| StoreError::NotFound("agent not found".to_string()))?;
+        let member_channels: Vec<(String, String)> = {
+            let mut statement = connection.prepare(
+                "SELECT c.id, c.name
+                 FROM channels c
+                 INNER JOIN channel_members cm ON cm.channel_id = c.id
+                 WHERE cm.agent_id = ?1
+                 ORDER BY c.name ASC",
+            )?;
+            let rows = statement.query_map(params![agent_id], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            })?;
+            let mut items = Vec::new();
+            for item in rows {
+                items.push(item?);
+            }
+            items
+        };
         let affected = connection.execute(
             "DELETE FROM agents WHERE id = ?1",
             params![agent_id],
         )?;
         if affected == 0 {
             return Err(StoreError::NotFound("agent not found".to_string()));
+        }
+        let leave_timestamp = Utc::now().to_rfc3339();
+        let leave_payload = format!("{} left", actual_agent_name);
+        for (channel_id, channel_name) in member_channels {
+            self.segments.append(
+                &channel_id,
+                StoredMessage {
+                    id: 0,
+                    sender: SYSTEM_SENDER.to_string(),
+                    sender_id: None,
+                    target: channel_name,
+                    target_id: Some(channel_id.clone()),
+                    payload: leave_payload.clone(),
+                    created_at: leave_timestamp.clone(),
+                    file_ids: Vec::new(),
+                    reply_to: None,
+                    call_targets: Vec::new(),
+                    call_all: false,
+                    no_reply: false,
+                },
+            )?;
         }
         let _ = connection.execute(
             "DELETE FROM settings WHERE key IN (?1, ?2)",
@@ -7622,6 +7667,32 @@ pub(crate) mod tests {
         assert!(history
             .iter()
             .any(|msg| msg.sender == SYSTEM_SENDER && msg.payload == "agent renamed old_worker -> new_worker"));
+    }
+
+    #[test]
+    fn test_delete_agent_records_left_system_message() {
+        let store = Store::open_memory().unwrap();
+        store.create_agent("departing_worker", "Dev").unwrap();
+        store.create_channel("#general", "General").unwrap();
+        store.assign_agent_channel("#general", "departing_worker").unwrap();
+        store.create_agent("observer", "QA").unwrap();
+        store.assign_agent_channel("#general", "observer").unwrap();
+
+        store.delete_agent("departing_worker").unwrap();
+
+        let history = store
+            .search_history(
+                "observer",
+                &HistoryQuery {
+                    channel: Some("#general".to_string()),
+                    limit: Some(20),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        assert!(history
+            .iter()
+            .any(|message| message.sender == SYSTEM_SENDER && message.payload == "departing_worker left"));
     }
 
     #[test]
