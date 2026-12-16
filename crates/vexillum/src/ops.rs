@@ -323,6 +323,7 @@ pub async fn run_self_update(
                 println!("Ensured CLI aliases: {}", created.join(", "));
             }
         }
+        println!("Reconnect active AI sessions to load the new MCP binary: Claude Code -> /mcp reconnect legion (or /mcp -> Reconnect); other clients -> reconnect/restart MCP.");
     }
     Ok(())
 }

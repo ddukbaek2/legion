@@ -315,6 +315,10 @@ try {
             Write-InstallerInfo ("Start server: `"$legionExecutable`" --bind `"$Bind`" --data-dir `"$DataDir`"")
         }
     }
+
+    if ($installClient) {
+        Write-InstallerInfo "Reconnect active AI sessions to load the new MCP binary: Claude Code -> /mcp reconnect legion (or /mcp -> Reconnect); other clients -> reconnect/restart MCP."
+    }
 }
 finally {
     if (Test-Path $tempDirectory) {

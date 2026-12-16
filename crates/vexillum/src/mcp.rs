@@ -480,6 +480,8 @@ async fn execute_tool_call(
 
 /// Local Stdio MCP server bridge (`vexillum mcp`) with Claude Code Channels wake push.
 pub async fn run_stdio_mcp(client_config: ClientConfig) -> Result<(), Box<dyn std::error::Error>> {
+    crate::connect::ensure_workspace_profile_for_current_dir(&client_config);
+
     let stdin = tokio::io::stdin();
     let mut reader = BufReader::new(stdin).lines();
 

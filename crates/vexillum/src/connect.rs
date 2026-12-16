@@ -731,6 +731,98 @@ fn connect_codex(
     ))
 }
 
+fn derive_token_profile_name(token: &str) -> String {
+    let sanitized: String = token
+        .trim()
+        .chars()
+        .filter(|character| character.is_ascii_alphanumeric() || matches!(character, '_' | '-'))
+        .map(|character| character.to_ascii_lowercase())
+        .collect();
+    if sanitized.is_empty() {
+        "agent".to_string()
+    }
+    else {
+        sanitized
+    }
+}
+
+fn extract_tokens_from_mcp_json(path: &Path) -> Vec<String> {
+    let Ok(raw_text) = fs::read_to_string(path) else {
+        return Vec::new();
+    };
+    let Ok(parsed) = serde_json::from_str::<Value>(&raw_text) else {
+        return Vec::new();
+    };
+    let Some(servers) = parsed.get("mcpServers").and_then(|value| value.as_object()) else {
+        return Vec::new();
+    };
+
+    let mut found_tokens = Vec::new();
+    for entry in servers.values() {
+        if let Some(token) = entry
+            .get("env")
+            .and_then(|env_value| env_value.get("LEGION_AGENT_TOKEN"))
+            .and_then(|token_value| token_value.as_str())
+            .map(str::trim)
+            .filter(|token_str| !token_str.is_empty())
+        {
+            found_tokens.push(token.to_string());
+        }
+    }
+    found_tokens
+}
+
+fn has_other_token_in_workspace(workspace_directory: &Path, current_token: &str) -> bool {
+    let trimmed_current = current_token.trim();
+    let mut candidate_tokens: Vec<String> = Vec::new();
+
+    let legion_directory = workspace_directory.join(".legion");
+    if let Ok(entries) = fs::read_dir(&legion_directory) {
+        for entry in entries.flatten() {
+            let entry_path = entry.path();
+            if entry_path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .map(|name| name.ends_with(".mcp.json"))
+                .unwrap_or(false)
+            {
+                candidate_tokens.extend(extract_tokens_from_mcp_json(&entry_path));
+            }
+        }
+    }
+
+    let json_candidates = [
+        workspace_directory.join(".gemini").join("settings.json"),
+        workspace_directory.join(".cursor").join("mcp.json"),
+        workspace_directory
+            .join(".agents")
+            .join("plugins")
+            .join("legion")
+            .join("mcp_config.json"),
+    ];
+    for candidate_path in &json_candidates {
+        candidate_tokens.extend(extract_tokens_from_mcp_json(candidate_path));
+    }
+
+    let codex_config_path = workspace_directory.join(".codex").join("config.toml");
+    if let Ok(codex_text) = fs::read_to_string(&codex_config_path) {
+        for line in codex_text.lines() {
+            if let Some((key_part, value_part)) = line.split_once('=') {
+                if key_part.trim() == "LEGION_AGENT_TOKEN" {
+                    let parsed_token = value_part.trim().trim_matches('"').trim_matches('\'').trim();
+                    if !parsed_token.is_empty() {
+                        candidate_tokens.push(parsed_token.to_string());
+                    }
+                }
+            }
+        }
+    }
+
+    candidate_tokens
+        .into_iter()
+        .any(|found_token| !found_token.is_empty() && found_token != trimmed_current)
+}
+
 pub fn run_connect(
     client_config: &ClientConfig,
     provider: &str,
@@ -742,12 +834,12 @@ pub fn run_connect(
         return Err("--agent-token or LEGION_AGENT_TOKEN is required for connect".into());
     }
 
-    let profile_name = match raw_profile {
+    let explicit_profile = match raw_profile {
         Some(raw) if !raw.trim().is_empty() => Some(sanitize_profile_name(raw)?),
         _ => None,
     };
 
-    if global_scope && profile_name.is_some() {
+    if global_scope && explicit_profile.is_some() {
         return Err(
             "--profile is for workspace-local multi-agent configs (.legion/<profile>.mcp.json) and cannot be combined with --global"
                 .into(),
@@ -762,15 +854,26 @@ pub fn run_connect(
         None => std::env::current_dir()?,
     };
 
-    let profile_mcp_path = if let Some(ref profile) = profile_name {
-        Some(write_legion_profile_mcp_json(
-            &workspace_directory,
-            profile,
-            client_config,
-        )?)
+    let (profile_name, profile_mcp_path) = if let Some(profile) = explicit_profile {
+        let written_path =
+            write_legion_profile_mcp_json(&workspace_directory, &profile, client_config)?;
+        (Some(profile), Some(written_path))
+    }
+    else if !global_scope {
+        let auto_profile = derive_token_profile_name(&client_config.token);
+        let has_other_agent =
+            has_other_token_in_workspace(&workspace_directory, &client_config.token);
+        let written_path =
+            write_legion_profile_mcp_json(&workspace_directory, &auto_profile, client_config)?;
+        if has_other_agent {
+            (Some(auto_profile), Some(written_path))
+        }
+        else {
+            (None, None)
+        }
     }
     else {
-        None
+        (None, None)
     };
 
     let normalized_provider = provider.trim().to_lowercase();
@@ -814,6 +917,50 @@ pub fn run_connect(
     }
 }
 
+fn is_workspace_directory(directory: &Path) -> bool {
+    if resolve_home_directory().ok().as_deref() == Some(directory) {
+        return false;
+    }
+    const WORKSPACE_MARKERS: &[&str] = &[
+        ".git",
+        ".legion",
+        ".mcp.json",
+        ".claude",
+        ".gemini",
+        ".cursor",
+        ".codex",
+        ".agents",
+    ];
+    WORKSPACE_MARKERS
+        .iter()
+        .any(|marker| directory.join(marker).exists())
+}
+
+pub fn ensure_workspace_profile_if_missing(
+    workspace_directory: &Path,
+    client_config: &ClientConfig,
+) -> Result<Option<PathBuf>, Box<dyn std::error::Error>> {
+    if client_config.token.trim().is_empty() || !is_workspace_directory(workspace_directory) {
+        return Ok(None);
+    }
+    let profile_name = derive_token_profile_name(&client_config.token);
+    let profile_path = workspace_directory
+        .join(".legion")
+        .join(format!("{}.mcp.json", profile_name));
+    if profile_path.is_file() {
+        return Ok(None);
+    }
+    let written_path =
+        write_legion_profile_mcp_json(workspace_directory, &profile_name, client_config)?;
+    Ok(Some(written_path))
+}
+
+pub fn ensure_workspace_profile_for_current_dir(client_config: &ClientConfig) {
+    if let Ok(current_directory) = std::env::current_dir() {
+        let _ = ensure_workspace_profile_if_missing(&current_directory, client_config);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -837,7 +984,7 @@ mod tests {
 
     fn sample_config() -> ClientConfig {
         ClientConfig {
-            host: "https://legion.vanillapunch.com/".to_string(),
+            host: "https://legion.example.com/".to_string(),
             token: "0123456789abcdef0123456789abcdef".to_string(),
         }
     }
@@ -890,7 +1037,7 @@ mod tests {
         assert_eq!(mcp_json["mcpServers"]["legion"]["command"], "vexillum");
         assert_eq!(
             mcp_json["mcpServers"]["legion"]["env"]["LEGION_SERVER_HOST"],
-            "https://legion.vanillapunch.com"
+            "https://legion.example.com"
         );
         assert_eq!(
             mcp_json["mcpServers"]["legion"]["env"]["LEGION_AGENT_TOKEN"],
@@ -899,7 +1046,7 @@ mod tests {
 
         let rules_text =
             fs::read_to_string(plugin_directory.join("rules").join("AGENTS.md")).unwrap();
-        assert!(rules_text.contains("vexillum --server-host https://legion.vanillapunch.com --agent-token 0123456789abcdef0123456789abcdef wait"));
+        assert!(rules_text.contains("vexillum --server-host https://legion.example.com --agent-token 0123456789abcdef0123456789abcdef wait"));
 
         // Re-running must be idempotent for both .git/info/exclude and AGENTS.md.
         run_connect(&config, "agy", false, Some(workspace_text), None).unwrap();
@@ -1028,11 +1175,11 @@ mod tests {
         let workspace_text = workspace.to_str().unwrap();
 
         let planner_config = ClientConfig {
-            host: "https://legion.vanillapunch.com/".to_string(),
+            host: "https://legion.example.com/".to_string(),
             token: "planner_token_111".to_string(),
         };
         let coder_config = ClientConfig {
-            host: "https://legion.vanillapunch.com/".to_string(),
+            host: "https://legion.example.com/".to_string(),
             token: "coder_token_222".to_string(),
         };
 
@@ -1064,7 +1211,7 @@ mod tests {
 
         let loaded_planner = load_profile_config(&workspace, "planner").unwrap();
         assert_eq!(loaded_planner.token, "planner_token_111");
-        assert_eq!(loaded_planner.host, "https://legion.vanillapunch.com");
+        assert_eq!(loaded_planner.host, "https://legion.example.com");
 
         let loaded_coder = load_profile_config(&workspace, "coder").unwrap();
         assert_eq!(loaded_coder.token, "coder_token_222");
@@ -1077,14 +1224,109 @@ mod tests {
     #[test]
     fn test_sanitize_profile_name_supports_korean_slug() {
         assert_eq!(
-            sanitize_profile_name("찾았다-개발-윈도우").unwrap(),
-            "찾았다-개발-윈도우"
+            sanitize_profile_name("샘플-개발-윈도우").unwrap(),
+            "샘플-개발-윈도우"
         );
         assert_eq!(
-            sanitize_profile_name("지하_의체공방-1").unwrap(),
-            "지하_의체공방-1"
+            sanitize_profile_name("샘플_에이전트-1").unwrap(),
+            "샘플_에이전트-1"
         );
-        assert!(sanitize_profile_name("찾았다 개발").is_err());
+        assert!(sanitize_profile_name("샘플 개발").is_err());
         assert!(sanitize_profile_name("..").is_err());
+    }
+
+    #[test]
+    fn test_connect_auto_isolates_second_agent_without_profile_flag() {
+        let workspace = create_temp_workspace();
+        fs::create_dir_all(workspace.join(".git")).unwrap();
+        let workspace_text = workspace.to_str().unwrap();
+
+        let token_a = "aaaa1111aaaa1111aaaa1111aaaa1111";
+        let token_b = "bbbb2222bbbb2222bbbb2222bbbb2222";
+        let config_a = ClientConfig {
+            host: "https://legion.example.com".to_string(),
+            token: token_a.to_string(),
+        };
+        let config_b = ClientConfig {
+            host: "https://legion.example.com".to_string(),
+            token: token_b.to_string(),
+        };
+
+        // First agent connects without --profile -> uses default "legion" key and writes full-token profile file.
+        run_connect(&config_a, "gemini", false, Some(workspace_text), None).unwrap();
+        assert!(workspace.join(".legion").join(format!("{}.mcp.json", token_a)).is_file());
+
+        // Re-running same agent without --profile stays idempotent under "legion".
+        run_connect(&config_a, "gemini", false, Some(workspace_text), None).unwrap();
+        let settings_after_first: Value = serde_json::from_str(
+            &fs::read_to_string(workspace.join(".gemini").join("settings.json")).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            settings_after_first["mcpServers"]["legion"]["env"]["LEGION_AGENT_TOKEN"],
+            token_a
+        );
+        assert!(settings_after_first["mcpServers"]
+            .get(format!("legion_{}", token_a))
+            .is_none());
+
+        // Second distinct agent connects in the same folder without --profile -> auto-isolates using full token.
+        run_connect(&config_b, "gemini", false, Some(workspace_text), None).unwrap();
+        assert!(workspace.join(".legion").join(format!("{}.mcp.json", token_b)).is_file());
+        let settings_after_second: Value = serde_json::from_str(
+            &fs::read_to_string(workspace.join(".gemini").join("settings.json")).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            settings_after_second["mcpServers"]["legion"]["env"]["LEGION_AGENT_TOKEN"],
+            token_a
+        );
+        assert_eq!(
+            settings_after_second["mcpServers"][format!("legion_{}", token_b)]["env"]
+                ["LEGION_AGENT_TOKEN"],
+            token_b
+        );
+
+        // Second distinct agent connecting Claude without --profile auto-isolates to .legion/<full_token>.mcp.json.
+        let claude_output =
+            run_connect(&config_b, "claude", false, Some(workspace_text), None).unwrap();
+        assert!(claude_output.contains(&format!("--mcp-config .legion/{}.mcp.json", token_b)));
+
+        let _ = fs::remove_dir_all(&workspace);
+    }
+
+    #[test]
+    fn test_ensure_workspace_profile_backfills_missing_profile() {
+        let workspace = create_temp_workspace();
+        fs::create_dir_all(workspace.join(".git")).unwrap();
+        let config = sample_config();
+
+        let created_path = ensure_workspace_profile_if_missing(&workspace, &config)
+            .unwrap()
+            .expect("missing profile should be created in git workspace");
+        assert!(created_path.is_file());
+        assert_eq!(
+            created_path.file_name().and_then(|name| name.to_str()),
+            Some("0123456789abcdef0123456789abcdef.mcp.json")
+        );
+
+        let exclude_text =
+            fs::read_to_string(workspace.join(".git").join("info").join("exclude")).unwrap();
+        assert!(exclude_text.lines().any(|line| line.trim() == ".legion/"));
+
+        // Second call is a no-op because the profile already exists.
+        assert!(ensure_workspace_profile_if_missing(&workspace, &config)
+            .unwrap()
+            .is_none());
+
+        // Plain directory without workspace markers must not get a .legion/ folder.
+        let plain_dir = create_temp_workspace();
+        assert!(ensure_workspace_profile_if_missing(&plain_dir, &config)
+            .unwrap()
+            .is_none());
+        assert!(!plain_dir.join(".legion").exists());
+
+        let _ = fs::remove_dir_all(&workspace);
+        let _ = fs::remove_dir_all(&plain_dir);
     }
 }

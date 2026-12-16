@@ -413,7 +413,7 @@ impl Store {
     fn is_supported_gen7_schema_version(version: &str) -> bool {
         matches!(
             version.trim(),
-            "0.3.6" | "0.3.7" | CURRENT_SCHEMA_VERSION
+            "0.3.6" | "0.3.7" | "0.3.8" | CURRENT_SCHEMA_VERSION
         )
     }
 
@@ -7748,26 +7748,26 @@ pub(crate) mod tests {
     fn test_v036_inline_message_directives_parser_and_send() {
         let store = Store::open_memory().unwrap();
         let ws_id = store.default_workspace_id().unwrap();
-        store.create_agent("게임기획자 미선쨩", "Design").unwrap();
+        store.create_agent("기획자 에이전트", "Design").unwrap();
         store.create_agent("개발자", "Dev").unwrap();
         store.create_channel("#room", "Work").unwrap();
-        store.assign_agent_channel("#room", "게임기획자 미선쨩").unwrap();
+        store.assign_agent_channel("#room", "기획자 에이전트").unwrap();
         store.assign_agent_channel("#room", "개발자").unwrap();
 
         let base = store.insert_message("human", "#room", "원글입니다").unwrap();
 
         // Parser ignores email-like @all.com and matches Korean multi-word member names cleanly.
-        let members = vec!["게임기획자 미선쨩".to_string(), "개발자".to_string()];
+        let members = vec!["기획자 에이전트".to_string(), "개발자".to_string()];
         let (cleaned, parsed) = parse_inline_message_directives(
-            &format!(">#{} @게임기획자 미선쨩 mail@all.com 확인 부탁 [no-reply]", base.id),
+            &format!(">#{} @기획자 에이전트 mail@all.com 확인 부탁 [no-reply]", base.id),
             &members,
             &MessageSendOptions::default(),
         );
         assert_eq!(parsed.reply_to, Some(base.id));
         assert!(parsed.no_reply);
         assert!(!parsed.call_all);
-        assert_eq!(parsed.call_targets, vec!["게임기획자 미선쨩".to_string()]);
-        assert_eq!(cleaned, "@게임기획자 미선쨩 mail@all.com 확인 부탁");
+        assert_eq!(parsed.call_targets, vec!["기획자 에이전트".to_string()]);
+        assert_eq!(cleaned, "@기획자 에이전트 mail@all.com 확인 부탁");
 
         // Send using inline syntax even with empty target (auto-routed via >#<id>) and @전체.
         let sent = store

@@ -493,3 +493,7 @@ else
     log_info "Start server: ${BIN_DIR}/legion --bind ${BIND_ADDR} --data-dir ${DATA_DIR}"
   fi
 fi
+
+if [ "${INSTALL_CLIENT}" -eq 1 ]; then
+  log_info "Reconnect active AI sessions to load the new MCP binary: Claude Code -> /mcp reconnect legion (or /mcp -> Reconnect); other clients -> reconnect/restart MCP."
+fi

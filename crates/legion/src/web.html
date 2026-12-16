@@ -68,7 +68,7 @@ catch (ignoredError) {
     --sidebar-channels: light-dark(#f5f3ef, #141316);
     --card: light-dark(#ffffff, #221f25);
     --card-hover: light-dark(rgba(20, 18, 20, 0.055), rgba(255, 255, 255, 0.06));
-    --card-selected: light-dark(#ffffff, #28242c);
+    --card-selected: light-dark(#ffffff, #2e2934);
     --elevated: light-dark(#ffffff, #242128);
     --elevated-hover: light-dark(#f2efea, #2f2b34);
     --input-bg: light-dark(#f2f0ec, #1b191e);
@@ -90,7 +90,7 @@ catch (ignoredError) {
     --accent-border: light-dark(rgba(194, 139, 28, 0.45), rgba(226, 180, 72, 0.48));
     --focus-ring: light-dark(#4e4a52, #a8a3ad);
     --focus-ring-soft: light-dark(rgba(78, 74, 82, 0.15), rgba(168, 163, 173, 0.2));
-    --selected-bg: light-dark(#ffffff, #28242c);
+    --selected-bg: light-dark(#ffffff, #2e2934);
     --on-selected: light-dark(#111012, #ffffff);
     --drag-bg: light-dark(#d1fae5, rgba(74, 222, 128, 0.18));
     --hover-bg: light-dark(rgba(20, 18, 20, 0.055), rgba(255, 255, 255, 0.06));
@@ -150,7 +150,7 @@ catch (ignoredError) {
     --sidebar-channels: light-dark(#f5f3ef, #141316);
     --card: light-dark(#ffffff, #221f25);
     --card-hover: light-dark(rgba(20, 18, 20, 0.055), rgba(255, 255, 255, 0.06));
-    --card-selected: light-dark(#ffffff, #28242c);
+    --card-selected: light-dark(#ffffff, #2e2934);
     --elevated: light-dark(#ffffff, #242128);
     --elevated-hover: light-dark(#f2efea, #2f2b34);
     --input-bg: light-dark(#f2f0ec, #1b191e);
@@ -172,7 +172,7 @@ catch (ignoredError) {
     --accent-border: light-dark(rgba(194, 139, 28, 0.45), rgba(226, 180, 72, 0.48));
     --focus-ring: light-dark(#4e4a52, #a8a3ad);
     --focus-ring-soft: light-dark(rgba(78, 74, 82, 0.15), rgba(168, 163, 173, 0.2));
-    --selected-bg: light-dark(#ffffff, #28242c);
+    --selected-bg: light-dark(#ffffff, #2e2934);
     --on-selected: light-dark(#111012, #ffffff);
     --hover-bg: light-dark(rgba(20, 18, 20, 0.055), rgba(255, 255, 255, 0.06));
     --icon-color: light-dark(#565159, #b8b2bd);
@@ -190,7 +190,7 @@ catch (ignoredError) {
     --sidebar-channels: light-dark(#f2f4f9, #12151d);
     --card: light-dark(#ffffff, #1d212c);
     --card-hover: light-dark(rgba(15, 23, 42, 0.055), rgba(255, 255, 255, 0.06));
-    --card-selected: light-dark(#ffffff, #232838);
+    --card-selected: light-dark(#ffffff, #293044);
     --elevated: light-dark(#ffffff, #222634);
     --elevated-hover: light-dark(#eef1f7, #2c3142);
     --input-bg: light-dark(#f0f2f7, #191d27);
@@ -212,7 +212,7 @@ catch (ignoredError) {
     --accent-border: light-dark(rgba(37, 99, 235, 0.42), rgba(96, 165, 250, 0.48));
     --focus-ring: light-dark(#475569, #94a3b8);
     --focus-ring-soft: light-dark(rgba(71, 85, 105, 0.15), rgba(148, 163, 184, 0.2));
-    --selected-bg: light-dark(#ffffff, #232838);
+    --selected-bg: light-dark(#ffffff, #293044);
     --on-selected: light-dark(#0f172a, #ffffff);
     --hover-bg: light-dark(rgba(15, 23, 42, 0.055), rgba(255, 255, 255, 0.06));
     --icon-color: light-dark(#475269, #adb5c7);
@@ -230,7 +230,7 @@ catch (ignoredError) {
     --sidebar-channels: light-dark(#eff5f1, #111714);
     --card: light-dark(#ffffff, #1a2420);
     --card-hover: light-dark(rgba(11, 28, 21, 0.055), rgba(255, 255, 255, 0.06));
-    --card-selected: light-dark(#ffffff, #1f2e28);
+    --card-selected: light-dark(#ffffff, #24362f);
     --elevated: light-dark(#ffffff, #1e2a25);
     --elevated-hover: light-dark(#ebf3ee, #283831);
     --input-bg: light-dark(#eef4f0, #16201c);
@@ -252,7 +252,7 @@ catch (ignoredError) {
     --accent-border: light-dark(rgba(4, 120, 87, 0.42), rgba(45, 212, 191, 0.45));
     --focus-ring: light-dark(#3f5c50, #88a89a);
     --focus-ring-soft: light-dark(rgba(63, 92, 80, 0.15), rgba(136, 168, 154, 0.2));
-    --selected-bg: light-dark(#ffffff, #1f2e28);
+    --selected-bg: light-dark(#ffffff, #24362f);
     --on-selected: light-dark(#0a1913, #ffffff);
     --hover-bg: light-dark(rgba(11, 28, 21, 0.055), rgba(255, 255, 255, 0.06));
     --icon-color: light-dark(#3b574b, #9eb8ad);
@@ -447,61 +447,78 @@ catch (ignoredError) {
   .toast { position: fixed; top: 56px; right: 16px; z-index: 60; background: var(--elevated); border: 1px solid var(--accent-border); color: var(--info-text); padding: 8px 14px; border-radius: var(--radius-sm); font-size: 0.92em; font-weight: 500; box-shadow: var(--shadow-modal); }
 
   main.workspace { flex: 1; display: flex; min-height: 0; overflow: hidden; }
-  .workspace-rail { width: 58px; flex-shrink: 0; background: var(--statusbar); border-right: 1px solid var(--border); display: flex; flex-direction: column; align-items: center; padding: 10px 6px; gap: 8px; overflow-y: auto; scrollbar-width: none; }
-  .workspace-rail-list { display: flex; flex-direction: column; align-items: center; gap: 8px; width: 100%; }
-  .workspace-rail-item { width: 40px; height: 40px; min-block-size: 40px; padding: 0; border-radius: 11px; border: 2px solid transparent; background: var(--card); color: var(--text-strong); display: flex; align-items: center; justify-content: center; overflow: hidden; font-weight: 700; font-size: 0.96em; position: relative; transition: border-radius 0.14s ease, border-color 0.14s ease, box-shadow 0.14s ease; }
-  .workspace-rail-item:hover { filter: none; background: var(--elevated-hover); border-color: var(--border-strong); }
-  .workspace-rail-item.active { border-color: var(--accent-secondary); border-radius: 13px; box-shadow: 0 0 0 2px var(--accent-soft); }
-  .workspace-rail-item img { width: 100%; height: 100%; object-fit: cover; display: block; }
-  .workspace-rail-add { width: 38px; height: 38px; min-block-size: 38px; padding: 0; border-radius: 11px; border: 1px dashed var(--border-strong); background: transparent; color: var(--muted); display: flex; align-items: center; justify-content: center; }
-  .workspace-rail-add:hover { background: var(--hover-bg); color: var(--text-strong); filter: none; }
-  .workspace-rail-spacer { margin-top: auto; display: flex; flex-direction: column; align-items: center; gap: 6px; padding-top: 8px; }
+  .dock-root { flex: 1; display: flex; min-width: 0; min-height: 0; overflow: hidden; position: relative; }
+  .dock-split { display: flex; min-width: 0; min-height: 0; overflow: hidden; }
+  .dock-split-row { flex-direction: row; }
+  .dock-split-col { flex-direction: column; }
+  .dock-leaf { display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; position: relative; }
+  .dock-leaf > .pane,
+  .dock-leaf > .feed { flex: 1 1 0; width: 100% !important; max-width: none !important; min-width: 0 !important; min-height: 0 !important; border: none; }
+  .dock-splitter { flex-shrink: 0; background: var(--border); position: relative; touch-action: none; z-index: 4; }
+  .dock-splitter-row { width: 1px; cursor: col-resize; }
+  .dock-splitter-row::after { content: ''; position: absolute; inset: 0 -4px; cursor: col-resize; }
+  .dock-splitter-col { height: 1px; cursor: row-resize; }
+  .dock-splitter-col::after { content: ''; position: absolute; inset: -4px 0; cursor: row-resize; }
+  .dock-splitter:hover,
+  .dock-splitter.dragging { background: var(--accent); }
+  .dock-splitter-row:hover,
+  .dock-splitter-row.dragging { width: 2px; }
+  .dock-splitter-col:hover,
+  .dock-splitter-col.dragging { height: 2px; }
+  .dock-splitter.dock-splitter-locked { cursor: default; pointer-events: none; }
+  .dock-splitter.dock-splitter-locked::after { display: none; }
+  #dockDropOverlay {
+    position: fixed;
+    pointer-events: none;
+    z-index: 950;
+    background: var(--accent-soft);
+    border: 2px solid var(--accent);
+    border-radius: var(--radius-md);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    transition: left 60ms ease, top 60ms ease, width 60ms ease, height 60ms ease;
+  }
+  #dockDropOverlay .dock-drop-badge {
+    background: var(--accent);
+    color: var(--on-accent);
+    padding: 4px 10px;
+    border-radius: var(--radius-pill);
+    font-size: 0.82em;
+    font-weight: 600;
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.25);
+  }
+  .pane-workspaces { background: var(--statusbar); }
 
   .mobile-workspace-bar { display: none; }
   .mobile-ws-chip { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: var(--radius-pill); border: 1px solid var(--border); background: var(--card); color: var(--text); font-size: 0.88em; white-space: nowrap; flex-shrink: 0; min-block-size: 30px; font-weight: 500; }
   .mobile-ws-chip.active { border-color: var(--accent-secondary); background: var(--card-selected); color: var(--on-selected); font-weight: 600; }
 
-  .dock-zone { display: flex; flex-direction: column; min-height: 0; min-width: 190px; max-width: 46vw; flex-shrink: 0; overflow: hidden; background: var(--sidebar-channels); position: relative; }
-  .dock-zone.empty { display: none !important; }
-  .dock-zone.dock-drop-active { outline: 2px dashed var(--accent); outline-offset: -3px; background: var(--accent-soft); }
-  .dock-zone-left { width: 268px; }
-  .dock-zone-middle, .dock-zone-right { width: 248px; background: var(--sidebar-agents); }
-  .dock-zone.has-collapsed-only { width: 40px !important; min-width: 40px !important; }
-  .dock-slot { flex: 1; display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
-  .workspace-profile-header { display: flex; align-items: center; gap: 9px; padding: 10px 12px; border-bottom: 1px solid var(--border); background: var(--statusbar); flex-shrink: 0; cursor: pointer; }
-  .workspace-profile-header:hover { background: var(--hover-bg); }
-  .workspace-profile-meta { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
-  .workspace-profile-name { font-weight: 700; font-size: 0.98em; color: var(--text-strong); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .workspace-profile-desc { font-size: 0.82em; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-
   .pane { display: flex; flex-direction: column; overflow: hidden; min-height: 0; flex-shrink: 0; }
-  .dock-slot .pane { width: 100% !important; max-width: none !important; min-width: 0 !important; flex: 1 1 0; border-bottom: 1px solid var(--border); }
-  .dock-slot .pane:last-child { border-bottom: none; }
   .pane-agents { background: var(--sidebar-agents); }
   .pane-channels { background: var(--sidebar-channels); }
-  .pane.dock-dragging { opacity: 0.55; }
-  .pane-header[draggable="true"] { cursor: grab; }
-  .pane-header[draggable="true"]:active { cursor: grabbing; }
-  .pane.collapsed { width: 100% !important; min-width: 0 !important; flex: 0 0 auto !important; padding: 6px 8px; align-items: center; justify-content: flex-start; gap: 8px; }
+  .pane.dock-dragging,
+  .feed.dock-dragging { opacity: 0.55; }
+  .pane-header[draggable="true"],
+  .feed-header[draggable="true"] { cursor: grab; }
+  .pane-header[draggable="true"]:active,
+  .feed-header[draggable="true"]:active { cursor: grabbing; }
+  .pane-drag-grip { color: var(--muted); font-size: 0.9em; letter-spacing: -1px; user-select: none; cursor: grab; opacity: 0.72; }
+  .pane-title-label { font-weight: 600; font-size: 0.9em; color: var(--text-strong); cursor: grab; user-select: none; }
+  .pane.collapsed { width: 100% !important; min-width: 0 !important; flex: 1 1 0; padding: 6px 8px; align-items: center; justify-content: flex-start; gap: 8px; }
   .pane.collapsed > :not(.pane-collapsed-bar) { display: none !important; }
-  .pane-collapsed-bar { display: none; flex-direction: row; align-items: center; gap: 8px; width: 100%; }
+  .pane-collapsed-bar { display: none; flex-direction: row; align-items: center; gap: 8px; width: 100%; cursor: pointer; }
   .pane.collapsed .pane-collapsed-bar { display: flex; }
   .pane-collapsed-label { font-size: 0.86em; font-weight: 500; letter-spacing: 0.2px; color: var(--muted); }
-
-  .pane-resizer { width: 1px; flex-shrink: 0; background: var(--border); position: relative; touch-action: none; }
-  .pane-resizer::after { content: ''; position: absolute; inset: 0 -3px; cursor: col-resize; z-index: 5; }
-  .pane-resizer:hover, .pane-resizer.dragging { background: var(--accent); width: 2px; }
+  .pane.collapsed.dock-bar-vertical { flex-direction: column; align-items: center; padding: 8px 4px; }
+  .pane.collapsed.dock-bar-vertical .pane-collapsed-bar { flex-direction: column; align-items: center; gap: 10px; }
+  .pane.collapsed.dock-bar-vertical .pane-collapsed-label { writing-mode: vertical-rl; text-orientation: mixed; }
   .pane-header { min-block-size: 44px; padding: 6px 12px; display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-shrink: 0; }
   .pane-header-left { display: flex; align-items: center; gap: 6px; min-width: 0; }
-  .pane-section-toggle { background: transparent; border: none; color: var(--muted); padding: 2px 6px; border-radius: var(--radius-xs); font-size: 0.86em; font-weight: 500; letter-spacing: 0.2px; display: inline-flex; align-items: center; gap: 4px; min-block-size: 24px; }
-  .pane-section-toggle:hover { background: var(--hover-bg); color: var(--text-strong); filter: none; }
-  .pane-section-toggle .ico-sm { transition: transform 0.15s ease; }
-  .pane-section-toggle[aria-expanded="false"] .ico-sm { transform: rotate(-90deg); }
   .pane-count { font-size: 0.82em; color: var(--muted); font-weight: 500; background: var(--badge-bg); padding: 1px 6px; border-radius: var(--radius-pill); }
   .pane-header-actions { display: flex; align-items: center; gap: 3px; }
   .pane-pinned { padding: 2px var(--pane-pad) 8px; margin-bottom: 4px; border-bottom: 1px solid var(--border); flex-shrink: 0; display: flex; flex-direction: column; gap: 4px; }
   .pane-list { flex: 1; overflow-y: auto; padding: 2px var(--pane-pad) 12px; display: flex; flex-direction: column; gap: var(--card-gap); }
-  .pane-list.collapsed-list { display: none; }
 
   .add-popover-form { margin: 0 var(--pane-pad) 8px; padding: 10px; border-radius: var(--radius-md); background: var(--panel); border: 1px solid var(--border-strong); display: flex; flex-direction: column; gap: 7px; box-shadow: var(--shadow-card); }
   .add-popover-form input { padding: 6px 10px; font-size: 0.94em; }
@@ -522,7 +539,7 @@ catch (ignoredError) {
     transition: background-color 0.12s ease, border-color 0.12s ease, opacity 0.12s ease;
   }
   .card:hover { background: var(--card-hover); border-color: transparent; }
-  .card.selected { background: var(--card-selected); border-color: var(--border); color: var(--on-selected); box-shadow: var(--shadow-card); }
+  .card.selected { background: var(--card-selected); border-color: var(--border-strong); color: var(--on-selected); box-shadow: var(--shadow-card); }
   .card.selected:hover { background: var(--card-selected); }
   .card.selected::before { content: ''; position: absolute; left: 0; top: 6px; bottom: 6px; width: 3px; border-radius: 2px; background: linear-gradient(180deg, var(--accent), var(--accent-secondary)); }
   .card.has-custom-color { background: color-mix(in oklab, var(--item-color) 10%, transparent); }
@@ -600,7 +617,7 @@ catch (ignoredError) {
   .feed-tabs { display: inline-flex; border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 2px; gap: 2px; background: var(--input-bg); }
   .tab-btn { min-block-size: 28px; background: transparent; border: none; border-radius: var(--radius-xs); color: var(--muted); padding: 4px 12px; font-size: 0.9em; font-weight: 500; }
   .tab-btn:hover { background: var(--hover-bg); color: var(--text-strong); filter: none; }
-  .tab-btn.active { background: var(--panel); color: var(--text-strong); box-shadow: var(--shadow-card); }
+  .tab-btn.active { background: var(--card-selected); color: var(--on-selected); box-shadow: var(--shadow-card), inset 0 0 0 1px var(--border-strong); font-weight: 600; }
 
   .export-wrap { position: relative; }
   .export-menu {
@@ -624,7 +641,7 @@ catch (ignoredError) {
   .msg-group.from-user .msg-sender { color: var(--sender-user); }
   .msg-target-tag { font-size: 0.85em; color: var(--muted); background: var(--badge-bg); padding: 1px 6px; border-radius: var(--radius-pill); }
   .msg-time { font-size: 0.85em; color: var(--muted); opacity: 0.82; white-space: nowrap; }
-  .msg-menu-group { position: absolute; top: 0; right: 2px; z-index: 3; display: inline-flex; align-items: center; gap: 2px; padding: 1px 4px; border-radius: var(--radius-xs); background: var(--elevated); border: 1px solid var(--border); box-shadow: var(--shadow-card); opacity: 0; transition: opacity 0.12s ease; }
+  .msg-menu-group { position: absolute; top: 50%; transform: translateY(-50%); right: 2px; z-index: 3; display: inline-flex; align-items: center; gap: 2px; padding: 1px 4px; border-radius: var(--radius-xs); background: var(--elevated); border: 1px solid var(--border); box-shadow: var(--shadow-card); opacity: 0; transition: opacity 0.12s ease; }
   .msg-item:hover .msg-menu-group, .msg-item:focus-within .msg-menu-group { opacity: 1; }
 
   .msg-item { display: flex; flex-direction: column; gap: 4px; position: relative; padding: 2px 0; }
@@ -673,7 +690,19 @@ catch (ignoredError) {
   .pending-thumb-size { font-size: 0.84em; color: var(--muted); }
   .pending-pill button { background: transparent; border: none; color: var(--icon-color); padding: 2px; min-block-size: 20px; min-inline-size: 20px; flex-shrink: 0; }
   .composer-reply-bar { padding: 6px 24px; border-top: 1px solid var(--border); background: var(--panel); display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 0.92em; color: var(--muted); }
-  .composer-opt-btn { min-block-size: 26px; padding: 3px 9px; font-size: 0.84em; border-radius: var(--radius-sm); border: 1px solid var(--border-strong); background: var(--input-bg); color: var(--muted); white-space: nowrap; }
+  .composer-opt-btn {
+    height: 32px;
+    min-block-size: 32px;
+    padding: 0 10px;
+    font-size: 0.84em;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--border-strong);
+    background: var(--input-bg);
+    color: var(--muted);
+    white-space: nowrap;
+    display: inline-flex;
+    align-items: center;
+  }
   .composer-opt-btn:hover:not(:disabled) { background: var(--hover-bg); color: var(--text-strong); filter: none; }
   .composer-opt-btn.active { background: var(--selected-bg); border-color: var(--accent); color: var(--on-selected); }
 
@@ -682,13 +711,14 @@ catch (ignoredError) {
   .mention-item { width: 100%; justify-content: flex-start; text-align: left; gap: 8px; padding: 6px 10px; min-block-size: 30px; border-radius: var(--radius-xs); border: none; background: transparent; color: var(--text); font-size: 0.92em; font-weight: 500; }
   .mention-item:hover, .mention-item.active { background: var(--hover-bg); color: var(--text-strong); filter: none; }
   .mention-item-sub { margin-left: auto; font-size: 0.84em; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 45%; }
-  .composer-box { display: flex; align-items: flex-end; gap: 6px; border: 1px solid var(--border-strong); border-radius: var(--radius-lg); background: var(--panel); padding: 6px 8px 6px 10px; box-shadow: var(--shadow-card); }
+  .composer-box { display: flex; flex-direction: column; gap: 6px; border: 1px solid var(--border-strong); border-radius: var(--radius-lg); background: var(--panel); padding: 8px 10px; box-shadow: var(--shadow-card); }
   .composer-box:focus-within { border-color: var(--focus-ring); box-shadow: 0 0 0 2px var(--focus-ring-soft); }
-  .composer-box textarea[name="payload"] { flex: 1; min-width: 0; min-height: 36px; max-height: 160px; field-sizing: content; border: none; box-shadow: none; background: transparent; resize: none; padding: 6px 4px; font-size: var(--log-font-size); line-height: 1.45; overflow-y: auto; }
+  .composer-box textarea[name="payload"] { width: 100%; min-width: 0; min-height: 36px; max-height: 160px; field-sizing: content; border: none; box-shadow: none; background: transparent; resize: none; padding: 2px 4px; font-size: var(--log-font-size); line-height: 1.45; overflow-y: auto; }
   .composer-box textarea[name="payload"]:focus-visible { outline: none; box-shadow: none; }
-  .composer-actions { display: flex; align-items: center; gap: 4px; flex-shrink: 0; }
-  .composer-inline-tool { min-block-size: 28px; min-inline-size: 28px; padding: 0 6px; border-radius: var(--radius-sm); background: transparent; border: 1px solid transparent; color: var(--icon-color); font-weight: 600; font-size: 0.92em; }
-  .composer-inline-tool:hover { background: var(--hover-bg); color: var(--text-strong); filter: none; }
+  .composer-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .composer-tools-left { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+  .composer-toolbar .icon-btn { width: 32px; height: 32px; min-block-size: 32px; min-inline-size: 32px; padding: 0; display: inline-flex; align-items: center; justify-content: center; border-radius: var(--radius-sm); }
+  .composer-actions { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
 
   .appearance-preview-box { border: 1px solid var(--border-strong); border-radius: var(--radius-md); background: var(--bg); padding: 12px 14px; display: flex; flex-direction: column; gap: 5px; }
   .agent-fields-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
@@ -709,7 +739,7 @@ catch (ignoredError) {
   .settings-back-btn { border: 1px solid var(--border); color: var(--text); margin-bottom: 8px; }
   .settings-nav-btn { border: 1px solid transparent; color: var(--muted); }
   .settings-nav-btn:hover, .settings-back-btn:hover { background: var(--hover-bg); color: var(--text-strong); filter: none; }
-  .settings-nav-btn.active { background: var(--card-selected); color: var(--on-selected); box-shadow: inset 3px 0 0 0 var(--accent-secondary); }
+  .settings-nav-btn.active { background: light-dark(rgba(24, 20, 24, 0.06), var(--card-selected)); color: var(--on-selected); box-shadow: inset 3px 0 0 0 var(--accent-secondary); font-weight: 600; }
   .settings-content { flex: 1; overflow-y: auto; padding: 24px 28px; }
   .settings-section { max-width: 720px; display: flex; flex-direction: column; gap: 16px; }
   .settings-section h2 { font-size: 1.3em; font-weight: 700; color: var(--text-strong); margin: 0; padding-bottom: 10px; border-bottom: 1px solid var(--border); text-wrap: balance; }
@@ -723,7 +753,7 @@ catch (ignoredError) {
   .segment-group { display: flex; flex-wrap: wrap; border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 2px; gap: 2px; overflow: hidden; background: var(--input-bg); }
   .segment-btn { flex: 1; min-width: 68px; background: transparent; border: none; border-radius: var(--radius-xs); color: var(--muted); padding: 6px 10px; font-size: 0.92em; font-weight: 500; }
   .segment-btn:hover:not(:disabled) { background: var(--hover-bg); color: var(--text-strong); filter: none; }
-  .segment-btn.active { background: var(--panel); color: var(--text-strong); box-shadow: var(--shadow-card); }
+  .segment-btn.active { background: var(--card-selected); color: var(--on-selected); box-shadow: var(--shadow-card), inset 0 0 0 1px var(--border-strong); font-weight: 600; }
   .slider-row { display: flex; align-items: center; gap: 12px; }
   .slider-row input[type="range"] { flex: 1; }
   .slider-value-pill { min-width: 48px; text-align: center; }
@@ -840,20 +870,21 @@ catch (ignoredError) {
     .header-right { flex: 1 1 auto; min-width: 0; justify-content: flex-end; gap: 6px; }
     .filter-box { flex: 1 1 80px; width: auto; min-width: 72px; padding: 5px 9px; }
     .user-pill { padding: 3px 8px; flex-shrink: 0; }
-    #optionsBadgeBtn { display: none !important; }
     .status-bar { display: none; }
-    .workspace-rail { display: none !important; }
     .mobile-workspace-bar { display: flex; align-items: center; gap: 6px; padding: 6px 10px; border-bottom: 1px solid var(--border); background: var(--statusbar); overflow-x: auto; scrollbar-width: none; flex-shrink: 0; }
-    .workspace-profile-header { display: none; }
-    .pane-resizer { display: none !important; }
-    .dock-zone { width: 100% !important; max-width: none !important; min-width: 0 !important; flex: 1; background: var(--bg); }
+    .dock-root { display: flex; flex: 1; min-width: 0; min-height: 0; }
+    .dock-split,
+    .dock-leaf { display: contents !important; }
+    .dock-splitter,
+    #dockDropOverlay,
+    .pane-workspaces { display: none !important; }
     .pane.collapsed { width: 100% !important; min-width: 0 !important; padding: 0; flex: 1 1 0 !important; }
     .pane.collapsed > :not(.pane-collapsed-bar) { display: flex !important; }
     .pane-collapsed-bar { display: none !important; }
     #collapseAgentsPaneBtn, #collapseChannelsPaneBtn { display: none; }
     .pane-agents, .pane-channels { width: 100% !important; max-width: none !important; border: none !important; flex: 1; }
     .feed { width: 100%; flex: 1; }
-    .msg-menu-group { position: static; align-self: flex-end; background: transparent; border: none; box-shadow: none; padding: 0; margin-top: 2px; opacity: 0.78; }
+    .msg-menu-group { position: static; transform: none; align-self: flex-end; background: transparent; border: none; box-shadow: none; padding: 0; margin-top: 2px; opacity: 0.78; }
     .pending-bar { padding: 6px 10px; }
     .composer-reply-bar { padding: 6px 10px; }
     .mention-popup { left: 10px; right: 10px; }
@@ -885,15 +916,12 @@ catch (ignoredError) {
     .mobile-nav-btn.active { color: var(--text-strong); background: var(--card-selected); box-shadow: inset 0 2px 0 0 var(--accent); filter: none; }
     .mobile-nav-btn.active:hover:not(:disabled) { background: var(--card-selected); color: var(--text-strong); filter: none; }
     .mobile-nav-badge { position: absolute; top: 4px; right: 18%; background: var(--accent); color: var(--on-accent); border-radius: var(--radius-pill); padding: 0 5px; font-size: 0.78em; line-height: 15px; }
-    main.workspace[data-mobile-view="feed"] .dock-zone { display: none !important; }
+    main.workspace[data-mobile-view="feed"] .pane-channels,
+    main.workspace[data-mobile-view="feed"] .pane-agents { display: none !important; }
     main.workspace[data-mobile-view="channels"] .feed,
     main.workspace[data-mobile-view="agents"] .feed { display: none !important; }
     main.workspace[data-mobile-view="channels"] .pane-agents,
     main.workspace[data-mobile-view="agents"] .pane-channels { display: none !important; }
-    main.workspace[data-mobile-view="channels"] .dock-zone:not(:has(.pane-channels)),
-    main.workspace[data-mobile-view="agents"] .dock-zone:not(:has(.pane-agents)) { display: none !important; }
-    main.workspace[data-mobile-view="channels"] .dock-zone:has(.pane-channels),
-    main.workspace[data-mobile-view="agents"] .dock-zone:has(.pane-agents) { display: flex !important; }
     dialog { max-width: 100vw; width: 100vw !important; max-height: 88dvh; margin-top: auto; margin-bottom: 0; border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
   }
 </style>
@@ -919,6 +947,7 @@ catch (ignoredError) {
     <symbol id="ico-logout" viewBox="0 0 24 24"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></symbol>
     <symbol id="ico-chat" viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></symbol>
     <symbol id="ico-paperclip" viewBox="0 0 24 24"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></symbol>
+    <symbol id="ico-at" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M16 8v5a3 3 0 0 0 6 0v-1a10 10 0 1 0-3.92 7.94"/></symbol>
     <symbol id="ico-bell" viewBox="0 0 24 24"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></symbol>
     <symbol id="ico-bolt" viewBox="0 0 24 24"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></symbol>
     <symbol id="ico-open" viewBox="0 0 24 24"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></symbol>
@@ -943,6 +972,7 @@ catch (ignoredError) {
     <symbol id="ico-chevron-down" viewBox="0 0 24 24"><polyline points="6 9 12 15 18 9"/></symbol>
     <symbol id="ico-reply" viewBox="0 0 24 24"><polyline points="9 17 4 12 9 7"/><path d="M20 18v-2a4 4 0 0 0-4-4H4"/></symbol>
     <symbol id="ico-clone" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M4 16V6a2 2 0 0 1 2-2h10"/></symbol>
+    <symbol id="ico-workspaces" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></symbol>
   </defs>
 </svg>
 
@@ -986,7 +1016,6 @@ catch (ignoredError) {
     <div class="header-right">
       <input id="filterInput" class="filter-box" type="search" />
       <button id="userBadgeBtn" type="button" class="user-pill"><span id="headerUserAvatar"></span><span id="headerUserName">human</span></button>
-      <button id="optionsBadgeBtn" type="button" class="icon-btn"><svg class="ico"><use href="#ico-settings"/></svg></button>
     </div>
   </header>
 
@@ -995,34 +1024,37 @@ catch (ignoredError) {
   <div id="mobileWorkspaceBar" class="mobile-workspace-bar" aria-label="Workspaces"></div>
 
   <main class="workspace" id="mainWorkspace" data-mobile-view="feed">
-    <nav id="workspaceRail" class="workspace-rail" aria-label="Workspaces">
-      <div id="workspaceRailList" class="workspace-rail-list"></div>
-      <button id="addWorkspaceRailBtn" type="button" class="workspace-rail-add" title="Add workspace"><svg class="ico-sm"><use href="#ico-plus"/></svg></button>
-      <div class="workspace-rail-spacer">
-        <button id="openWorkspaceListBtn" type="button" class="icon-btn-sm" title="Workspaces"><svg class="ico-sm"><use href="#ico-menu"/></svg></button>
-      </div>
-    </nav>
-
-    <div id="dockZoneLeft" class="dock-zone dock-zone-left" data-dock-zone="left">
-      <div id="workspaceProfileHeader" class="workspace-profile-header" role="button" tabindex="0">
-        <div id="workspaceProfileAvatar" class="avatar-wrap sm"></div>
-        <div class="workspace-profile-meta">
-          <div id="workspaceProfileName" class="workspace-profile-name">Legion</div>
-          <div id="workspaceProfileDesc" class="workspace-profile-desc hidden"></div>
+    <div id="dockRoot" class="dock-root">
+      <aside class="pane pane-workspaces" id="workspacesPane" data-pane-key="workspaces">
+        <div class="pane-collapsed-bar">
+          <button id="expandWorkspacesPaneBtn" type="button" class="icon-btn-sm"><svg class="ico-sm"><use href="#ico-expand-right"/></svg></button>
+          <span class="pane-collapsed-label" data-i18n="nav_workspaces">워크스페이스</span>
         </div>
-        <button id="editActiveWorkspaceBtn" type="button" class="icon-btn-sm"><svg class="ico-sm"><use href="#ico-settings"/></svg></button>
-      </div>
-      <div id="dockSlotLeft" class="dock-slot">
-        <aside class="pane pane-channels" id="channelsPane" data-pane-key="channels">
-          <div class="pane-collapsed-bar">
-            <button id="expandChannelsPaneBtn" type="button" class="icon-btn-sm"><svg class="ico-sm"><use href="#ico-expand-right"/></svg></button>
-            <span class="pane-collapsed-label" data-i18n="nav_channels">채널</span>
+        <div class="pane-header" id="workspacesPaneHeader" draggable="true">
+          <div class="pane-header-left">
+            <span class="pane-drag-grip" aria-hidden="true">⋮⋮</span>
+            <span class="pane-title-label" data-i18n="nav_workspaces">워크스페이스</span>
+            <span id="workspacesPaneCount" class="pane-count">0</span>
           </div>
-          <div class="pane-header" id="channelsPaneHeader" draggable="true">
-            <div class="pane-header-left">
-              <button id="toggleChannelsSectionBtn" type="button" class="pane-section-toggle" aria-expanded="true"><svg class="ico-sm"><use href="#ico-chevron-down"/></svg><span data-i18n="nav_channels">채널</span></button>
-              <span id="channelsPaneCount" class="pane-count">0</span>
-            </div>
+          <div class="pane-header-actions">
+            <button id="addWorkspaceRailBtn" type="button" class="icon-btn-sm" title="Add workspace"><svg class="ico-sm"><use href="#ico-plus"/></svg></button>
+            <button id="collapseWorkspacesPaneBtn" type="button" class="icon-btn-sm"><svg class="ico-sm"><use href="#ico-collapse-left"/></svg></button>
+          </div>
+        </div>
+        <div id="workspaceRailList" class="pane-list"></div>
+      </aside>
+
+      <aside class="pane pane-channels" id="channelsPane" data-pane-key="channels">
+        <div class="pane-collapsed-bar">
+          <button id="expandChannelsPaneBtn" type="button" class="icon-btn-sm"><svg class="ico-sm"><use href="#ico-expand-right"/></svg></button>
+          <span class="pane-collapsed-label" data-i18n="nav_channels">채널</span>
+        </div>
+        <div class="pane-header" id="channelsPaneHeader" draggable="true">
+          <div class="pane-header-left">
+            <span class="pane-drag-grip" aria-hidden="true">⋮⋮</span>
+            <span class="pane-title-label" data-i18n="nav_channels">채널</span>
+            <span id="channelsPaneCount" class="pane-count">0</span>
+          </div>
             <div class="pane-header-actions">
               <button id="toggleAddChannelBtn" type="button" class="icon-btn-sm"><svg class="ico-sm"><use href="#ico-plus"/></svg></button>
               <button id="collapseChannelsPaneBtn" type="button" class="icon-btn-sm"><svg class="ico-sm"><use href="#ico-collapse-left"/></svg></button>
@@ -1060,7 +1092,8 @@ catch (ignoredError) {
           </div>
           <div class="pane-header" id="agentsPaneHeader" draggable="true">
             <div class="pane-header-left">
-              <button id="toggleAgentsSectionBtn" type="button" class="pane-section-toggle" aria-expanded="true"><svg class="ico-sm"><use href="#ico-chevron-down"/></svg><span data-i18n="nav_agents">에이전트</span></button>
+              <span class="pane-drag-grip" aria-hidden="true">⋮⋮</span>
+              <span class="pane-title-label" data-i18n="nav_agents">에이전트</span>
               <span id="agentsPaneCount" class="pane-count">0</span>
             </div>
             <div class="pane-header-actions">
@@ -1079,12 +1112,10 @@ catch (ignoredError) {
           <div class="pane-pinned">
             <div id="userInboxCard" class="card view-card">
               <div class="card-shell">
-                <div id="userInboxAvatar" class="avatar-wrap"></div>
                 <div class="card-main">
                   <div class="card-title-row">
                     <span class="card-title" data-i18n="inbox_title">나의 수신함</span>
                   </div>
-                  <div id="userInboxSub" class="card-sub"></div>
                 </div>
                 <div class="card-actions">
                   <span id="userInboxBadge" class="pill accent hidden">0</span>
@@ -1094,19 +1125,9 @@ catch (ignoredError) {
           </div>
           <div id="agentsList" class="pane-list"></div>
         </aside>
-      </div>
-    </div>
 
-    <div id="resizerLeft" class="pane-resizer" role="separator" aria-orientation="vertical"></div>
-
-    <div id="dockZoneMiddle" class="dock-zone dock-zone-middle empty" data-dock-zone="middle">
-      <div id="dockSlotMiddle" class="dock-slot"></div>
-    </div>
-
-    <div id="resizerRight" class="pane-resizer hidden" role="separator" aria-orientation="vertical"></div>
-
-    <section class="feed" id="feedSection" data-drop-label="여기에 파일을 놓아 업로드">
-      <div class="feed-header">
+    <section class="feed" id="feedSection" data-pane-key="feed" data-drop-label="여기에 파일을 놓아 업로드">
+      <div class="feed-header" id="feedHeader" draggable="true">
         <div class="feed-title-wrap">
           <div id="feedHeaderAvatar" class="avatar-wrap sm hidden"></div>
           <div style="min-width:0;">
@@ -1159,21 +1180,21 @@ catch (ignoredError) {
         <div id="mentionPopup" class="mention-popup hidden" role="listbox"></div>
         <input id="composerFileInput" type="file" multiple class="hidden" />
         <div class="composer-box">
-          <button id="composerUploadBtn" type="button" class="icon-btn"><svg class="ico"><use href="#ico-paperclip"/></svg></button>
-          <button id="composerMentionBtn" type="button" class="composer-inline-tool" title="@">@</button>
-          <button id="composerHashBtn" type="button" class="composer-inline-tool" title="#">#</button>
           <textarea id="composerPayload" name="payload" rows="1"></textarea>
-          <div class="composer-actions">
-            <button id="composerNoReplyBtn" type="button" class="composer-opt-btn" data-i18n="btn_no_reply">응답 불필요</button>
-            <button id="composerSendBtn" type="submit" class="icon-btn primary"><svg class="ico"><use href="#ico-send"/></svg></button>
+          <div class="composer-toolbar">
+            <div class="composer-tools-left">
+              <button id="composerUploadBtn" type="button" class="icon-btn"><svg class="ico"><use href="#ico-paperclip"/></svg></button>
+              <button id="composerMentionBtn" type="button" class="icon-btn" title="@"><svg class="ico"><use href="#ico-at"/></svg></button>
+              <button id="composerHashBtn" type="button" class="icon-btn" title="#"><svg class="ico"><use href="#ico-hash"/></svg></button>
+              <button id="composerNoReplyBtn" type="button" class="composer-opt-btn" data-i18n="btn_no_reply">응답 불필요</button>
+            </div>
+            <div class="composer-actions">
+              <button id="composerSendBtn" type="submit" class="icon-btn primary"><svg class="ico"><use href="#ico-send"/></svg></button>
+            </div>
           </div>
         </div>
       </form>
-    </section>
-
-    <div id="resizerFarRight" class="pane-resizer hidden" role="separator" aria-orientation="vertical"></div>
-    <div id="dockZoneRight" class="dock-zone dock-zone-right empty" data-dock-zone="right">
-      <div id="dockSlotRight" class="dock-slot"></div>
+      </section>
     </div>
   </main>
 
@@ -1181,6 +1202,7 @@ catch (ignoredError) {
     <nav class="settings-nav">
       <button id="backToWorkspaceBtn" type="button" class="settings-back-btn"><svg class="ico-sm"><use href="#ico-back"/></svg><span data-i18n="btn_back">돌아가기</span></button>
       <button type="button" class="settings-nav-btn active" data-settings-tab="profile"><svg class="ico-sm"><use href="#ico-person"/></svg><span data-i18n="settings_tab_profile">프로필</span></button>
+      <button type="button" class="settings-nav-btn" data-settings-tab="workspaces"><svg class="ico-sm"><use href="#ico-workspaces"/></svg><span data-i18n="settings_tab_workspaces">워크스페이스</span></button>
       <button type="button" class="settings-nav-btn" data-settings-tab="appearance"><svg class="ico-sm"><use href="#ico-palette"/></svg><span data-i18n="settings_tab_appearance">화면 및 테마</span></button>
       <button type="button" class="settings-nav-btn" data-settings-tab="notifications"><svg class="ico-sm"><use href="#ico-bell"/></svg><span data-i18n="settings_tab_notifications">알림</span></button>
       <button type="button" class="settings-nav-btn" data-settings-tab="security"><svg class="ico-sm"><use href="#ico-lock"/></svg><span data-i18n="settings_tab_security">보안</span></button>
@@ -1188,7 +1210,7 @@ catch (ignoredError) {
     </nav>
     <div class="settings-content">
       <div id="settingsPanelProfile" class="settings-section">
-        <h2 data-i18n="settings_profile_heading">프로필 및 워크스페이스</h2>
+        <h2 data-i18n="settings_profile_heading">프로필</h2>
         <div class="settings-card">
           <div style="display:flex;align-items:center;gap:14px;">
             <div id="userAvatarPreview" class="avatar-wrap lg"></div>
@@ -1205,6 +1227,12 @@ catch (ignoredError) {
             <div class="modal-field"><label for="editUserTitleInput" data-i18n="label_user_title">직위</label><input id="editUserTitleInput" name="user_title" /></div>
           </div>
           <div class="modal-field"><label for="editUserDescInput" data-i18n="label_user_desc">소개</label><input id="editUserDescInput" name="user_description" /></div>
+        </div>
+      </div>
+
+      <div id="settingsPanelWorkspaces" class="settings-section hidden">
+        <h2 data-i18n="settings_workspaces_heading">워크스페이스 관리</h2>
+        <div class="settings-card">
           <div class="field-row-2">
             <div class="modal-field"><label for="editLegionNameInput" data-i18n="label_workspace_name">워크스페이스 이름</label><input id="editLegionNameInput" name="legion_name" /></div>
             <div class="modal-field"><label for="editLegionDescInput" data-i18n="label_workspace_desc">워크스페이스 설명</label><input id="editLegionDescInput" name="legion_description" /></div>
@@ -1281,7 +1309,7 @@ catch (ignoredError) {
             <label data-i18n="label_appearance_preview">미리보기</label>
             <div id="appearancePreviewBox" class="appearance-preview-box">
               <div class="msg-head">
-                <span class="msg-sender" data-i18n="preview_sample_sender">게임기획자 미선쨩</span>
+                <span class="msg-sender" data-i18n="preview_sample_sender">샘플 에이전트</span>
                 <span class="msg-target-tag">#general</span>
                 <span class="msg-time">12:34</span>
               </div>
@@ -1303,7 +1331,7 @@ catch (ignoredError) {
           <label class="checkbox-row"><input id="autoScrollToggle" type="checkbox" checked /><span data-i18n="label_auto_scroll">새 메시지 도착 시 자동 스크롤</span></label>
           <label class="checkbox-row"><input id="showAllMsgCountToggle" type="checkbox" /><span data-i18n="label_show_all_count">전체 메시지 카드에 메시지 개수 표시</span></label>
           <div class="settings-actions">
-            <button id="resetDockLayoutBtn" type="button" class="ghost" data-i18n="btn_reset_layout">레이아웃 초기화 (슬랙 기본)</button>
+            <button id="resetDockLayoutBtn" type="button" class="ghost" data-i18n="btn_reset_layout">레이아웃 초기화</button>
           </div>
         </div>
       </div>
@@ -1493,8 +1521,9 @@ catch (ignoredError) {
         <div id="editAgentProviderHint" class="hint"></div>
       </div>
       <div id="editAgentRunCmdField" class="modal-field">
-        <label data-i18n="label_claude_run_cmd">Claude Code 실행 명령</label>
+        <label id="editAgentRunCmdLabel">Claude Code 실행 명령</label>
         <div class="modal-copy-row"><span id="editAgentClaudeRunCmdPreview">claude --dangerously-load-development-channels server:legion</span><button id="copyEditAgentClaudeRunCmdBtn" type="button" class="icon-btn-sm"><svg class="ico-sm"><use href="#ico-copy"/></svg></button></div>
+        <div id="editAgentRunCmdHint" class="hint"></div>
       </div>
     </div>
     <div class="dialog-footer">
@@ -1623,8 +1652,18 @@ catch (ignoredError) {
     <h1 id="messageInfoTitle" data-i18n="msg_info_title">메시지 정보</h1>
     <button id="closeMessageInfoBtn" type="button" class="icon-btn-sm"><svg class="ico-sm"><use href="#ico-close"/></svg></button>
   </div>
-  <div class="dialog-body"><div id="messageInfoBody" class="modal-readonly" style="white-space:pre-wrap;line-height:1.6;"></div></div>
-  <div class="dialog-footer"><button id="closeMessageInfoFooterBtn" type="button" style="margin-left:auto;" data-i18n="btn_close">닫기</button></div>
+  <div class="dialog-body">
+    <div class="segment-group" role="tablist" aria-label="Message info view">
+      <button id="messageInfoTabSummaryBtn" type="button" class="segment-btn active" role="tab" aria-selected="true" data-i18n="msg_info_tab_summary">요약</button>
+      <button id="messageInfoTabRawBtn" type="button" class="segment-btn" role="tab" aria-selected="false" data-i18n="msg_info_tab_raw">RAW (JSON)</button>
+    </div>
+    <div id="messageInfoBody" class="modal-readonly" style="white-space:pre-wrap;line-height:1.6;"></div>
+    <pre id="messageInfoRaw" class="modal-readonly hidden" style="margin:0;white-space:pre-wrap;word-break:break-word;font-family:'JetBrains Mono',ui-monospace,SFMono-Regular,Menlo,Consolas,'D2Coding',monospace;font-size:0.9em;line-height:1.55;max-height:55vh;overflow:auto;"></pre>
+  </div>
+  <div class="dialog-footer">
+    <button id="copyMessageInfoBtn" type="button" class="secondary"><svg class="ico-sm"><use href="#ico-copy"/></svg><span data-i18n="btn_copy">복사</span></button>
+    <button id="closeMessageInfoFooterBtn" type="button" style="margin-left:auto;" data-i18n="btn_close">닫기</button>
+  </div>
 </dialog>
 
 <dialog id="mediaPreviewDialog" class="wide" closedby="any" aria-labelledby="mediaPreviewTitle">
@@ -1668,21 +1707,7 @@ catch (ignoredError) {
     </div>
   </form>
 </dialog>
-
-<dialog id="workspaceListDialog" class="wide" closedby="any" aria-labelledby="workspaceListDialogTitle">
-  <div class="dialog-form">
-    <div class="dialog-header">
-      <h1 id="workspaceListDialogTitle" data-i18n="settings_workspaces_heading">워크스페이스 관리</h1>
-      <div class="card-actions">
-        <button id="modalAddWorkspaceBtn" type="button" class="secondary"><svg class="ico-sm"><use href="#ico-plus"/></svg><span data-i18n="btn_add_workspace">워크스페이스 추가</span></button>
-        <button id="closeWorkspaceListDialogBtn" type="button" class="icon-btn-sm"><svg class="ico-sm"><use href="#ico-close"/></svg></button>
-      </div>
-    </div>
-    <div class="dialog-body">
-      <div id="workspaceListDialogGrid" class="workspace-cards-grid"></div>
-    </div>
-  </div>
-</dialog>
+<div id="dockDropOverlay" class="hidden" aria-hidden="true"><span id="dockDropBadge" class="dock-drop-badge"></span></div>
 <script>
 (() => {
   const I18N = {
@@ -1728,11 +1753,12 @@ catch (ignoredError) {
       btn_no_reply: '응답 불필요',
       btn_back: '돌아가기',
       settings_tab_profile: '프로필',
+      settings_tab_workspaces: '워크스페이스',
       settings_tab_appearance: '화면 및 테마',
       settings_tab_notifications: '알림',
       settings_tab_security: '보안',
       settings_tab_guide: 'AI 가이드',
-      settings_profile_heading: '프로필 및 워크스페이스',
+      settings_profile_heading: '프로필',
       settings_appearance_heading: '화면 및 테마',
       settings_notifications_heading: '알림',
       settings_security_heading: '보안',
@@ -1776,6 +1802,7 @@ catch (ignoredError) {
       btn_delete: '삭제',
       btn_close: '닫기',
       btn_apply: '적용',
+      btn_remove: '제거',
       btn_open_new_tab: '새 창',
       btn_download: '다운로드',
       agent_dialog_title: '에이전트 설정',
@@ -1823,6 +1850,8 @@ catch (ignoredError) {
       crop_zoom: '확대 비율',
       crop_hint: '드래그하여 위치를 맞추고 확대 비율을 조절하세요',
       msg_info_title: '메시지 정보',
+      msg_info_tab_summary: '요약',
+      msg_info_tab_raw: 'RAW (JSON)',
       preview_title: '미리보기',
       placeholder_search: '메시지 검색',
       placeholder_agent_name: '에이전트 이름',
@@ -1869,15 +1898,24 @@ catch (ignoredError) {
       confirm_delete_workspace: '이 워크스페이스를 삭제할까요? 소속 에이전트, 채널, 대화 내역이 모두 삭제됩니다.',
       label_client_version: '클라이언트 버전',
       label_appearance_preview: '미리보기',
-      preview_sample_sender: '게임기획자 미선쨩',
+      preview_sample_sender: '샘플 에이전트',
       preview_sample_body: '설정 변경 시 대화 글자 크기와 글꼴이 실시간으로 적용됩니다.',
       label_agent_card_fields: '에이전트 카드 표시 항목',
       label_auto_scroll: '새 메시지 도착 시 자동 스크롤',
-      btn_reset_layout: '레이아웃 초기화 (슬랙 기본)',
+      btn_reset_layout: '레이아웃 초기화',
       label_active_workspace: '활성',
-      ctx_dock_left: '좌측 사이드바로 통합',
-      ctx_dock_middle: '중앙 열로 분리',
-      ctx_dock_right: '우측 열로 이동',
+      nav_workspaces: '워크스페이스',
+      dock_side_left: '← 왼쪽에 붙이기',
+      dock_side_right: '오른쪽에 붙이기 →',
+      dock_side_top: '↑ 위에 붙이기',
+      dock_side_bottom: '↓ 아래에 붙이기',
+      dock_root_left: '⇐ 전체 왼쪽에 붙이기',
+      dock_root_right: '전체 오른쪽에 붙이기 ⇒',
+      dock_root_top: '⇑ 전체 맨 위에 붙이기',
+      dock_root_bottom: '⇓ 전체 맨 아래에 붙이기',
+      ctx_dock_left: '좌측 영역으로 이동',
+      ctx_dock_middle: '채널 옆으로 이동',
+      ctx_dock_right: '우측 영역으로 이동',
       ctx_dock_reset: '레이아웃 초기화',
       ctx_copy_selection: '선택 텍스트 복사',
       ctx_copy_message: '메시지 전체 복사',
@@ -1932,11 +1970,12 @@ catch (ignoredError) {
       btn_no_reply: 'No Reply',
       btn_back: 'Back',
       settings_tab_profile: 'Profile',
+      settings_tab_workspaces: 'Workspaces',
       settings_tab_appearance: 'Appearance',
       settings_tab_notifications: 'Notifications',
       settings_tab_security: 'Security',
       settings_tab_guide: 'AI Guide',
-      settings_profile_heading: 'Profile and Workspace',
+      settings_profile_heading: 'Profile',
       settings_appearance_heading: 'Appearance and Themes',
       settings_notifications_heading: 'Notifications',
       settings_security_heading: 'Security',
@@ -1980,6 +2019,7 @@ catch (ignoredError) {
       btn_delete: 'Delete',
       btn_close: 'Close',
       btn_apply: 'Apply',
+      btn_remove: 'Remove',
       btn_open_new_tab: 'Open Tab',
       btn_download: 'Download',
       agent_dialog_title: 'Agent Settings',
@@ -2027,6 +2067,8 @@ catch (ignoredError) {
       crop_zoom: 'Zoom',
       crop_hint: 'Drag to position and adjust zoom level',
       msg_info_title: 'Message Details',
+      msg_info_tab_summary: 'Summary',
+      msg_info_tab_raw: 'RAW (JSON)',
       preview_title: 'Preview',
       placeholder_search: 'Search messages',
       placeholder_agent_name: 'Agent name',
@@ -2073,15 +2115,24 @@ catch (ignoredError) {
       confirm_delete_workspace: 'Delete this workspace? All its agents, channels, and messages will be deleted.',
       label_client_version: 'Client Version',
       label_appearance_preview: 'Preview',
-      preview_sample_sender: 'Game Designer Misun',
+      preview_sample_sender: 'Sample Agent',
       preview_sample_body: 'Font family and size changes preview here in real time.',
       label_agent_card_fields: 'Agent Card Fields',
       label_auto_scroll: 'Auto-scroll on new messages',
-      btn_reset_layout: 'Reset Layout (Slack Default)',
+      btn_reset_layout: 'Reset Layout',
       label_active_workspace: 'Active',
-      ctx_dock_left: 'Dock in Left Sidebar',
-      ctx_dock_middle: 'Split to Middle Column',
-      ctx_dock_right: 'Move to Right Column',
+      nav_workspaces: 'Workspaces',
+      dock_side_left: '← Dock Left',
+      dock_side_right: 'Dock Right →',
+      dock_side_top: '↑ Dock Top',
+      dock_side_bottom: '↓ Dock Bottom',
+      dock_root_left: '⇐ Dock Full Left',
+      dock_root_right: 'Dock Full Right ⇒',
+      dock_root_top: '⇑ Dock Full Top',
+      dock_root_bottom: '⇓ Dock Full Bottom',
+      ctx_dock_left: 'Move to Left Area',
+      ctx_dock_middle: 'Place Next to Channels',
+      ctx_dock_right: 'Move to Right Area',
       ctx_dock_reset: 'Reset Layout',
       ctx_copy_selection: 'Copy Selection',
       ctx_copy_message: 'Copy Message',
@@ -2092,7 +2143,7 @@ catch (ignoredError) {
       ctx_paste: 'Paste',
       ctx_select_all: 'Select All',
       mention_all_desc: 'Wake all active agents in channel',
-      toast_layout_reset: 'Layout restored to Slack default.'
+      toast_layout_reset: 'Layout restored to default.'
     }
   };
 
@@ -2193,33 +2244,77 @@ catch (ignoredError) {
 
   let agentCardFieldPreferences = loadAgentCardFieldPreferences();
 
-  function defaultDockLayout() {
+  const ALL_DOCK_PANES = ['workspaces', 'channels', 'agents', 'feed'];
+
+  function defaultDockTree() {
     return {
-      left: ['channels', 'agents'],
-      middle: [],
-      right: []
+      type: 'split',
+      direction: 'row',
+      ratio: 0.16,
+      first: { type: 'leaf', pane: 'workspaces' },
+      second: {
+        type: 'split',
+        direction: 'row',
+        ratio: 0.26,
+        first: {
+          type: 'split',
+          direction: 'col',
+          ratio: 0.5,
+          first: { type: 'leaf', pane: 'channels' },
+          second: { type: 'leaf', pane: 'agents' }
+        },
+        second: { type: 'leaf', pane: 'feed' }
+      }
     };
   }
 
-  function loadDockLayoutState() {
+  function collectDockTreePanes(node, paneSet) {
+    if (!node || typeof node !== 'object') {
+      return false;
+    }
+    if (node.type === 'leaf') {
+      if (!ALL_DOCK_PANES.includes(node.pane) || paneSet.has(node.pane)) {
+        return false;
+      }
+      paneSet.add(node.pane);
+      return true;
+    }
+    if (node.type === 'split') {
+      if (node.direction !== 'row' && node.direction !== 'col') {
+        return false;
+      }
+      if (typeof node.ratio !== 'number' || node.ratio <= 0.05 || node.ratio >= 0.95) {
+        return false;
+      }
+      return collectDockTreePanes(node.first, paneSet) && collectDockTreePanes(node.second, paneSet);
+    }
+    return false;
+  }
+
+  function validateDockTree(node) {
+    const paneSet = new Set();
+    const isValidStructure = collectDockTreePanes(node, paneSet);
+    return isValidStructure && paneSet.size === ALL_DOCK_PANES.length;
+  }
+
+  function loadDockTreeState() {
     try {
-      const savedRaw = localStorage.getItem('legion_dock_layout_v1');
+      const savedRaw = localStorage.getItem('legion_dock_tree_v2');
       if (savedRaw) {
         const parsed = JSON.parse(savedRaw);
-        if (parsed && Array.isArray(parsed.left) && Array.isArray(parsed.middle) && Array.isArray(parsed.right)) {
-          const allAssigned = new Set(parsed.left.concat(parsed.middle, parsed.right));
-          if (allAssigned.has('channels') && allAssigned.has('agents')) {
-            return parsed;
-          }
+        if (validateDockTree(parsed)) {
+          return parsed;
         }
       }
     }
     catch (ignoredError) {
     }
-    return defaultDockLayout();
+    return defaultDockTree();
   }
 
-  let dockLayoutState = loadDockLayoutState();
+  let dockTreeState = loadDockTreeState();
+  let activeDockHoverTarget = '';
+  let activeDockHoverSide = '';
 
   const lastSeenBottomMessageIdByView = new Map();
   const fileBlobCache = new Map();
@@ -2249,40 +2344,29 @@ catch (ignoredError) {
   const userBadgeBtn = document.getElementById('userBadgeBtn');
   const headerUserAvatar = document.getElementById('headerUserAvatar');
   const headerUserNameElement = document.getElementById('headerUserName');
-  const optionsBadgeBtn = document.getElementById('optionsBadgeBtn');
   const statusBanner = document.getElementById('statusBanner');
   const toastElement = document.getElementById('toast');
 
   const mainWorkspace = document.getElementById('mainWorkspace');
+  const dockRoot = document.getElementById('dockRoot');
+  const dockDropOverlay = document.getElementById('dockDropOverlay');
+  const dockDropBadge = document.getElementById('dockDropBadge');
   const mobileWorkspaceBar = document.getElementById('mobileWorkspaceBar');
   const workspaceRailList = document.getElementById('workspaceRailList');
   const addWorkspaceRailBtn = document.getElementById('addWorkspaceRailBtn');
-  const openWorkspaceListBtn = document.getElementById('openWorkspaceListBtn');
-  const dockZoneLeft = document.getElementById('dockZoneLeft');
-  const dockZoneMiddle = document.getElementById('dockZoneMiddle');
-  const dockZoneRight = document.getElementById('dockZoneRight');
-  const dockSlotLeft = document.getElementById('dockSlotLeft');
-  const dockSlotMiddle = document.getElementById('dockSlotMiddle');
-  const dockSlotRight = document.getElementById('dockSlotRight');
-  const workspaceProfileHeader = document.getElementById('workspaceProfileHeader');
-  const workspaceProfileAvatar = document.getElementById('workspaceProfileAvatar');
-  const workspaceProfileName = document.getElementById('workspaceProfileName');
-  const workspaceProfileDesc = document.getElementById('workspaceProfileDesc');
-  const editActiveWorkspaceBtn = document.getElementById('editActiveWorkspaceBtn');
+  const workspacesPane = document.getElementById('workspacesPane');
   const agentsPane = document.getElementById('agentsPane');
   const channelsPane = document.getElementById('channelsPane');
+  const workspacesPaneHeader = document.getElementById('workspacesPaneHeader');
   const agentsPaneHeader = document.getElementById('agentsPaneHeader');
   const channelsPaneHeader = document.getElementById('channelsPaneHeader');
-  const resizerLeft = document.getElementById('resizerLeft');
-  const resizerRight = document.getElementById('resizerRight');
-  const resizerFarRight = document.getElementById('resizerFarRight');
+  const feedHeader = document.getElementById('feedHeader');
+  const workspacesPaneCountElement = document.getElementById('workspacesPaneCount');
   const agentsListElement = document.getElementById('agentsList');
   const channelsListElement = document.getElementById('channelsList');
   const agentsPaneCountElement = document.getElementById('agentsPaneCount');
   const channelsPaneCountElement = document.getElementById('channelsPaneCount');
   const userInboxCard = document.getElementById('userInboxCard');
-  const userInboxAvatar = document.getElementById('userInboxAvatar');
-  const userInboxSub = document.getElementById('userInboxSub');
   const userInboxBadge = document.getElementById('userInboxBadge');
   const allMessagesItem = document.getElementById('allMessagesItem');
   const allMessagesCountBadge = document.getElementById('allMessagesCountBadge');
@@ -2353,6 +2437,10 @@ catch (ignoredError) {
   const cropZoomLabel = document.getElementById('cropZoomLabel');
   const messageInfoDialog = document.getElementById('messageInfoDialog');
   const messageInfoBody = document.getElementById('messageInfoBody');
+  const messageInfoRaw = document.getElementById('messageInfoRaw');
+  const messageInfoTabSummaryBtn = document.getElementById('messageInfoTabSummaryBtn');
+  const messageInfoTabRawBtn = document.getElementById('messageInfoTabRawBtn');
+  const copyMessageInfoBtn = document.getElementById('copyMessageInfoBtn');
   const mediaPreviewDialog = document.getElementById('mediaPreviewDialog');
   const mediaPreviewTitle = document.getElementById('mediaPreviewTitle');
   const mediaPreviewStage = document.getElementById('mediaPreviewStage');
@@ -2367,8 +2455,6 @@ catch (ignoredError) {
   const deleteWorkspaceAvatarBtn = document.getElementById('deleteWorkspaceAvatarBtn');
   const deleteWorkspaceDialogBtn = document.getElementById('deleteWorkspaceDialogBtn');
   const workspaceAvatarEditRow = document.getElementById('workspaceAvatarEditRow');
-  const workspaceListDialog = document.getElementById('workspaceListDialog');
-  const workspaceListDialogGrid = document.getElementById('workspaceListDialogGrid');
 
   const statusDot = document.getElementById('statusDot');
   const statusText = document.getElementById('statusText');
@@ -2990,8 +3076,6 @@ catch (ignoredError) {
 
   function renderInboxCard() {
     userInboxCard.classList.toggle('selected', activeScope === 'inbox');
-    userInboxAvatar.innerHTML = buildUserAvatarHtml('');
-    userInboxSub.textContent = currentUserName + ' ' + t('inbox_sub_suffix');
     if (inboxUnreadCount > 0) {
       userInboxBadge.textContent = String(inboxUnreadCount);
       userInboxBadge.classList.remove('hidden');
@@ -3120,7 +3204,7 @@ catch (ignoredError) {
       const colorStyle = channel.color
         ? (' style="--item-color:' + escapeHtml(channel.color) + ';"')
         : '';
-      const avatarHtml = channel.has_avatar ? buildChannelAvatarHtml(channel, 'sm') : '';
+      const avatarHtml = channel.has_avatar ? buildChannelAvatarHtml(channel, '') : '';
       const subtitleHtml = (channel.topic || channel.description)
         ? '<div class="card-sub">' + escapeHtml(channel.topic || channel.description) + '</div>'
         : '';
@@ -4408,34 +4492,94 @@ catch (ignoredError) {
     }
   }
 
-  function buildConnectCommand(provider, token, profileName) {
+  function buildConnectCommand(provider, token) {
     const serverOrigin = window.location.origin;
     if (provider === 'http') {
       return serverOrigin + '/mcp?token=' + token;
     }
-    const profileFlag = profileName ? (' --profile ' + profileName) : '';
-    return 'vexillum --server-host ' + serverOrigin + ' --agent-token ' + token + ' connect ' + provider + profileFlag;
+    return 'vexillum --server-host ' + serverOrigin + ' --agent-token ' + token + ' connect ' + provider;
+  }
+
+  function buildProviderRunGuide(provider, token) {
+    const serverOrigin = window.location.origin;
+    const isKorean = currentLanguage === 'ko';
+    const guideMap = {
+      claude: {
+        label: isKorean ? 'Claude Code 실행 명령' : 'Claude Code Launch Command',
+        command: 'claude --dangerously-load-development-channels server:legion',
+        hint: isKorean
+          ? '실시간 푸시 깨우기(Channels)를 켜고 Claude Code를 실행합니다. 업데이트 후에는 /mcp reconnect legion 으로 재연결하세요.'
+          : 'Launches Claude Code with real-time Channels push wake enabled. Run /mcp reconnect legion after updating vexillum.'
+      },
+      antigravity: {
+        label: isKorean ? 'Antigravity 실행 및 대기 명령' : 'Antigravity Launch & Wait Command',
+        command: 'vexillum --server-host ' + serverOrigin + ' --agent-token ' + token + ' wait',
+        hint: isKorean
+          ? '.agents/plugins/legion/에 MCP와 규칙(AGENTS.md)이 자동 등록됩니다. Antigravity에서 프로젝트 폴더를 열거나 새 대화를 시작하면 바로 연결되며, 유휴 대기 시 위 wait 명령이 백그라운드로 실행됩니다.'
+          : 'Registers MCP and rules under .agents/plugins/legion/. Open the project or start a new chat in Antigravity; the wait command above runs in the background for zero-token wake.'
+      },
+      gemini: {
+        label: isKorean ? 'Gemini CLI 실행 명령' : 'Gemini CLI Launch Command',
+        command: 'gemini',
+        hint: isKorean
+          ? '.gemini/settings.json과 GEMINI.md가 자동 구성됩니다. 프로젝트 루트 폴더에서 gemini를 실행하면 Legion MCP와 백그라운드 wait 규칙이 자동으로 로드됩니다.'
+          : 'Configures .gemini/settings.json and GEMINI.md automatically. Run gemini in your project root to load Legion MCP and background wait rules.'
+      },
+      cursor: {
+        label: isKorean ? 'Cursor 실행 명령' : 'Cursor Launch Command',
+        command: 'cursor .',
+        hint: isKorean
+          ? '.cursor/mcp.json과 .cursor/rules/legion.mdc가 생성됩니다. Cursor에서 프로젝트 폴더를 열거나(cursor .) MCP 설정을 새로고침하면 바로 연결됩니다.'
+          : 'Creates .cursor/mcp.json and .cursor/rules/legion.mdc. Open the project folder in Cursor (cursor .) or reload MCP servers in Cursor settings.'
+      },
+      codex: {
+        label: isKorean ? 'Codex 실행 명령' : 'Codex Launch Command',
+        command: 'codex',
+        hint: isKorean
+          ? '.codex/config.toml과 AGENTS.md가 자동 구성됩니다. 프로젝트 루트 폴더에서 codex를 실행하면 Legion MCP 도구가 자동으로 연결됩니다.'
+          : 'Configures .codex/config.toml and AGENTS.md automatically. Run codex in your project root to connect Legion MCP tools.'
+      },
+      http: {
+        label: isKorean ? 'MCP 클라이언트 JSON 설정 예시' : 'MCP Client JSON Config Example',
+        command: JSON.stringify({ mcpServers: { legion: { url: serverOrigin + '/mcp?token=' + token } } }),
+        hint: isKorean
+          ? '별도 vexillum 설치 없이 원격 HTTP MCP를 지원하는 클라이언트에 위 URL 또는 JSON 설정을 등록해 연결합니다. (단방향 수동 수신 전용)'
+          : 'Use this URL or JSON snippet in any remote HTTP MCP client without installing vexillum. (Manual pull only; no push wake.)'
+      }
+    };
+    return guideMap[provider] || guideMap.claude;
   }
 
   function updateEditAgentConnectPreview(token) {
-    const normalizedToken = String(token || '').replace(/[^a-zA-Z0-9_-]/g, '');
-    const safeProfile = normalizedToken.slice(0, 8) || 'agent';
-    const previewCommand = buildConnectCommand(activeWakeProvider, token, safeProfile);
+    const isKorean = currentLanguage === 'ko';
+    const previewCommand = buildConnectCommand(activeWakeProvider, token);
     const mcpCmdPreviewElement = document.getElementById('editAgentMcpCmdPreview');
     mcpCmdPreviewElement.textContent = previewCommand;
     const mcpCmdLabelElement = document.getElementById('editAgentMcpCmdLabel');
-    mcpCmdLabelElement.textContent = activeWakeProvider === 'http' ? 'HTTP MCP Endpoint' : 'CLI Command';
+    mcpCmdLabelElement.textContent = activeWakeProvider === 'http'
+      ? (isKorean ? 'HTTP MCP 엔드포인트 URL' : 'HTTP MCP Endpoint URL')
+      : (isKorean ? '연결 명령 (1회 등록)' : 'Connect Command (One-Time Setup)');
     const runCmdFieldElement = document.getElementById('editAgentRunCmdField');
-    runCmdFieldElement.classList.toggle('hidden', activeWakeProvider !== 'claude');
-    if (activeWakeProvider === 'claude') {
-      const launchPath = '.legion/' + safeProfile + '.mcp.json';
-      const claudeRunCmdPreviewElement = document.getElementById('editAgentClaudeRunCmdPreview');
-      claudeRunCmdPreviewElement.textContent = 'claude --mcp-config ' + launchPath + ' --strict-mcp-config --dangerously-load-development-channels server:legion';
+    runCmdFieldElement.classList.remove('hidden');
+    const runGuide = buildProviderRunGuide(activeWakeProvider, token);
+    const runCmdLabelElement = document.getElementById('editAgentRunCmdLabel');
+    const claudeRunCmdPreviewElement = document.getElementById('editAgentClaudeRunCmdPreview');
+    const runCmdHintElement = document.getElementById('editAgentRunCmdHint');
+    if (runCmdLabelElement) {
+      runCmdLabelElement.textContent = runGuide.label;
+    }
+    if (claudeRunCmdPreviewElement) {
+      claudeRunCmdPreviewElement.textContent = runGuide.command;
+    }
+    if (runCmdHintElement) {
+      runCmdHintElement.textContent = runGuide.hint;
     }
     const providerHintElement = document.getElementById('editAgentProviderHint');
     providerHintElement.textContent = activeWakeProvider === 'http'
-      ? (currentLanguage === 'ko' ? '웹 AI 연결 전용 엔드포인트입니다.' : 'HTTP MCP endpoint for web AI clients.')
-      : (currentLanguage === 'ko' ? '저장소 루트 폴더에서 실행하면 다중 프로필이 분리 저장됩니다.' : 'Run inside project root for isolated multi-agent profiles.');
+      ? (isKorean ? '웹 AI 또는 원격 MCP 연결 전용 엔드포인트입니다.' : 'HTTP MCP endpoint for web AI or remote MCP clients.')
+      : (isKorean
+        ? '저장소 루트 폴더에서 실행하세요. 같은 폴더에 다른 에이전트를 추가 연결하면 vexillum이 자동으로 프로필을 분리합니다.'
+        : 'Run inside your project root folder. vexillum automatically isolates profiles when multiple agents share a folder.');
   }
 
   function renderAgentChannelsInModal(agent) {
@@ -4453,8 +4597,8 @@ catch (ignoredError) {
       controls.className = 'member-list-controls';
       const toggleButton = document.createElement('button');
       toggleButton.type = 'button';
-      toggleButton.className = 'row-pill-btn' + (joined ? ' active-green' : '');
-      toggleButton.textContent = joined ? t('btn_apply') : t('btn_add');
+      toggleButton.className = 'row-pill-btn' + (joined ? ' active-muted' : '');
+      toggleButton.textContent = joined ? t('btn_remove') : t('btn_add');
       toggleButton.addEventListener('click', async () => {
         if (joined) {
           await unassignAgentFromChannel(channelInfo.name, agent.name);
@@ -4601,6 +4745,19 @@ catch (ignoredError) {
     openDialogModal(channelDialog);
   }
 
+  let activeMessageInfoMode = 'summary';
+
+  function setMessageInfoViewMode(viewMode) {
+    const isRawMode = viewMode === 'raw';
+    activeMessageInfoMode = isRawMode ? 'raw' : 'summary';
+    messageInfoTabSummaryBtn.classList.toggle('active', !isRawMode);
+    messageInfoTabSummaryBtn.setAttribute('aria-selected', String(!isRawMode));
+    messageInfoTabRawBtn.classList.toggle('active', isRawMode);
+    messageInfoTabRawBtn.setAttribute('aria-selected', String(isRawMode));
+    messageInfoBody.classList.toggle('hidden', isRawMode);
+    messageInfoRaw.classList.toggle('hidden', !isRawMode);
+  }
+
   function openMessageInfoModal(messageRecord) {
     const lines = [
       'ID: #' + messageRecord.id,
@@ -4623,6 +4780,8 @@ catch (ignoredError) {
     lines.push('');
     lines.push(messageRecord.payload || '');
     messageInfoBody.textContent = lines.join('\n');
+    messageInfoRaw.textContent = JSON.stringify(messageRecord, null, 2);
+    setMessageInfoViewMode('summary');
     openDialogModal(messageInfoDialog);
   }
   async function triggerManualWake(bodyObject) {
@@ -5051,11 +5210,20 @@ catch (ignoredError) {
       aiGuideContent.textContent = [
         '# Legion Multi-Agent Integration Guide',
         '',
-        '## 1. Real-Time Stdio MCP (Claude, Antigravity, Gemini, Cursor, Codex)',
-        'Run in your repository root folder (supports isolated --profile per folder):',
-        '  vexillum --server-host ' + serverOrigin + ' --agent-token <TOKEN> connect claude --profile <NAME>',
+        '## 1. Connect Setup (Run once in your project root)',
+        '- Providers: claude | antigravity | gemini | cursor | codex',
+        '  vexillum --server-host ' + serverOrigin + ' --agent-token <TOKEN> connect <provider>',
+        '  (vexillum automatically isolates profiles when multiple agents share a folder.)',
         '',
-        '## 2. Wake Loop & Token Efficiency',
+        '## 2. Launching Each AI Client',
+        '- Claude Code: claude --dangerously-load-development-channels server:legion',
+        '- Antigravity: Open the project in Antigravity (.agents/plugins/legion/ auto-loads) + background wait',
+        '- Gemini CLI: gemini (loads .gemini/settings.json & GEMINI.md)',
+        '- Cursor: cursor . (loads .cursor/mcp.json & .cursor/rules/legion.mdc)',
+        '- Codex: codex (loads .codex/config.toml & AGENTS.md)',
+        '- Remote HTTP MCP: ' + serverOrigin + '/mcp?token=<TOKEN>',
+        '',
+        '## 3. Wake Loop & Token Efficiency',
         '- Zero-token background wait: vexillum --server-host ' + serverOrigin + ' --agent-token <TOKEN> wait',
         '- Messages tagged [no-reply] are read-only notifications.',
         '- Use send(to, msg, reply_to?, call?, call_all?, no_reply?) for targeted wake.'
@@ -5065,11 +5233,20 @@ catch (ignoredError) {
     aiGuideContent.textContent = [
       '# Legion 에이전트 연동 가이드',
       '',
-      '## 1. 실시간 Stdio MCP 연결',
-      '프로젝트 루트 폴더에서 실행하면 다중 프로필이 분리 구성됩니다:',
-      '  vexillum --server-host ' + serverOrigin + ' --agent-token <토큰> connect claude --profile <프로필명>',
+      '## 1. 연결 등록 (프로젝트 루트 폴더에서 1회 실행)',
+      '- 지원 공급자: claude | antigravity | gemini | cursor | codex',
+      '  vexillum --server-host ' + serverOrigin + ' --agent-token <토큰> connect <공급자>',
+      '  (같은 폴더에 여러 에이전트를 붙여도 자동으로 프로필이 분리됩니다.)',
       '',
-      '## 2. 깨우기 정책 및 토큰 절약',
+      '## 2. AI 클라이언트별 실행 방법',
+      '- Claude Code: claude --dangerously-load-development-channels server:legion',
+      '- Antigravity: 프로젝트 폴더 열기 (.agents/plugins/legion/ 자동 로드) + 백그라운드 wait',
+      '- Gemini CLI: gemini (.gemini/settings.json 및 GEMINI.md 자동 로드)',
+      '- Cursor: cursor . (.cursor/mcp.json 및 .cursor/rules/legion.mdc 자동 로드)',
+      '- Codex: codex (.codex/config.toml 및 AGENTS.md 자동 로드)',
+      '- 원격 HTTP MCP: ' + serverOrigin + '/mcp?token=<토큰>',
+      '',
+      '## 3. 깨우기 정책 및 토큰 절약',
       '- 제로 토큰 대기: vexillum --server-host ' + serverOrigin + ' --agent-token <토큰> wait',
       '- [no-reply] 태그 메시지는 수신 전용 알림이므로 불필요한 자동 회신을 보내지 마세요.',
       '- send(to, msg, reply_to?, call?, call_all?, no_reply?) 옵션으로 필요한 대상만 선택 호출하세요.'
@@ -5082,6 +5259,7 @@ catch (ignoredError) {
     });
     const panelMap = {
       profile: 'settingsPanelProfile',
+      workspaces: 'settingsPanelWorkspaces',
       appearance: 'settingsPanelAppearance',
       notifications: 'settingsPanelNotifications',
       security: 'settingsPanelSecurity',
@@ -5161,16 +5339,8 @@ catch (ignoredError) {
   }
 
   function renderWorkspaceNavigation() {
-    const activeWorkspace = getActiveWorkspaceRecord();
-    workspaceProfileAvatar.innerHTML = buildWorkspaceAvatarHtml(activeWorkspace, 'sm');
-    workspaceProfileName.textContent = activeWorkspace.name || 'Legion';
-    if (activeWorkspace.description) {
-      workspaceProfileDesc.textContent = activeWorkspace.description;
-      workspaceProfileDesc.classList.remove('hidden');
-    }
-    else {
-      workspaceProfileDesc.textContent = '';
-      workspaceProfileDesc.classList.add('hidden');
+    if (workspacesPaneCountElement) {
+      workspacesPaneCountElement.textContent = String(cachedWorkspaces.length);
     }
 
     if (!cachedWorkspaces.length) {
@@ -5179,39 +5349,34 @@ catch (ignoredError) {
       if (settingsWorkspaceCards) {
         settingsWorkspaceCards.replaceChildren();
       }
-      if (workspaceListDialogGrid) {
-        workspaceListDialogGrid.replaceChildren();
-      }
       return;
     }
 
+    const menuIcon = svgIconMarkup('ico-menu', true);
+    const editTitle = escapeHtml(t('ctx_edit'));
     workspaceRailList.innerHTML = cachedWorkspaces.map((workspaceRecord) => {
       const isSelected = workspaceRecord.id === activeWorkspaceId;
       const safeId = escapeHtml(workspaceRecord.id);
       const workspaceTitle = workspaceRecord.name || 'Legion';
-      const initial = escapeHtml(workspaceTitle.slice(0, 1).toUpperCase() || 'L');
-      const hasAvatar = Boolean(workspaceRecord.has_avatar);
-      const updatedAt = workspaceRecord.avatar_updated_at || '';
-      const avatarKey = hasAvatar ? ('__ws__|' + workspaceRecord.id + '|' + updatedAt) : '';
-      const cachedUrl = avatarKey ? avatarUrlCache.get(avatarKey) : null;
-      if (avatarKey && !cachedUrl) {
-        hydrateProtectedAvatar(
-          avatarKey,
-          '/api/user/workspaces/' + encodeURIComponent(workspaceRecord.id) + '/avatar?v=' + encodeURIComponent(updatedAt),
-          'data-avatar-key'
-        );
-      }
-      let innerHtml = '';
-      if (avatarKey && cachedUrl !== 'MISS') {
-        const srcAttr = cachedUrl ? escapeHtml(cachedUrl) : '';
-        innerHtml = '<img data-avatar-key="' + escapeHtml(avatarKey) + '" src="' + srcAttr + '" alt="' + escapeHtml(workspaceTitle) + '"/>';
-      }
-      else {
-        innerHtml = initial;
-      }
-      return '<button type="button" class="workspace-rail-item' + (isSelected ? ' active' : '') + '" data-workspace-id="' + safeId + '" title="' + escapeHtml(workspaceTitle) + '">'
-        + innerHtml
-        + '</button>';
+      const workspaceDescription = workspaceRecord.description || '';
+      const countText = String(workspaceRecord.agent_count || 0) + (currentLanguage === 'ko' ? '명' : ' agents');
+      const avatarMarkup = buildWorkspaceAvatarHtml(workspaceRecord, '');
+      const subtitleHtml = workspaceDescription
+        ? '<div class="card-sub">' + escapeHtml(workspaceDescription) + '</div>'
+        : '';
+      return '<div class="card workspace-list-card' + (isSelected ? ' selected' : '') + '" data-workspace-id="' + safeId + '">'
+        + '<div class="card-shell">'
+        + avatarMarkup
+        + '<div class="card-main">'
+        + '<div class="card-title-row"><span class="card-title">' + escapeHtml(workspaceTitle) + '</span></div>'
+        + subtitleHtml
+        + '<div class="card-badges"><span class="pill">' + escapeHtml(countText) + '</span></div>'
+        + '</div>'
+        + '<div class="card-actions">'
+        + '<button type="button" class="icon-btn-sm" data-ws-action="edit" data-workspace-id="' + safeId + '" title="' + editTitle + '">' + menuIcon + '</button>'
+        + '</div>'
+        + '</div>'
+        + '</div>';
     }).join('');
 
     mobileWorkspaceBar.innerHTML = cachedWorkspaces.map((workspaceRecord) => {
@@ -5226,9 +5391,6 @@ catch (ignoredError) {
     const cardsMarkup = buildWorkspaceCardsMarkup(cachedWorkspaces);
     if (settingsWorkspaceCards) {
       settingsWorkspaceCards.innerHTML = cardsMarkup;
-    }
-    if (workspaceListDialogGrid) {
-      workspaceListDialogGrid.innerHTML = cardsMarkup;
     }
   }
 
@@ -5571,256 +5733,640 @@ catch (ignoredError) {
     }
   }
 
-  function saveDockLayoutState() {
-    localStorage.setItem('legion_dock_layout_v1', JSON.stringify(dockLayoutState));
+  function saveDockTreeState() {
+    localStorage.setItem('legion_dock_tree_v2', JSON.stringify(dockTreeState));
   }
 
-  function applyDockLayout() {
-    const zoneSlotMap = {
-      left: dockSlotLeft,
-      middle: dockSlotMiddle,
-      right: dockSlotRight
-    };
-    const zoneContainerMap = {
-      left: dockZoneLeft,
-      middle: dockZoneMiddle,
-      right: dockZoneRight
-    };
-    const paneElementMap = {
-      channels: channelsPane,
-      agents: agentsPane
-    };
-
-    for (const zoneName of ['left', 'middle', 'right']) {
-      const targetSlot = zoneSlotMap[zoneName];
-      const paneKeys = Array.isArray(dockLayoutState[zoneName]) ? dockLayoutState[zoneName] : [];
-      for (const paneKey of paneKeys) {
-        const paneElement = paneElementMap[paneKey];
-        if (paneElement && paneElement.parentElement !== targetSlot) {
-          targetSlot.appendChild(paneElement);
-        }
-      }
-      const hasAnyPane = paneKeys.length > 0;
-      const targetContainer = zoneContainerMap[zoneName];
-      if (zoneName === 'left') {
-        targetContainer.classList.remove('empty');
-      }
-      else {
-        targetContainer.classList.toggle('empty', !hasAnyPane);
-      }
-      const allCollapsed = hasAnyPane && paneKeys.every((paneKey) => {
-        const paneElement = paneElementMap[paneKey];
-        return paneElement && paneElement.classList.contains('collapsed');
-      });
-      targetContainer.classList.toggle('has-collapsed-only', zoneName !== 'left' && allCollapsed);
+  function containsPaneInTree(node, targetPaneKey) {
+    if (!node) {
+      return false;
     }
-
-    const middleVisible = (dockLayoutState.middle || []).length > 0;
-    const rightVisible = (dockLayoutState.right || []).length > 0;
-    resizerLeft.classList.remove('hidden');
-    resizerRight.classList.toggle('hidden', !middleVisible);
-    resizerFarRight.classList.toggle('hidden', !rightVisible);
+    if (node.type === 'leaf') {
+      return node.pane === targetPaneKey;
+    }
+    if (node.type === 'split') {
+      return containsPaneInTree(node.first, targetPaneKey) || containsPaneInTree(node.second, targetPaneKey);
+    }
+    return false;
   }
 
-  function movePaneToDockZone(paneKey, targetZoneName) {
-    if (!paneKey || (targetZoneName !== 'left' && targetZoneName !== 'middle' && targetZoneName !== 'right')) {
+  function removePaneFromTree(node, paneKey) {
+    if (!node) {
+      return null;
+    }
+    if (node.type === 'leaf') {
+      if (node.pane === paneKey) {
+        return null;
+      }
+      return node;
+    }
+    const nextFirst = removePaneFromTree(node.first, paneKey);
+    const nextSecond = removePaneFromTree(node.second, paneKey);
+    if (!nextFirst) {
+      return nextSecond;
+    }
+    if (!nextSecond) {
+      return nextFirst;
+    }
+    return {
+      type: 'split',
+      direction: node.direction,
+      ratio: node.ratio,
+      first: nextFirst,
+      second: nextSecond
+    };
+  }
+
+  function widenAncestorRowForHorizontalSplit(node, targetPaneKey) {
+    if (!node || node.type !== 'split') {
       return;
     }
-    for (const zoneName of ['left', 'middle', 'right']) {
-      dockLayoutState[zoneName] = (dockLayoutState[zoneName] || []).filter((existingKey) => {
-        return existingKey !== paneKey;
-      });
+    if (node.direction === 'row') {
+      const targetInFirst = containsPaneInTree(node.first, targetPaneKey);
+      const targetInSecond = containsPaneInTree(node.second, targetPaneKey);
+      if (targetInFirst && !containsPaneInTree(node.first, 'feed') && node.ratio < 0.36) {
+        node.ratio = 0.40;
+      }
+      else if (targetInSecond && !containsPaneInTree(node.second, 'feed') && node.ratio > 0.64) {
+        node.ratio = 0.60;
+      }
     }
-    dockLayoutState[targetZoneName].push(paneKey);
-    saveDockLayoutState();
-    applyDockLayout();
+    widenAncestorRowForHorizontalSplit(node.first, targetPaneKey);
+    widenAncestorRowForHorizontalSplit(node.second, targetPaneKey);
+  }
+
+  function insertPaneRelativeTo(node, sourcePaneKey, targetPaneKey, side) {
+    if (!node) {
+      return { type: 'leaf', pane: sourcePaneKey };
+    }
+    if (node.type === 'leaf') {
+      if (node.pane !== targetPaneKey) {
+        return node;
+      }
+      const splitDirection = (side === 'left' || side === 'right') ? 'row' : 'col';
+      const sourceIsFirst = side === 'left' || side === 'top';
+      const firstChild = sourceIsFirst ? { type: 'leaf', pane: sourcePaneKey } : { type: 'leaf', pane: targetPaneKey };
+      const secondChild = sourceIsFirst ? { type: 'leaf', pane: targetPaneKey } : { type: 'leaf', pane: sourcePaneKey };
+      let splitRatio = 0.5;
+      if (splitDirection === 'row') {
+        if (firstChild.pane === 'feed') {
+          splitRatio = 0.74;
+        }
+        else if (secondChild.pane === 'feed') {
+          splitRatio = 0.26;
+        }
+      }
+      return {
+        type: 'split',
+        direction: splitDirection,
+        ratio: splitRatio,
+        first: firstChild,
+        second: secondChild
+      };
+    }
+    return {
+      type: 'split',
+      direction: node.direction,
+      ratio: node.ratio,
+      first: insertPaneRelativeTo(node.first, sourcePaneKey, targetPaneKey, side),
+      second: insertPaneRelativeTo(node.second, sourcePaneKey, targetPaneKey, side)
+    };
+  }
+
+  function dockPaneRelativeTo(sourcePaneKey, targetPaneKey, side) {
+    if (!sourcePaneKey || !targetPaneKey || sourcePaneKey === targetPaneKey) {
+      return;
+    }
+    if (side !== 'left' && side !== 'right' && side !== 'top' && side !== 'bottom') {
+      return;
+    }
+    const strippedTree = removePaneFromTree(dockTreeState, sourcePaneKey);
+    if (!strippedTree) {
+      return;
+    }
+    if (side === 'left' || side === 'right') {
+      widenAncestorRowForHorizontalSplit(strippedTree, targetPaneKey);
+    }
+    const nextTree = insertPaneRelativeTo(strippedTree, sourcePaneKey, targetPaneKey, side);
+    if (!validateDockTree(nextTree)) {
+      return;
+    }
+    dockTreeState = nextTree;
+    saveDockTreeState();
+    renderDockTree();
+  }
+
+  function dockPaneAtRootEdge(sourcePaneKey, side) {
+    if (!sourcePaneKey) {
+      return;
+    }
+    if (side !== 'left' && side !== 'right' && side !== 'top' && side !== 'bottom') {
+      return;
+    }
+    const strippedTree = removePaneFromTree(dockTreeState, sourcePaneKey);
+    if (!strippedTree) {
+      return;
+    }
+    const splitDirection = (side === 'left' || side === 'right') ? 'row' : 'col';
+    const sourceIsFirst = side === 'left' || side === 'top';
+    const sourceLeaf = { type: 'leaf', pane: sourcePaneKey };
+    const firstChild = sourceIsFirst ? sourceLeaf : strippedTree;
+    const secondChild = sourceIsFirst ? strippedTree : sourceLeaf;
+    let splitRatio = 0.5;
+    if (splitDirection === 'col') {
+      if (sourcePaneKey === 'feed') {
+        splitRatio = sourceIsFirst ? 0.65 : 0.35;
+      }
+      else {
+        splitRatio = sourceIsFirst ? 0.24 : 0.76;
+      }
+    }
+    else {
+      if (sourcePaneKey === 'feed') {
+        splitRatio = sourceIsFirst ? 0.70 : 0.30;
+      }
+      else {
+        splitRatio = sourceIsFirst ? 0.22 : 0.78;
+      }
+    }
+    const nextTree = {
+      type: 'split',
+      direction: splitDirection,
+      ratio: splitRatio,
+      first: firstChild,
+      second: secondChild
+    };
+    if (!validateDockTree(nextTree)) {
+      return;
+    }
+    dockTreeState = nextTree;
+    saveDockTreeState();
+    renderDockTree();
   }
 
   function resetDockLayoutToDefault() {
-    dockLayoutState = defaultDockLayout();
-    saveDockLayoutState();
-    localStorage.removeItem('legion_dock_left_width');
-    localStorage.removeItem('legion_dock_middle_width');
-    localStorage.removeItem('legion_dock_right_width');
-    dockZoneLeft.style.width = '';
-    dockZoneMiddle.style.width = '';
-    dockZoneRight.style.width = '';
-    applyDockLayout();
+    dockTreeState = defaultDockTree();
+    saveDockTreeState();
+    renderDockTree();
     showInfoToast(t('toast_layout_reset'));
   }
 
-  function setupPaneResizers() {
-    const savedLeftWidth = Number(localStorage.getItem('legion_dock_left_width') || 0);
-    const savedMiddleWidth = Number(localStorage.getItem('legion_dock_middle_width') || 0);
-    const savedRightWidth = Number(localStorage.getItem('legion_dock_right_width') || 0);
-    if (savedLeftWidth >= 190 && savedLeftWidth <= 560) {
-      dockZoneLeft.style.width = savedLeftWidth + 'px';
+  function attachDockSplitterHandlers(splitterElement, splitNode, splitContainer, firstWrapper, secondWrapper) {
+    splitterElement.addEventListener('pointerdown', (downEvent) => {
+      if (window.innerWidth <= 860) {
+        return;
+      }
+      downEvent.preventDefault();
+      const isRowDirection = splitNode.direction === 'row';
+      const containerBounds = splitContainer.getBoundingClientRect();
+      const totalSpan = isRowDirection ? containerBounds.width : containerBounds.height;
+      if (totalSpan <= 40) {
+        return;
+      }
+      const startPointer = isRowDirection ? downEvent.clientX : downEvent.clientY;
+      const startRatio = splitNode.ratio;
+      splitterElement.classList.add('dragging');
+      const onPointerMove = (moveEvent) => {
+        const currentPointer = isRowDirection ? moveEvent.clientX : moveEvent.clientY;
+        const pointerDelta = currentPointer - startPointer;
+        const deltaRatio = pointerDelta / totalSpan;
+        const nextRatio = Math.max(0.10, Math.min(0.90, startRatio + deltaRatio));
+        splitNode.ratio = nextRatio;
+        firstWrapper.style.flexGrow = String(nextRatio);
+        secondWrapper.style.flexGrow = String(1 - nextRatio);
+      };
+      const onPointerUp = () => {
+        splitterElement.classList.remove('dragging');
+        saveDockTreeState();
+        window.removeEventListener('pointermove', onPointerMove);
+        window.removeEventListener('pointerup', onPointerUp);
+      };
+      window.addEventListener('pointermove', onPointerMove);
+      window.addEventListener('pointerup', onPointerUp);
+    });
+  }
+
+  function renderDockTree() {
+    if (!dockRoot) {
+      return;
     }
-    if (savedMiddleWidth >= 190 && savedMiddleWidth <= 560) {
-      dockZoneMiddle.style.width = savedMiddleWidth + 'px';
-    }
-    if (savedRightWidth >= 190 && savedRightWidth <= 560) {
-      dockZoneRight.style.width = savedRightWidth + 'px';
-    }
-    function attachResizer(resizerElement, targetZone, storageKey, invertDelta) {
-      resizerElement.addEventListener('pointerdown', (downEvent) => {
-        if (window.innerWidth <= 860 || targetZone.classList.contains('empty')) {
-          return;
+    const savedLogsScrollTop = logsElement ? logsElement.scrollTop : 0;
+    const savedChannelsScrollTop = channelsListElement ? channelsListElement.scrollTop : 0;
+    const savedAgentsScrollTop = agentsListElement ? agentsListElement.scrollTop : 0;
+    const savedWorkspacesScrollTop = workspaceRailList ? workspaceRailList.scrollTop : 0;
+
+    const paneElementMap = {
+      workspaces: workspacesPane,
+      channels: channelsPane,
+      agents: agentsPane,
+      feed: feedSection
+    };
+
+    function getCollapsedSpanPx(node, axisDirection) {
+      if (!node) {
+        return null;
+      }
+      if (node.type === 'leaf') {
+        const leafPaneElement = paneElementMap[node.pane];
+        if (leafPaneElement && leafPaneElement.classList.contains('collapsed')) {
+          return 38;
         }
-        downEvent.preventDefault();
-        const startX = downEvent.clientX;
-        const startWidth = targetZone.getBoundingClientRect().width;
-        resizerElement.classList.add('dragging');
-        const onMove = (moveEvent) => {
-          const deltaX = moveEvent.clientX - startX;
-          const adjustedDelta = invertDelta ? -deltaX : deltaX;
-          const nextWidth = Math.max(190, Math.min(540, startWidth + adjustedDelta));
-          targetZone.style.width = nextWidth + 'px';
-        };
-        const onUp = () => {
-          resizerElement.classList.remove('dragging');
-          localStorage.setItem(storageKey, String(Math.round(targetZone.getBoundingClientRect().width)));
-          window.removeEventListener('pointermove', onMove);
-          window.removeEventListener('pointerup', onUp);
-        };
-        window.addEventListener('pointermove', onMove);
-        window.addEventListener('pointerup', onUp);
-      });
+        return null;
+      }
+      const firstSpan = getCollapsedSpanPx(node.first, node.direction);
+      const secondSpan = getCollapsedSpanPx(node.second, node.direction);
+      if (firstSpan === null || secondSpan === null) {
+        return null;
+      }
+      if (node.direction === axisDirection) {
+        return firstSpan + secondSpan + 1;
+      }
+      return Math.max(firstSpan, secondSpan);
     }
-    attachResizer(resizerLeft, dockZoneLeft, 'legion_dock_left_width', false);
-    attachResizer(resizerRight, dockZoneMiddle, 'legion_dock_middle_width', false);
-    attachResizer(resizerFarRight, dockZoneRight, 'legion_dock_right_width', true);
+
+    function buildNodeElement(node, isNarrowWidth) {
+      if (node.type === 'leaf') {
+        const leafElement = document.createElement('div');
+        leafElement.className = 'dock-leaf';
+        leafElement.setAttribute('data-leaf-pane', node.pane);
+        const targetPaneElement = paneElementMap[node.pane];
+        if (targetPaneElement) {
+          const isVerticalCollapsedBar = Boolean(isNarrowWidth && targetPaneElement.classList.contains('collapsed'));
+          targetPaneElement.classList.toggle('dock-bar-vertical', isVerticalCollapsedBar);
+          leafElement.appendChild(targetPaneElement);
+        }
+        return leafElement;
+      }
+
+      const splitContainer = document.createElement('div');
+      const isRowDirection = node.direction === 'row';
+      splitContainer.className = 'dock-split ' + (isRowDirection ? 'dock-split-row' : 'dock-split-col');
+
+      const firstCollapsedSpan = getCollapsedSpanPx(node.first, node.direction);
+      const secondCollapsedSpan = getCollapsedSpanPx(node.second, node.direction);
+      const firstIsNarrow = isNarrowWidth || (isRowDirection && firstCollapsedSpan !== null);
+      const secondIsNarrow = isNarrowWidth || (isRowDirection && secondCollapsedSpan !== null);
+
+      const firstWrapper = buildNodeElement(node.first, firstIsNarrow);
+      const secondWrapper = buildNodeElement(node.second, secondIsNarrow);
+
+      if (firstCollapsedSpan !== null && secondCollapsedSpan === null) {
+        firstWrapper.style.flex = '0 0 ' + firstCollapsedSpan + 'px';
+        secondWrapper.style.flex = '1 1 0';
+      }
+      else if (secondCollapsedSpan !== null && firstCollapsedSpan === null) {
+        firstWrapper.style.flex = '1 1 0';
+        secondWrapper.style.flex = '0 0 ' + secondCollapsedSpan + 'px';
+      }
+      else if (firstCollapsedSpan !== null && secondCollapsedSpan !== null) {
+        firstWrapper.style.flex = String(firstCollapsedSpan) + ' 1 0';
+        secondWrapper.style.flex = String(secondCollapsedSpan) + ' 1 0';
+      }
+      else {
+        firstWrapper.style.flex = String(node.ratio) + ' 1 0';
+        secondWrapper.style.flex = String(1 - node.ratio) + ' 1 0';
+      }
+
+      const isSplitterLocked = firstCollapsedSpan !== null || secondCollapsedSpan !== null;
+      const splitterElement = document.createElement('div');
+      splitterElement.className = 'dock-splitter '
+        + (isRowDirection ? 'dock-splitter-row' : 'dock-splitter-col')
+        + (isSplitterLocked ? ' dock-splitter-locked' : '');
+      splitterElement.setAttribute('role', 'separator');
+      splitterElement.setAttribute('aria-orientation', isRowDirection ? 'vertical' : 'horizontal');
+
+      splitContainer.appendChild(firstWrapper);
+      splitContainer.appendChild(splitterElement);
+      splitContainer.appendChild(secondWrapper);
+
+      if (!isSplitterLocked) {
+        attachDockSplitterHandlers(splitterElement, node, splitContainer, firstWrapper, secondWrapper);
+      }
+      return splitContainer;
+    }
+
+    const rootElement = buildNodeElement(dockTreeState, false);
+    rootElement.style.flex = '1 1 0';
+    dockRoot.replaceChildren(rootElement);
+
+    if (logsElement) {
+      logsElement.scrollTop = savedLogsScrollTop;
+    }
+    if (channelsListElement) {
+      channelsListElement.scrollTop = savedChannelsScrollTop;
+    }
+    if (agentsListElement) {
+      agentsListElement.scrollTop = savedAgentsScrollTop;
+    }
+    if (workspaceRailList) {
+      workspaceRailList.scrollTop = savedWorkspacesScrollTop;
+    }
+  }
+
+  function computeDropSide(targetBounds, clientX, clientY) {
+    const safeWidth = Math.max(1, targetBounds.width);
+    const safeHeight = Math.max(1, targetBounds.height);
+    const normalizedX = (clientX - targetBounds.left) / safeWidth;
+    const normalizedY = (clientY - targetBounds.top) / safeHeight;
+    const distanceLeft = normalizedX;
+    const distanceRight = 1 - normalizedX;
+    const distanceTop = normalizedY;
+    const distanceBottom = 1 - normalizedY;
+    const minDistance = Math.min(distanceLeft, distanceRight, distanceTop, distanceBottom);
+    if (minDistance === distanceLeft) {
+      return 'left';
+    }
+    if (minDistance === distanceRight) {
+      return 'right';
+    }
+    if (minDistance === distanceTop) {
+      return 'top';
+    }
+    return 'bottom';
+  }
+
+  function detectRootEdgeDropSide(rootBounds, clientX, clientY) {
+    const outerEdgeThreshold = 36;
+    const distanceTop = Math.abs(clientY - rootBounds.top);
+    const distanceBottom = Math.abs(rootBounds.bottom - clientY);
+    const distanceLeft = Math.abs(clientX - rootBounds.left);
+    const distanceRight = Math.abs(rootBounds.right - clientX);
+    const minDistance = Math.min(distanceTop, distanceBottom, distanceLeft, distanceRight);
+    if (minDistance > outerEdgeThreshold) {
+      return '';
+    }
+    if (minDistance === distanceTop) {
+      return 'top';
+    }
+    if (minDistance === distanceBottom) {
+      return 'bottom';
+    }
+    if (minDistance === distanceLeft) {
+      return 'left';
+    }
+    return 'right';
+  }
+
+  function showDockDropOverlay(targetBounds, side, isRootEdge) {
+    if (!dockDropOverlay || !dockDropBadge) {
+      return;
+    }
+    let overlayLeft = targetBounds.left;
+    let overlayTop = targetBounds.top;
+    let overlayWidth = targetBounds.width;
+    let overlayHeight = targetBounds.height;
+    let badgeText = t('dock_side_left');
+    if (isRootEdge) {
+      if (side === 'left') {
+        overlayWidth = targetBounds.width * 0.22;
+        badgeText = t('dock_root_left');
+      }
+      else if (side === 'right') {
+        overlayWidth = targetBounds.width * 0.22;
+        overlayLeft = targetBounds.left + targetBounds.width - overlayWidth;
+        badgeText = t('dock_root_right');
+      }
+      else if (side === 'top') {
+        overlayHeight = targetBounds.height * 0.24;
+        badgeText = t('dock_root_top');
+      }
+      else {
+        overlayHeight = targetBounds.height * 0.24;
+        overlayTop = targetBounds.top + targetBounds.height - overlayHeight;
+        badgeText = t('dock_root_bottom');
+      }
+    }
+    else if (side === 'left') {
+      overlayWidth = targetBounds.width * 0.5;
+      badgeText = t('dock_side_left');
+    }
+    else if (side === 'right') {
+      overlayWidth = targetBounds.width * 0.5;
+      overlayLeft = targetBounds.left + overlayWidth;
+      badgeText = t('dock_side_right');
+    }
+    else if (side === 'top') {
+      overlayHeight = targetBounds.height * 0.5;
+      badgeText = t('dock_side_top');
+    }
+    else {
+      overlayHeight = targetBounds.height * 0.5;
+      overlayTop = targetBounds.top + overlayHeight;
+      badgeText = t('dock_side_bottom');
+    }
+    dockDropOverlay.style.left = Math.round(overlayLeft) + 'px';
+    dockDropOverlay.style.top = Math.round(overlayTop) + 'px';
+    dockDropOverlay.style.width = Math.round(overlayWidth) + 'px';
+    dockDropOverlay.style.height = Math.round(overlayHeight) + 'px';
+    dockDropBadge.textContent = badgeText;
+    dockDropOverlay.classList.remove('hidden');
+  }
+
+  function hideDockDropOverlay() {
+    activeDockHoverTarget = '';
+    activeDockHoverSide = '';
+    if (dockDropOverlay) {
+      dockDropOverlay.classList.add('hidden');
+    }
   }
 
   function initSidebarPaneControls() {
-    const toggleAgentsBtn = document.getElementById('toggleAgentsSectionBtn');
-    const toggleChannelsBtn = document.getElementById('toggleChannelsSectionBtn');
-    const setSection = (buttonElement, listElement, storageKey, collapsed, persist) => {
-      buttonElement.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
-      listElement.classList.toggle('collapsed-list', collapsed);
-      if (persist) {
-        localStorage.setItem(storageKey, collapsed ? '1' : '0');
-      }
-    };
     const setPane = (paneElement, storageKey, collapsed, persist) => {
       paneElement.classList.toggle('collapsed', collapsed);
       if (persist) {
         localStorage.setItem(storageKey, collapsed ? '1' : '0');
       }
-      applyDockLayout();
+      renderDockTree();
     };
-    setSection(toggleAgentsBtn, agentsListElement, 'legion_agents_section_collapsed', localStorage.getItem('legion_agents_section_collapsed') === '1', false);
-    setSection(toggleChannelsBtn, channelsListElement, 'legion_channels_section_collapsed', localStorage.getItem('legion_channels_section_collapsed') === '1', false);
+
+    setPane(workspacesPane, 'legion_workspaces_pane_collapsed', localStorage.getItem('legion_workspaces_pane_collapsed') === '1', false);
     setPane(agentsPane, 'legion_agents_pane_collapsed', localStorage.getItem('legion_agents_pane_collapsed') === '1', false);
     setPane(channelsPane, 'legion_channels_pane_collapsed', localStorage.getItem('legion_channels_pane_collapsed') === '1', false);
 
-    toggleAgentsBtn.addEventListener('click', () => {
-      setSection(toggleAgentsBtn, agentsListElement, 'legion_agents_section_collapsed', !agentsListElement.classList.contains('collapsed-list'), true);
-    });
-    toggleChannelsBtn.addEventListener('click', () => {
-      setSection(toggleChannelsBtn, channelsListElement, 'legion_channels_section_collapsed', !channelsListElement.classList.contains('collapsed-list'), true);
-    });
-    document.getElementById('collapseAgentsPaneBtn').addEventListener('click', () => {
-      setPane(agentsPane, 'legion_agents_pane_collapsed', true, true);
-    });
-    document.getElementById('expandAgentsPaneBtn').addEventListener('click', () => {
-      setPane(agentsPane, 'legion_agents_pane_collapsed', false, true);
-    });
-    document.getElementById('collapseChannelsPaneBtn').addEventListener('click', () => {
-      setPane(channelsPane, 'legion_channels_pane_collapsed', true, true);
-    });
-    document.getElementById('expandChannelsPaneBtn').addEventListener('click', () => {
-      setPane(channelsPane, 'legion_channels_pane_collapsed', false, true);
-    });
+    const wirePaneCollapse = (paneElement, collapseButtonId, expandButtonId, storageKey) => {
+      const collapseButton = document.getElementById(collapseButtonId);
+      const expandButton = document.getElementById(expandButtonId);
+      const collapsedBar = paneElement ? paneElement.querySelector('.pane-collapsed-bar') : null;
+      if (collapseButton) {
+        collapseButton.addEventListener('click', () => {
+          setPane(paneElement, storageKey, true, true);
+        });
+      }
+      if (expandButton) {
+        expandButton.addEventListener('click', (event) => {
+          event.stopPropagation();
+          setPane(paneElement, storageKey, false, true);
+        });
+      }
+      if (collapsedBar) {
+        collapsedBar.addEventListener('click', () => {
+          setPane(paneElement, storageKey, false, true);
+        });
+      }
+    };
+    wirePaneCollapse(workspacesPane, 'collapseWorkspacesPaneBtn', 'expandWorkspacesPaneBtn', 'legion_workspaces_pane_collapsed');
+    wirePaneCollapse(agentsPane, 'collapseAgentsPaneBtn', 'expandAgentsPaneBtn', 'legion_agents_pane_collapsed');
+    wirePaneCollapse(channelsPane, 'collapseChannelsPaneBtn', 'expandChannelsPaneBtn', 'legion_channels_pane_collapsed');
 
-    [channelsPaneHeader, agentsPaneHeader].forEach((headerElement) => {
-      const parentPane = headerElement.closest('.pane');
-      const paneKey = parentPane ? parentPane.getAttribute('data-pane-key') : '';
-      headerElement.addEventListener('dragstart', (event) => {
+    const dockHeaderPairs = [
+      { header: workspacesPaneHeader, pane: workspacesPane, key: 'workspaces' },
+      { header: channelsPaneHeader, pane: channelsPane, key: 'channels' },
+      { header: agentsPaneHeader, pane: agentsPane, key: 'agents' },
+      { header: feedHeader, pane: feedSection, key: 'feed' }
+    ];
+
+    for (const pairItem of dockHeaderPairs) {
+      if (!pairItem.header || !pairItem.pane) {
+        continue;
+      }
+      pairItem.header.addEventListener('dragstart', (event) => {
         if (window.innerWidth <= 860 || isCoarsePointer()) {
           event.preventDefault();
           return;
         }
-        dockDraggingPaneKey = paneKey || '';
-        if (parentPane) {
-          parentPane.classList.add('dock-dragging');
+        if (event.target && event.target.closest('button, input, textarea, select')) {
+          event.preventDefault();
+          return;
         }
+        dockDraggingPaneKey = pairItem.key;
+        pairItem.pane.classList.add('dock-dragging');
         if (event.dataTransfer) {
-          event.dataTransfer.setData('text/x-legion-pane', dockDraggingPaneKey);
+          event.dataTransfer.setData('text/x-legion-pane', pairItem.key);
+          event.dataTransfer.setData('text/plain', pairItem.key);
           event.dataTransfer.effectAllowed = 'move';
         }
       });
-      headerElement.addEventListener('dragend', () => {
+      pairItem.header.addEventListener('dragend', () => {
         dockDraggingPaneKey = '';
-        if (parentPane) {
-          parentPane.classList.remove('dock-dragging');
-        }
-        document.querySelectorAll('.dock-drop-active').forEach((zoneElement) => {
-          zoneElement.classList.remove('dock-drop-active');
-        });
+        pairItem.pane.classList.remove('dock-dragging');
+        hideDockDropOverlay();
       });
-      headerElement.addEventListener('contextmenu', (event) => {
-        if (window.innerWidth <= 860 || !paneKey) {
+      pairItem.header.addEventListener('contextmenu', (event) => {
+        if (window.innerWidth <= 860) {
           return;
         }
         event.preventDefault();
         event.stopPropagation();
-        openCardContextMenu(event.clientX, event.clientY, [
-          {
+        const menuItems = [];
+        if (pairItem.key !== 'feed') {
+          menuItems.push({
             icon: 'ico-collapse-left',
             label: t('ctx_dock_left'),
             onClick: () => {
-              movePaneToDockZone(paneKey, 'left');
+              dockPaneRelativeTo(pairItem.key, 'feed', 'left');
             }
-          },
-          {
-            icon: 'ico-expand-right',
-            label: t('ctx_dock_middle'),
-            onClick: () => {
-              movePaneToDockZone(paneKey, 'middle');
-            }
-          },
-          {
+          });
+          if (pairItem.key !== 'channels') {
+            menuItems.push({
+              icon: 'ico-expand-right',
+              label: t('ctx_dock_middle'),
+              onClick: () => {
+                dockPaneRelativeTo(pairItem.key, 'channels', 'right');
+              }
+            });
+          }
+          menuItems.push({
             icon: 'ico-expand-right',
             label: t('ctx_dock_right'),
             onClick: () => {
-              movePaneToDockZone(paneKey, 'right');
+              dockPaneRelativeTo(pairItem.key, 'feed', 'right');
             }
-          },
-          { separator: true },
-          {
-            icon: 'ico-refresh',
-            label: t('ctx_dock_reset'),
-            onClick: resetDockLayoutToDefault
+          });
+        }
+        if (menuItems.length > 0) {
+          openCardContextMenu(event.clientX, event.clientY, menuItems);
+        }
+      });
+    }
+
+    if (dockRoot) {
+      dockRoot.addEventListener('dragover', (event) => {
+        if (!dockDraggingPaneKey || window.innerWidth <= 860) {
+          return;
+        }
+        event.preventDefault();
+        const rootBounds = dockRoot.getBoundingClientRect();
+        const rootEdgeSide = detectRootEdgeDropSide(rootBounds, event.clientX, event.clientY);
+        if (rootEdgeSide) {
+          activeDockHoverTarget = '__root__';
+          activeDockHoverSide = rootEdgeSide;
+          showDockDropOverlay(rootBounds, rootEdgeSide, true);
+          return;
+        }
+        const targetPaneElement = (event.target && event.target.closest)
+          ? event.target.closest('[data-pane-key]')
+          : null;
+        if (!targetPaneElement) {
+          if (!activeDockHoverTarget) {
+            hideDockDropOverlay();
           }
-        ]);
+          return;
+        }
+        const targetPaneKey = targetPaneElement.getAttribute('data-pane-key');
+        if (!targetPaneKey || targetPaneKey === dockDraggingPaneKey) {
+          hideDockDropOverlay();
+          return;
+        }
+        const targetBounds = targetPaneElement.getBoundingClientRect();
+        const dropSide = computeDropSide(targetBounds, event.clientX, event.clientY);
+        activeDockHoverTarget = targetPaneKey;
+        activeDockHoverSide = dropSide;
+        showDockDropOverlay(targetBounds, dropSide, false);
       });
-    });
-
-    [dockZoneLeft, dockZoneMiddle, dockZoneRight].forEach((zoneElement) => {
-      const zoneName = zoneElement.getAttribute('data-dock-zone');
-      zoneElement.addEventListener('dragover', (event) => {
+      dockRoot.addEventListener('drop', (event) => {
         if (!dockDraggingPaneKey || window.innerWidth <= 860) {
           return;
         }
         event.preventDefault();
-        zoneElement.classList.add('dock-drop-active');
-      });
-      zoneElement.addEventListener('dragleave', () => {
-        zoneElement.classList.remove('dock-drop-active');
-      });
-      zoneElement.addEventListener('drop', (event) => {
-        if (!dockDraggingPaneKey || window.innerWidth <= 860) {
-          return;
+        event.stopPropagation();
+        const sourceKey = dockDraggingPaneKey;
+        let resolvedTargetKey = activeDockHoverTarget;
+        let resolvedSide = activeDockHoverSide;
+        if (!resolvedTargetKey || !resolvedSide) {
+          const rootBounds = dockRoot.getBoundingClientRect();
+          const rootEdgeSide = detectRootEdgeDropSide(rootBounds, event.clientX, event.clientY);
+          if (rootEdgeSide) {
+            resolvedTargetKey = '__root__';
+            resolvedSide = rootEdgeSide;
+          }
+          else {
+            const fallbackPaneElement = (event.target && event.target.closest)
+              ? event.target.closest('[data-pane-key]')
+              : null;
+            if (fallbackPaneElement) {
+              const fallbackKey = fallbackPaneElement.getAttribute('data-pane-key');
+              if (fallbackKey && fallbackKey !== sourceKey) {
+                const fallbackBounds = fallbackPaneElement.getBoundingClientRect();
+                resolvedTargetKey = fallbackKey;
+                resolvedSide = computeDropSide(fallbackBounds, event.clientX, event.clientY);
+              }
+            }
+          }
         }
-        event.preventDefault();
-        zoneElement.classList.remove('dock-drop-active');
-        movePaneToDockZone(dockDraggingPaneKey, zoneName);
         dockDraggingPaneKey = '';
+        hideDockDropOverlay();
+        document.querySelectorAll('.dock-dragging').forEach((draggingElement) => {
+          draggingElement.classList.remove('dock-dragging');
+        });
+        if (sourceKey && resolvedTargetKey === '__root__' && resolvedSide) {
+          dockPaneAtRootEdge(sourceKey, resolvedSide);
+        }
+        else if (sourceKey && resolvedTargetKey && resolvedSide && sourceKey !== resolvedTargetKey) {
+          dockPaneRelativeTo(sourceKey, resolvedTargetKey, resolvedSide);
+        }
       });
-    });
+      dockRoot.addEventListener('dragleave', (event) => {
+        if (!dockDraggingPaneKey) {
+          return;
+        }
+        if (event.relatedTarget && dockRoot.contains(event.relatedTarget)) {
+          return;
+        }
+        hideDockDropOverlay();
+      });
+    }
 
-    applyDockLayout();
+    renderDockTree();
   }
 
   async function copyText(textValue, buttonElement) {
@@ -5905,7 +6451,7 @@ catch (ignoredError) {
       if (!targetElement) {
         return;
       }
-      if (targetElement.closest('.agent-card, .channel-card, .pane-header')) {
+      if (targetElement.closest('.agent-card, .channel-card, .workspace-list-card, .pane-header, .feed-header')) {
         return;
       }
       event.preventDefault();
@@ -5982,7 +6528,13 @@ catch (ignoredError) {
       }
 
       const linkElement = targetElement.closest('a.msg-link');
-      const messageItemElement = targetElement.closest('.msg-item');
+      let messageItemElement = targetElement.closest('.msg-item');
+      if (!messageItemElement) {
+        const messageGroupElement = targetElement.closest('.msg-group');
+        if (messageGroupElement) {
+          messageItemElement = messageGroupElement.querySelector('.msg-item');
+        }
+      }
       if (selectedText.trim()) {
         menuItems.push({
           icon: 'ico-copy',
@@ -6094,7 +6646,6 @@ catch (ignoredError) {
 
     filterInput.addEventListener('input', renderLogs);
     userBadgeBtn.addEventListener('click', () => openSettingsPage('profile'));
-    optionsBadgeBtn.addEventListener('click', () => openSettingsPage('appearance'));
     document.getElementById('backToWorkspaceBtn').addEventListener('click', closeSettingsPage);
     document.querySelectorAll('.settings-nav-btn').forEach((button) => {
       button.addEventListener('click', () => switchSettingsTab(button.getAttribute('data-settings-tab')));
@@ -6167,7 +6718,18 @@ catch (ignoredError) {
     });
 
     workspaceRailList.addEventListener('click', async (event) => {
-      const itemBtn = event.target.closest('.workspace-rail-item');
+      const editBtn = event.target.closest('[data-ws-action="edit"]');
+      if (editBtn) {
+        const targetId = editBtn.getAttribute('data-workspace-id');
+        const targetWorkspace = cachedWorkspaces.find((workspaceRecord) => {
+          return workspaceRecord.id === targetId;
+        });
+        if (targetWorkspace) {
+          openWorkspaceDialog(targetWorkspace);
+        }
+        return;
+      }
+      const itemBtn = event.target.closest('[data-workspace-id]');
       if (!itemBtn) {
         return;
       }
@@ -6175,6 +6737,61 @@ catch (ignoredError) {
       if (nextId) {
         await switchWorkspace(nextId);
       }
+    });
+    workspaceRailList.addEventListener('contextmenu', (event) => {
+      const workspaceCard = event.target.closest('.workspace-list-card');
+      if (!workspaceCard) {
+        return;
+      }
+      event.preventDefault();
+      event.stopPropagation();
+      const workspaceId = workspaceCard.getAttribute('data-workspace-id');
+      const workspaceRecord = cachedWorkspaces.find((item) => {
+        return item.id === workspaceId;
+      });
+      if (!workspaceRecord) {
+        return;
+      }
+      const editLabel = t('ctx_edit');
+      const moveUpLabel = t('ctx_move_up');
+      const moveDownLabel = t('ctx_move_down');
+      const deleteLabel = t('ctx_delete');
+      const menuItems = [
+        {
+          icon: 'ico-settings',
+          label: editLabel,
+          onClick: () => {
+            openWorkspaceDialog(workspaceRecord);
+          }
+        },
+        { separator: true },
+        {
+          icon: 'ico-up',
+          label: moveUpLabel,
+          onClick: () => {
+            moveWorkspaceOrder(workspaceId, -1);
+          }
+        },
+        {
+          icon: 'ico-down',
+          label: moveDownLabel,
+          onClick: () => {
+            moveWorkspaceOrder(workspaceId, 1);
+          }
+        }
+      ];
+      if (cachedWorkspaces.length > 1) {
+        menuItems.push({ separator: true });
+        menuItems.push({
+          icon: 'ico-delete',
+          label: deleteLabel,
+          danger: true,
+          onClick: () => {
+            deleteWorkspaceById(workspaceId);
+          }
+        });
+      }
+      openCardContextMenu(event.clientX, event.clientY, menuItems);
     });
     mobileWorkspaceBar.addEventListener('click', async (event) => {
       const addChip = event.target.closest('[data-mobile-add-ws]');
@@ -6193,32 +6810,11 @@ catch (ignoredError) {
     addWorkspaceRailBtn.addEventListener('click', () => {
       openWorkspaceDialog(null);
     });
-    openWorkspaceListBtn.addEventListener('click', () => {
-      renderWorkspaceNavigation();
-      openDialogModal(workspaceListDialog);
-    });
     if (settingsAddWorkspaceBtn) {
       settingsAddWorkspaceBtn.addEventListener('click', () => {
         openWorkspaceDialog(null);
       });
     }
-    document.getElementById('modalAddWorkspaceBtn').addEventListener('click', () => {
-      openWorkspaceDialog(null);
-    });
-    document.getElementById('closeWorkspaceListDialogBtn').addEventListener('click', () => {
-      closeDialogModal(workspaceListDialog);
-    });
-    workspaceProfileHeader.addEventListener('click', (event) => {
-      const editBtn = event.target.closest('#editActiveWorkspaceBtn');
-      const activeWs = getActiveWorkspaceRecord();
-      if (editBtn) {
-        openWorkspaceDialog(activeWs);
-      }
-      else {
-        renderWorkspaceNavigation();
-        openDialogModal(workspaceListDialog);
-      }
-    });
 
     function handleWorkspaceCardContainerClick(containerElement) {
       if (!containerElement) {
@@ -6257,9 +6853,6 @@ catch (ignoredError) {
           const wsId = card.getAttribute('data-workspace-id');
           if (wsId) {
             await switchWorkspace(wsId);
-            if (workspaceListDialog.open) {
-              closeDialogModal(workspaceListDialog);
-            }
             if (settingsOpen) {
               closeSettingsPage();
             }
@@ -6268,7 +6861,6 @@ catch (ignoredError) {
       });
     }
     handleWorkspaceCardContainerClick(settingsWorkspaceCards);
-    handleWorkspaceCardContainerClick(workspaceListDialogGrid);
 
     document.getElementById('closeWorkspaceDialogBtn').addEventListener('click', () => {
       closeDialogModal(workspaceDialog);
@@ -6909,6 +7501,16 @@ catch (ignoredError) {
 
     document.getElementById('closeMessageInfoBtn').addEventListener('click', () => closeDialogModal(messageInfoDialog));
     document.getElementById('closeMessageInfoFooterBtn').addEventListener('click', () => closeDialogModal(messageInfoDialog));
+    messageInfoTabSummaryBtn.addEventListener('click', () => {
+      setMessageInfoViewMode('summary');
+    });
+    messageInfoTabRawBtn.addEventListener('click', () => {
+      setMessageInfoViewMode('raw');
+    });
+    copyMessageInfoBtn.addEventListener('click', () => {
+      const textToCopy = activeMessageInfoMode === 'raw' ? messageInfoRaw.textContent : messageInfoBody.textContent;
+      copyText(textToCopy);
+    });
     document.getElementById('closeMediaPreviewBtn').addEventListener('click', () => closeDialogModal(mediaPreviewDialog));
     document.getElementById('copyAiGuideBtn').addEventListener('click', () => copyText(aiGuideContent.textContent, document.getElementById('copyAiGuideBtn')));
 
@@ -7051,6 +7653,9 @@ catch (ignoredError) {
     });
 
     feedSection.addEventListener('dragover', (event) => {
+      if (dockDraggingPaneKey) {
+        return;
+      }
       if (event.dataTransfer && Array.from(event.dataTransfer.types || []).includes('Files')) {
         event.preventDefault();
         feedSection.classList.add('file-drag-over');
@@ -7058,6 +7663,9 @@ catch (ignoredError) {
     });
     feedSection.addEventListener('dragleave', () => feedSection.classList.remove('file-drag-over'));
     feedSection.addEventListener('drop', (event) => {
+      if (dockDraggingPaneKey) {
+        return;
+      }
       feedSection.classList.remove('file-drag-over');
       if (event.dataTransfer && event.dataTransfer.files && event.dataTransfer.files.length) {
         event.preventDefault();
@@ -7176,7 +7784,6 @@ catch (ignoredError) {
     initAppearanceSettings();
     applyTranslations();
     setupMobileViewportSync();
-    setupPaneResizers();
     initSidebarPaneControls();
     bindAllEventListeners();
 

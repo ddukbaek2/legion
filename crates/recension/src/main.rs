@@ -37,6 +37,7 @@ const VERSION_GENERATIONS: &[(&str, u32)] = &[
     ("0.3.6", 7),
     ("0.3.7", 7),
     ("0.3.8", 7),
+    ("0.3.9", 7),
 ];
 
 #[derive(Parser)]
@@ -2666,7 +2667,7 @@ mod tests {
                  created_at TEXT NOT NULL
              );
              INSERT INTO settings (key, value) VALUES ('schema_version', '0.3.5');
-             INSERT INTO settings (key, value) VALUES ('legion_name', 'VanillaPunch');
+             INSERT INTO settings (key, value) VALUES ('legion_name', 'SampleStudio');
              INSERT INTO settings (key, value) VALUES ('legion_description', 'Game Studio');
              INSERT INTO agents (id, name, token, role, last_seen, wake_url, auto_wake)
              VALUES ('agent600000000000000000000000001', 'alpha', 'tok60000000000000000000000000001', 'Dev', '2026-12-15T00:00:00Z', '', 1);
@@ -2704,7 +2705,7 @@ mod tests {
                 |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
             )
             .unwrap();
-        assert_eq!(ws_name, "VanillaPunch");
+        assert_eq!(ws_name, "SampleStudio");
         assert_eq!(ws_desc, "Game Studio");
 
         let default_ws_setting: String = migrated_conn
