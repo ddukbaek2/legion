@@ -504,8 +504,8 @@ catch (ignoredError) {
   .feed-header[draggable="true"] { cursor: grab; }
   .pane-header[draggable="true"]:active,
   .feed-header[draggable="true"]:active { cursor: grabbing; }
-  .pane-drag-grip { color: var(--muted); font-size: 0.9em; letter-spacing: -1px; user-select: none; cursor: grab; opacity: 0.72; }
-  .pane-title-label { font-weight: 600; font-size: 0.9em; color: var(--text-strong); cursor: grab; user-select: none; }
+  .pane-drag-grip { color: var(--muted); font-size: 0.9em; letter-spacing: -1px; user-select: none; cursor: grab; opacity: 0.72; flex-shrink: 0; }
+  .pane-title-label { font-weight: 600; font-size: 0.9em; color: var(--text-strong); cursor: grab; user-select: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .pane.collapsed { width: 100% !important; min-width: 0 !important; flex: 1 1 0; padding: 6px 8px; align-items: center; justify-content: flex-start; gap: 8px; }
   .pane.collapsed > :not(.pane-collapsed-bar) { display: none !important; }
   .pane-collapsed-bar { display: none; flex-direction: row; align-items: center; gap: 8px; width: 100%; cursor: pointer; }
@@ -515,9 +515,9 @@ catch (ignoredError) {
   .pane.collapsed.dock-bar-vertical .pane-collapsed-bar { flex-direction: column; align-items: center; gap: 10px; }
   .pane.collapsed.dock-bar-vertical .pane-collapsed-label { writing-mode: vertical-rl; text-orientation: mixed; }
   .pane-header { min-block-size: 44px; padding: 6px 12px; display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-shrink: 0; }
-  .pane-header-left { display: flex; align-items: center; gap: 6px; min-width: 0; }
-  .pane-count { font-size: 0.82em; color: var(--muted); font-weight: 500; background: var(--badge-bg); padding: 1px 6px; border-radius: var(--radius-pill); }
-  .pane-header-actions { display: flex; align-items: center; gap: 3px; }
+  .pane-header-left { display: flex; align-items: center; gap: 6px; min-width: 0; overflow: hidden; }
+  .pane-count { font-size: 0.82em; color: var(--muted); font-weight: 500; background: var(--badge-bg); padding: 1px 6px; border-radius: var(--radius-pill); flex-shrink: 0; }
+  .pane-header-actions { display: flex; align-items: center; gap: 3px; flex-shrink: 0; }
   .pane-pinned { padding: 2px var(--pane-pad) 8px; margin-bottom: 4px; border-bottom: 1px solid var(--border); flex-shrink: 0; display: flex; flex-direction: column; gap: 4px; }
   .pane-list { flex: 1; overflow-y: auto; padding: 2px var(--pane-pad) 12px; display: flex; flex-direction: column; gap: var(--card-gap); }
 
@@ -6778,6 +6778,59 @@ catch (ignoredError) {
     showInfoToast(t('toast_layout_reset'));
   }
 
+  function getDockPaneElement(paneKey) {
+    if (paneKey === 'workspaces') {
+      return workspacesPane;
+    }
+    if (paneKey === 'channels') {
+      return channelsPane;
+    }
+    if (paneKey === 'agents') {
+      return agentsPane;
+    }
+    if (paneKey === 'feed') {
+      return feedSection;
+    }
+    return null;
+  }
+
+  function getDockNodeMinSpanPx(node, axisDirection) {
+    if (!node) {
+      return 120;
+    }
+    if (node.type === 'leaf') {
+      const leafPaneElement = getDockPaneElement(node.pane);
+      if (leafPaneElement && leafPaneElement.classList.contains('collapsed')) {
+        return 38;
+      }
+      if (axisDirection === 'row') {
+        if (node.pane === 'workspaces') {
+          return 210;
+        }
+        if (node.pane === 'channels') {
+          return 185;
+        }
+        if (node.pane === 'agents') {
+          return 200;
+        }
+        if (node.pane === 'feed') {
+          return 260;
+        }
+        return 185;
+      }
+      if (node.pane === 'feed') {
+        return 220;
+      }
+      return 120;
+    }
+    const firstMinSpan = getDockNodeMinSpanPx(node.first, node.direction);
+    const secondMinSpan = getDockNodeMinSpanPx(node.second, node.direction);
+    if (node.direction === axisDirection) {
+      return firstMinSpan + secondMinSpan + 1;
+    }
+    return Math.max(firstMinSpan, secondMinSpan);
+  }
+
   function attachDockSplitterHandlers(splitterElement, splitNode, splitContainer, firstWrapper, secondWrapper) {
     splitterElement.addEventListener('pointerdown', (downEvent) => {
       if (window.innerWidth <= 860) {
@@ -6790,6 +6843,15 @@ catch (ignoredError) {
       if (totalSpan <= 40) {
         return;
       }
+      const firstMinSpan = getDockNodeMinSpanPx(splitNode.first, splitNode.direction);
+      const secondMinSpan = getDockNodeMinSpanPx(splitNode.second, splitNode.direction);
+      let minRatio = Math.max(0.08, firstMinSpan / totalSpan);
+      let maxRatio = Math.min(0.92, 1 - (secondMinSpan / totalSpan));
+      if (minRatio > maxRatio) {
+        const balancedRatio = firstMinSpan / Math.max(1, firstMinSpan + secondMinSpan);
+        minRatio = balancedRatio;
+        maxRatio = balancedRatio;
+      }
       const startPointer = isRowDirection ? downEvent.clientX : downEvent.clientY;
       const startRatio = splitNode.ratio;
       splitterElement.classList.add('dragging');
@@ -6797,7 +6859,7 @@ catch (ignoredError) {
         const currentPointer = isRowDirection ? moveEvent.clientX : moveEvent.clientY;
         const pointerDelta = currentPointer - startPointer;
         const deltaRatio = pointerDelta / totalSpan;
-        const nextRatio = Math.max(0.10, Math.min(0.90, startRatio + deltaRatio));
+        const nextRatio = Math.max(minRatio, Math.min(maxRatio, startRatio + deltaRatio));
         splitNode.ratio = nextRatio;
         firstWrapper.style.flexGrow = String(nextRatio);
         secondWrapper.style.flexGrow = String(1 - nextRatio);
@@ -6822,19 +6884,12 @@ catch (ignoredError) {
     const savedAgentsScrollTop = agentsListElement ? agentsListElement.scrollTop : 0;
     const savedWorkspacesScrollTop = workspaceRailList ? workspaceRailList.scrollTop : 0;
 
-    const paneElementMap = {
-      workspaces: workspacesPane,
-      channels: channelsPane,
-      agents: agentsPane,
-      feed: feedSection
-    };
-
     function getCollapsedSpanPx(node, axisDirection) {
       if (!node) {
         return null;
       }
       if (node.type === 'leaf') {
-        const leafPaneElement = paneElementMap[node.pane];
+        const leafPaneElement = getDockPaneElement(node.pane);
         if (leafPaneElement && leafPaneElement.classList.contains('collapsed')) {
           return 38;
         }
@@ -6851,12 +6906,29 @@ catch (ignoredError) {
       return Math.max(firstSpan, secondSpan);
     }
 
+    function applyWrapperMinSpan(wrapperElement, node, axisDirection, collapsedSpan) {
+      if (collapsedSpan !== null) {
+        wrapperElement.style.minWidth = '';
+        wrapperElement.style.minHeight = '';
+        return;
+      }
+      const minSpanPx = getDockNodeMinSpanPx(node, axisDirection);
+      if (axisDirection === 'row') {
+        wrapperElement.style.minWidth = String(minSpanPx) + 'px';
+        wrapperElement.style.minHeight = '';
+      }
+      else {
+        wrapperElement.style.minHeight = String(minSpanPx) + 'px';
+        wrapperElement.style.minWidth = '';
+      }
+    }
+
     function buildNodeElement(node, isNarrowWidth) {
       if (node.type === 'leaf') {
         const leafElement = document.createElement('div');
         leafElement.className = 'dock-leaf';
         leafElement.setAttribute('data-leaf-pane', node.pane);
-        const targetPaneElement = paneElementMap[node.pane];
+        const targetPaneElement = getDockPaneElement(node.pane);
         if (targetPaneElement) {
           const isVerticalCollapsedBar = Boolean(isNarrowWidth && targetPaneElement.classList.contains('collapsed'));
           targetPaneElement.classList.toggle('dock-bar-vertical', isVerticalCollapsedBar);
@@ -6876,6 +6948,9 @@ catch (ignoredError) {
 
       const firstWrapper = buildNodeElement(node.first, firstIsNarrow);
       const secondWrapper = buildNodeElement(node.second, secondIsNarrow);
+
+      applyWrapperMinSpan(firstWrapper, node.first, node.direction, firstCollapsedSpan);
+      applyWrapperMinSpan(secondWrapper, node.second, node.direction, secondCollapsedSpan);
 
       if (firstCollapsedSpan !== null && secondCollapsedSpan === null) {
         firstWrapper.style.flex = '0 0 ' + firstCollapsedSpan + 'px';
