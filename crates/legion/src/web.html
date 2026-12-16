@@ -3999,12 +3999,12 @@ catch (ignoredError) {
         });
         headElement.appendChild(senderSpan);
 
-        if (activeScope === 'all' || activeScope === 'inbox') {
+        if ((activeScope === 'all' || activeScope === 'inbox' || activeScope === 'dm') && messageRecord.target) {
           const targetBadge = document.createElement('span');
           targetBadge.className = 'msg-target-tag';
           targetBadge.textContent = messageRecord.target.startsWith('#')
             ? formatChannelDisplayName(messageRecord.target)
-            : messageRecord.target;
+            : ('→ ' + messageRecord.target);
           headElement.appendChild(targetBadge);
         }
 
