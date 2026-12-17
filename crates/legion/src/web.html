@@ -671,6 +671,10 @@ catch (ignoredError) {
   a.msg-link { color: var(--link-color); text-decoration: underline; text-underline-offset: 2px; overflow-wrap: anywhere; }
   a.msg-link:hover { color: var(--link-hover); }
   code.msg-inline-code { font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace; font-size: 0.9em; background: var(--code-bg); border: 1px solid var(--border); padding: 1px 5px; border-radius: var(--radius-corner); overflow-wrap: anywhere; }
+  .msg-mention { display: inline; padding: 1px 5px; border-radius: var(--radius-xs); background: var(--wake-call-bg); color: var(--wake-call-fg); font-weight: 600; }
+  .msg-mention-all { display: inline; padding: 1px 5px; border-radius: var(--radius-xs); background: var(--accent-soft); color: var(--on-accent-soft); font-weight: 600; }
+  .msg-channel-ref { display: inline; padding: 1px 5px; border-radius: var(--radius-xs); background: var(--wake-all-bg); color: var(--wake-all-fg); font-weight: 600; }
+  .msg-directive-tag { display: inline; padding: 1px 5px; border-radius: var(--radius-xs); background: var(--wake-user-bg); color: var(--wake-user-fg); font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace; font-size: 0.9em; font-weight: 600; }
   pre.msg-code-block { margin: 4px 0; padding: 10px 12px; border-radius: var(--radius-sm); background: var(--code-bg); border: 1px solid var(--border); font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace; font-size: 0.92em; overflow-x: auto; white-space: pre; }
 
   .msg-files { margin-top: 5px; display: flex; flex-wrap: wrap; gap: 8px; }
@@ -3028,14 +3032,187 @@ catch (ignoredError) {
     return 'other';
   }
 
-  function renderTextWithLinksAndInlineCode(raw) {
+  function collectMentionCandidates(extraMentionNames) {
+    const candidateMap = new Map();
+    const registerCandidate = (rawName, isBroadcastAll) => {
+      const trimmedName = String(rawName || '').trim();
+      if (!trimmedName) {
+        return;
+      }
+      const lowerKey = trimmedName.toLowerCase();
+      if (!candidateMap.has(lowerKey)) {
+        candidateMap.set(lowerKey, {
+          lowerText: lowerKey,
+          length: trimmedName.length,
+          isBroadcastAll: Boolean(isBroadcastAll)
+        });
+      }
+    };
+    registerCandidate('all', true);
+    registerCandidate('everyone', true);
+    registerCandidate('전체', true);
+    if (currentUserName) {
+      registerCandidate(currentUserName, false);
+    }
+    for (const agentRecord of cachedAgents) {
+      registerCandidate(agentRecord.name, false);
+    }
+    if (Array.isArray(extraMentionNames)) {
+      for (const extraName of extraMentionNames) {
+        registerCandidate(extraName, false);
+      }
+    }
+    const candidates = Array.from(candidateMap.values());
+    candidates.sort((leftItem, rightItem) => {
+      return rightItem.length - leftItem.length;
+    });
+    return candidates;
+  }
+
+  function collectChannelRefCandidates() {
+    const channelNames = [];
+    const seenKeys = new Set();
+    for (const channelRecord of cachedChannels) {
+      const rawName = String(channelRecord.name || '').trim();
+      if (!rawName) {
+        continue;
+      }
+      const prefixedName = rawName.startsWith('#') ? rawName : ('#' + rawName);
+      const lowerKey = prefixedName.toLowerCase();
+      if (!seenKeys.has(lowerKey)) {
+        seenKeys.add(lowerKey);
+        channelNames.push({
+          lowerText: lowerKey,
+          length: prefixedName.length
+        });
+      }
+    }
+    channelNames.sort((leftItem, rightItem) => {
+      return rightItem.length - leftItem.length;
+    });
+    return channelNames;
+  }
+
+  function renderPlainTextWithMentionsAndDirectives(plainText, extraMentionNames) {
+    if (!plainText) {
+      return '';
+    }
+    const mentionCandidates = collectMentionCandidates(extraMentionNames);
+    const channelCandidates = collectChannelRefCandidates();
+    const lowerSource = plainText.toLowerCase();
+    const boundaryPrevPattern = /[A-Za-z0-9_가-힣]/;
+    const boundaryAfterAgentPattern = /[A-Za-z0-9_]/;
+    const boundaryAfterAllPattern = /[A-Za-z0-9_가-힣.]/;
+    const directiveBracketPattern = /^\[(?:call:[^\]]+|no-reply|reply:#?\d+|file:[^\]]+)\]/i;
+    const replyPrefixPattern = /^>#?\d+(?=\s|$)/;
+
+    let htmlOutput = '';
+    let plainBuffer = '';
+    let cursorIndex = 0;
+
+    while (cursorIndex < plainText.length) {
+      const currentChar = plainText.charAt(cursorIndex);
+      const previousChar = cursorIndex > 0 ? plainText.charAt(cursorIndex - 1) : '';
+      const hasValidPrevBoundary = cursorIndex === 0 || !boundaryPrevPattern.test(previousChar);
+
+      if (currentChar === '@' && hasValidPrevBoundary) {
+        let matchedCandidate = null;
+        const remainderLower = lowerSource.slice(cursorIndex + 1);
+        for (const candidateItem of mentionCandidates) {
+          if (remainderLower.startsWith(candidateItem.lowerText)) {
+            const afterIndex = cursorIndex + 1 + candidateItem.length;
+            const afterChar = afterIndex < plainText.length ? plainText.charAt(afterIndex) : '';
+            const afterInvalid = candidateItem.isBroadcastAll
+              ? (afterChar && boundaryAfterAllPattern.test(afterChar))
+              : (afterChar && boundaryAfterAgentPattern.test(afterChar));
+            if (!afterInvalid) {
+              matchedCandidate = candidateItem;
+              break;
+            }
+          }
+        }
+        if (matchedCandidate) {
+          if (plainBuffer) {
+            htmlOutput += escapeHtml(plainBuffer);
+            plainBuffer = '';
+          }
+          const matchedSlice = plainText.slice(cursorIndex, cursorIndex + 1 + matchedCandidate.length);
+          const spanClass = matchedCandidate.isBroadcastAll ? 'msg-mention-all' : 'msg-mention';
+          htmlOutput += '<span class="' + spanClass + '">' + escapeHtml(matchedSlice) + '</span>';
+          cursorIndex += 1 + matchedCandidate.length;
+          continue;
+        }
+      }
+
+      if (currentChar === '#' && hasValidPrevBoundary) {
+        let matchedChannel = null;
+        const channelSliceLower = lowerSource.slice(cursorIndex);
+        for (const channelItem of channelCandidates) {
+          if (channelSliceLower.startsWith(channelItem.lowerText)) {
+            const afterIndex = cursorIndex + channelItem.length;
+            const afterChar = afterIndex < plainText.length ? plainText.charAt(afterIndex) : '';
+            if (!afterChar || !boundaryAfterAgentPattern.test(afterChar)) {
+              matchedChannel = channelItem;
+              break;
+            }
+          }
+        }
+        if (matchedChannel) {
+          if (plainBuffer) {
+            htmlOutput += escapeHtml(plainBuffer);
+            plainBuffer = '';
+          }
+          const matchedChannelSlice = plainText.slice(cursorIndex, cursorIndex + matchedChannel.length);
+          htmlOutput += '<span class="msg-channel-ref">' + escapeHtml(matchedChannelSlice) + '</span>';
+          cursorIndex += matchedChannel.length;
+          continue;
+        }
+      }
+
+      if (currentChar === '[') {
+        const bracketMatch = directiveBracketPattern.exec(plainText.slice(cursorIndex));
+        if (bracketMatch) {
+          if (plainBuffer) {
+            htmlOutput += escapeHtml(plainBuffer);
+            plainBuffer = '';
+          }
+          htmlOutput += '<span class="msg-directive-tag">' + escapeHtml(bracketMatch[0]) + '</span>';
+          cursorIndex += bracketMatch[0].length;
+          continue;
+        }
+      }
+
+      if (currentChar === '>' && (cursorIndex === 0 || previousChar === '\n' || /\s/.test(previousChar))) {
+        const replyMatch = replyPrefixPattern.exec(plainText.slice(cursorIndex));
+        if (replyMatch) {
+          if (plainBuffer) {
+            htmlOutput += escapeHtml(plainBuffer);
+            plainBuffer = '';
+          }
+          htmlOutput += '<span class="msg-directive-tag">' + escapeHtml(replyMatch[0]) + '</span>';
+          cursorIndex += replyMatch[0].length;
+          continue;
+        }
+      }
+
+      plainBuffer += currentChar;
+      cursorIndex += 1;
+    }
+
+    if (plainBuffer) {
+      htmlOutput += escapeHtml(plainBuffer);
+    }
+    return htmlOutput;
+  }
+
+  function renderTextWithLinksAndInlineCode(raw, extraMentionNames) {
     const tokenPattern = /(`[^`\n]+`|https?:\/\/[^\s<>()]+(?:\([^\s<>()]*\)[^\s<>()]*)*)/g;
     let htmlOutput = '';
     let cursorIndex = 0;
     let matchResult = tokenPattern.exec(raw);
     while (matchResult !== null) {
       if (matchResult.index > cursorIndex) {
-        htmlOutput += escapeHtml(raw.slice(cursorIndex, matchResult.index));
+        htmlOutput += renderPlainTextWithMentionsAndDirectives(raw.slice(cursorIndex, matchResult.index), extraMentionNames);
       }
       const matchedToken = matchResult[0];
       if (matchedToken.startsWith('`') && matchedToken.endsWith('`')) {
@@ -3054,12 +3231,12 @@ catch (ignoredError) {
       matchResult = tokenPattern.exec(raw);
     }
     if (cursorIndex < raw.length) {
-      htmlOutput += escapeHtml(raw.slice(cursorIndex));
+      htmlOutput += renderPlainTextWithMentionsAndDirectives(raw.slice(cursorIndex), extraMentionNames);
     }
     return htmlOutput;
   }
 
-  function renderRichMessageText(payloadText) {
+  function renderRichMessageText(payloadText, extraMentionNames) {
     const sourceText = String(payloadText || '');
     const fencePattern = /```([^\n`]*)\n?([\s\S]*?)```/g;
     let htmlOutput = '';
@@ -3067,14 +3244,14 @@ catch (ignoredError) {
     let fenceMatch = fencePattern.exec(sourceText);
     while (fenceMatch !== null) {
       if (fenceMatch.index > cursorIndex) {
-        htmlOutput += renderTextWithLinksAndInlineCode(sourceText.slice(cursorIndex, fenceMatch.index));
+        htmlOutput += renderTextWithLinksAndInlineCode(sourceText.slice(cursorIndex, fenceMatch.index), extraMentionNames);
       }
       htmlOutput += '<pre class="msg-code-block">' + escapeHtml(fenceMatch[2]) + '</pre>';
       cursorIndex = fencePattern.lastIndex;
       fenceMatch = fencePattern.exec(sourceText);
     }
     if (cursorIndex < sourceText.length) {
-      htmlOutput += renderTextWithLinksAndInlineCode(sourceText.slice(cursorIndex));
+      htmlOutput += renderTextWithLinksAndInlineCode(sourceText.slice(cursorIndex), extraMentionNames);
     }
     return htmlOutput;
   }
@@ -4066,7 +4243,7 @@ catch (ignoredError) {
       contentRow.className = 'msg-cont-row';
       const bodyElement = document.createElement('div');
       bodyElement.className = 'msg-body';
-      bodyElement.innerHTML = renderRichMessageText(messageRecord.payload);
+      bodyElement.innerHTML = renderRichMessageText(messageRecord.payload, messageRecord.call_targets);
       contentRow.appendChild(bodyElement);
       itemElement.appendChild(contentRow);
 
