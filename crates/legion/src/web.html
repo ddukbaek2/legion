@@ -2198,6 +2198,7 @@ catch (ignoredError) {
       toast_message_id_copied: '메시지 번호를 복사했습니다: ',
       tooltip_copy_message_id: '클릭하여 메시지 번호 복사',
       searching_messages: '전체 메시지에서 검색하는 중...',
+      err_channel_name_numeric_only: '채널 이름은 숫자로만 구성할 수 없습니다. (메시지 번호와 구분)',
       label_time_format: '시간 표시 형식',
       time_format_24h: '24시간',
       time_format_24h_sec: '초 포함',
@@ -2477,6 +2478,7 @@ catch (ignoredError) {
       toast_message_id_copied: 'Copied message ID: ',
       tooltip_copy_message_id: 'Click to copy message ID',
       searching_messages: 'Searching full message history...',
+      err_channel_name_numeric_only: 'Channel name cannot consist only of digits (reserved for message IDs).',
       label_time_format: 'Time Format',
       time_format_24h: '24-hour',
       time_format_24h_sec: 'With seconds',
@@ -4067,6 +4069,11 @@ catch (ignoredError) {
 
   function getCurrentSearchScopeKey() {
     return activeScope + '|' + (activeChannel || '') + '|' + (activeDmAgent || '');
+  }
+
+  function isNumericOnlyChannelName(rawChannelName) {
+    const strippedName = String(rawChannelName || '').trim().replace(/^#+/, '').trim();
+    return strippedName.length > 0 && /^\d+$/.test(strippedName);
   }
 
   function parseMessageIdSearchQuery(rawText) {
@@ -8748,7 +8755,13 @@ catch (ignoredError) {
       event.preventDefault();
       const nameInput = document.getElementById('newChannelName');
       const descInput = document.getElementById('newChannelDesc');
-      const response = await fetch('/api/user/channels', { method: 'POST', headers: buildHeaders(), body: JSON.stringify({ name: nameInput.value.trim(), description: descInput.value.trim() }) });
+      const trimmedChannelName = nameInput.value.trim();
+      if (isNumericOnlyChannelName(trimmedChannelName)) {
+        const numericErrorMessage = t('err_channel_name_numeric_only');
+        showStatusError(numericErrorMessage);
+        return;
+      }
+      const response = await fetch('/api/user/channels', { method: 'POST', headers: buildHeaders(), body: JSON.stringify({ name: trimmedChannelName, description: descInput.value.trim() }) });
       if (response.ok) {
         nameInput.value = '';
         descInput.value = '';
@@ -9169,6 +9182,13 @@ catch (ignoredError) {
         return;
       }
       const rawNewName = document.getElementById('editChannelName').value.trim();
+      const strippedNewName = rawNewName.replace(/^#+/, '').trim();
+      const normalizedTargetChannelName = strippedNewName ? ('#' + strippedNewName) : '';
+      if (rawNewName && isNumericOnlyChannelName(rawNewName) && normalizedTargetChannelName !== editingOriginalChannelName) {
+        const numericErrorMessage = t('err_channel_name_numeric_only');
+        showStatusError(numericErrorMessage);
+        return;
+      }
       const response = await fetch('/api/user/channels/' + encodeURIComponent(editingOriginalChannelName), {
         method: 'PUT',
         headers: buildHeaders(),

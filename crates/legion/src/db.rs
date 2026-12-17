@@ -2857,6 +2857,11 @@ impl Store {
                 "channel name cannot be empty".to_string(),
             ));
         };
+        if is_numeric_only_channel_name(&name) {
+            return Err(StoreError::Validation(
+                "channel name cannot consist only of digits".to_string(),
+            ));
+        }
         let resolved_color = match color {
             Some(raw_color) => {
                 let trimmed = raw_color.trim();
@@ -3002,6 +3007,11 @@ impl Store {
                         "channel name cannot be empty".to_string(),
                     ));
                 };
+                if normalized != existing.name && is_numeric_only_channel_name(&normalized) {
+                    return Err(StoreError::Validation(
+                        "channel name cannot consist only of digits".to_string(),
+                    ));
+                }
                 normalized
             }
             None => existing.name.clone(),
@@ -7112,6 +7122,11 @@ pub fn normalize_channel(raw: &str) -> Option<String> {
     Some(format!("#{}", stripped))
 }
 
+fn is_numeric_only_channel_name(normalized_channel_name: &str) -> bool {
+    let stripped = normalized_channel_name.trim().trim_start_matches('#').trim();
+    !stripped.is_empty() && stripped.bytes().all(|byte| byte.is_ascii_digit())
+}
+
 #[derive(Debug, Clone, PartialEq)]
 enum QueryToken {
     LParen,
@@ -9363,5 +9378,30 @@ pub(crate) mod tests {
             .unwrap();
         assert_eq!(exact_history_prefix.len(), 1);
         assert_eq!(exact_history_prefix[0].id, tenth_or_later.id);
+    }
+
+    #[test]
+    fn test_numeric_only_channel_name_rejected_on_create_and_rename() {
+        let store = Store::open_memory().unwrap();
+        let err_bare = store.create_channel("123", "bad").unwrap_err();
+        assert!(matches!(err_bare, StoreError::Validation(_)));
+        let err_hashed = store.create_channel("#456", "bad").unwrap_err();
+        assert!(matches!(err_hashed, StoreError::Validation(_)));
+
+        let team_one = store.create_channel("#1팀", "ok").unwrap();
+        assert_eq!(team_one.name, "#1팀");
+        let year_notice = store.create_channel("2026공지", "ok").unwrap();
+        assert_eq!(year_notice.name, "#2026공지");
+
+        let rename_err = store
+            .update_channel_full(
+                "#1팀",
+                ChannelUpdateFields {
+                    new_name: Some("#999"),
+                    ..ChannelUpdateFields::default()
+                },
+            )
+            .unwrap_err();
+        assert!(matches!(rename_err, StoreError::Validation(_)));
     }
 }
