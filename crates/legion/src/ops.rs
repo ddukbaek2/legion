@@ -1,7 +1,8 @@
+use serde::Serialize;
 use serde_json::Value;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::time::Duration;
 
 const GITHUB_LATEST_RELEASE_URL: &str = "https://api.github.com/repos/ddukbaek2/legion/releases/latest";
@@ -256,6 +257,23 @@ pub async fn run_server_status(
     }
     else {
         println!("files: {} (none)", files_path.display());
+    }
+
+    let log_summary = crate::logging::summarize_log_file(data_dir);
+    if log_summary.exists {
+        println!(
+            "logs: {} ({} bytes, {} errors, {} warnings)",
+            log_summary.path.display(),
+            log_summary.size_bytes,
+            log_summary.error_count,
+            log_summary.warn_count
+        );
+        if let Some(last_error) = log_summary.last_error_line {
+            println!("last_error: {}", last_error);
+        }
+    }
+    else {
+        println!("logs: {} (none)", log_summary.path.display());
     }
 
     let base_url = probe_base_url(bind);
@@ -863,6 +881,232 @@ fn run_recension_command(
     Ok(())
 }
 
+#[derive(Clone, Debug, Serialize)]
+pub struct UpdateCheckInfo {
+    pub current_version: String,
+    pub latest_version: String,
+    pub latest_tag: String,
+    pub update_available: bool,
+    pub release_url: String,
+    pub release_notes: String,
+    pub published_at: String,
+    pub service_managed: bool,
+    pub service_kind: String,
+    pub can_auto_update: bool,
+    pub auto_restart_supported: bool,
+    pub check_error: Option<String>,
+}
+
+pub fn detect_service_kind() -> (bool, String) {
+    match detect_installed_service() {
+        Some(InstalledService::Launchd { .. }) => (true, "launchd".to_string()),
+        Some(InstalledService::Systemd { .. }) => (true, "systemd".to_string()),
+        Some(InstalledService::ScheduledTask { .. }) => (true, "scheduled_task".to_string()),
+        None => (false, "manual".to_string()),
+    }
+}
+
+fn is_current_binary_dir_writable() -> bool {
+    let Ok(current_exe_path) = std::env::current_exe() else {
+        return false;
+    };
+    let Some(parent_directory) = current_exe_path.parent() else {
+        return false;
+    };
+    let probe_path = parent_directory.join(format!(".legion_write_probe_{}", std::process::id()));
+    match fs::write(&probe_path, b"probe") {
+        Ok(()) => {
+            let _ = fs::remove_file(&probe_path);
+            true
+        }
+        Err(_) => false,
+    }
+}
+
+pub async fn check_latest_release(current_version: &str) -> UpdateCheckInfo {
+    let (service_managed, service_kind) = detect_service_kind();
+    let can_auto_update = is_current_binary_dir_writable();
+    let normalized_current = current_version.trim().trim_start_matches(['v', 'V']).to_string();
+    let mut info = UpdateCheckInfo {
+        current_version: normalized_current.clone(),
+        latest_version: String::new(),
+        latest_tag: String::new(),
+        update_available: false,
+        release_url: "https://github.com/ddukbaek2/legion/releases".to_string(),
+        release_notes: String::new(),
+        published_at: String::new(),
+        service_managed,
+        service_kind,
+        can_auto_update,
+        auto_restart_supported: service_managed,
+        check_error: None,
+    };
+
+    let client = match reqwest::Client::builder()
+        .timeout(Duration::from_secs(12))
+        .build()
+    {
+        Ok(built_client) => built_client,
+        Err(error) => {
+            info.check_error = Some(error.to_string());
+            return info;
+        }
+    };
+
+    let response = match client
+        .get(GITHUB_LATEST_RELEASE_URL)
+        .header("User-Agent", "legion-updater")
+        .header("Accept", "application/vnd.github+json")
+        .send()
+        .await
+    {
+        Ok(fetched_response) => fetched_response,
+        Err(error) => {
+            info.check_error = Some(error.to_string());
+            return info;
+        }
+    };
+
+    if !response.status().is_success() {
+        info.check_error = Some(format!("GitHub HTTP {}", response.status()));
+        return info;
+    }
+
+    let release_json: Value = match response.json().await {
+        Ok(parsed_value) => parsed_value,
+        Err(error) => {
+            info.check_error = Some(error.to_string());
+            return info;
+        }
+    };
+
+    let latest_tag = release_json
+        .get("tag_name")
+        .and_then(|value| value.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    let latest_version = latest_tag.trim_start_matches(['v', 'V']).to_string();
+    let release_url = release_json
+        .get("html_url")
+        .and_then(|value| value.as_str())
+        .unwrap_or("https://github.com/ddukbaek2/legion/releases")
+        .to_string();
+    let published_at = release_json
+        .get("published_at")
+        .and_then(|value| value.as_str())
+        .unwrap_or("")
+        .to_string();
+    let raw_notes = release_json
+        .get("body")
+        .and_then(|value| value.as_str())
+        .unwrap_or("")
+        .trim();
+    let release_notes: String = raw_notes.chars().take(2000).collect();
+
+    info.latest_tag = latest_tag.clone();
+    info.latest_version = latest_version;
+    info.release_url = release_url;
+    info.published_at = published_at;
+    info.release_notes = release_notes;
+    if !latest_tag.is_empty() {
+        info.update_available = is_newer_version(&normalized_current, &latest_tag);
+    }
+    info
+}
+
+pub fn spawn_detached_self_update(
+    data_dir: Option<&Path>,
+    bind_addr: Option<&str>,
+    key_file: Option<&Path>,
+) -> Result<(), String> {
+    let current_exe_path = std::env::current_exe()
+        .map_err(|error| format!("cannot resolve executable path: {}", error))?;
+    let mut update_args: Vec<String> = vec!["--update".to_string(), "--yes".to_string()];
+    if let Some(dir_path) = data_dir {
+        update_args.push("--data-dir".to_string());
+        update_args.push(dir_path.to_string_lossy().to_string());
+    }
+    if let Some(bind_value) = bind_addr {
+        let trimmed_bind = bind_value.trim();
+        if !trimmed_bind.is_empty() {
+            update_args.push("--bind".to_string());
+            update_args.push(trimmed_bind.to_string());
+        }
+    }
+    if let Some(key_path) = key_file {
+        update_args.push("--key-file".to_string());
+        update_args.push(key_path.to_string_lossy().to_string());
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        const DETACHED_PROCESS_FLAG: u32 = 0x0000_0008;
+        const CREATE_NEW_PROCESS_GROUP_FLAG: u32 = 0x0000_0200;
+        let mut command = Command::new(&current_exe_path);
+        command
+            .args(&update_args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .creation_flags(DETACHED_PROCESS_FLAG | CREATE_NEW_PROCESS_GROUP_FLAG);
+        command
+            .spawn()
+            .map_err(|error| format!("failed to launch updater process: {}", error))?;
+        return Ok(());
+    }
+
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::process::CommandExt;
+        let mut systemd_args: Vec<String> = vec![
+            "--user".to_string(),
+            "--scope".to_string(),
+            "--quiet".to_string(),
+            current_exe_path.to_string_lossy().to_string(),
+        ];
+        systemd_args.extend(update_args.iter().cloned());
+        if let Ok(_child) = Command::new("systemd-run")
+            .args(&systemd_args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+        {
+            return Ok(());
+        }
+        let mut fallback_command = Command::new(&current_exe_path);
+        fallback_command
+            .args(&update_args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .process_group(0);
+        fallback_command
+            .spawn()
+            .map_err(|error| format!("failed to launch updater process: {}", error))?;
+        return Ok(());
+    }
+
+    #[cfg(all(unix, not(target_os = "linux")))]
+    {
+        use std::os::unix::process::CommandExt;
+        let mut command = Command::new(&current_exe_path);
+        command
+            .args(&update_args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .process_group(0);
+        command
+            .spawn()
+            .map_err(|error| format!("failed to launch updater process: {}", error))?;
+        return Ok(());
+    }
+}
+
+    #[cfg_attr(not(test), allow(dead_code))]
 pub async fn run_self_update(
     binary_prefix: &str,
     current_version: &str,

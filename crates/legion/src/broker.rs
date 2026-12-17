@@ -1,16 +1,17 @@
 use crate::db::{
     format_agent_line, format_who_line, format_wire_lines, format_wire_lines_with_prompts,
     normalize_channel, parse_agent_scope, parse_wake_mode_int, AgentInfo, AgentUpdateFields,
-    ChannelInfo, ChannelUpdateFields, FileInfo, HistoryQuery, MessageRecord, MessageSendOptions,
-    Store, StoreError, WakeConfig, WorkspaceUpdateFields, MAX_AVATAR_BYTES,
-    MAX_FILE_BYTES,
+    ChannelInfo, ChannelUpdateFields, FileInfo, FilePayloadReader, HistoryQuery, MessageRecord,
+    MessageSendOptions, Store, StoreError, UserMessageSearchScope, WakeConfig,
+    WorkspaceUpdateFields, MAX_AVATAR_BYTES, MAX_FILE_BYTES, MAX_UPLOAD_CHUNK_BYTES,
 };
 use axum::{
-    body::Bytes,
-    extract::{DefaultBodyLimit, Path, Query, State},
+    body::{Body, Bytes},
+    extract::{DefaultBodyLimit, Path, Query, Request, State},
     http::{header, HeaderMap, HeaderValue, StatusCode},
+    middleware::{self, Next},
     response::{Html, IntoResponse, Response},
-    routing::{get, post, put},
+    routing::{delete, get, post, put},
     Json, Router,
 };
 use chrono::{DateTime, Local};
@@ -18,7 +19,11 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::fs;
+use std::path::PathBuf;
+use std::pin::Pin;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use std::task::{Context, Poll};
 use std::time::{Duration, Instant};
 use tokio::sync::broadcast;
 use tower_http::cors::CorsLayer;
@@ -293,6 +298,10 @@ pub struct AppState {
     pub wake_registry: Arc<WakeRegistry>,
     pub auto_wake_debounce_ms: u64,
     pub http_client: reqwest::Client,
+    pub data_dir: Option<PathBuf>,
+    pub bind_addr: Option<String>,
+    pub key_file: Option<PathBuf>,
+    pub update_in_progress: Arc<AtomicBool>,
 }
 
 #[derive(Deserialize)]
@@ -418,6 +427,8 @@ pub struct UpdateChannelReq {
     pub max_messages: Option<i64>,
     #[serde(default)]
     pub reset_message_limit: Option<bool>,
+    #[serde(default)]
+    pub is_active: Option<bool>,
 }
 
 #[derive(Deserialize)]
@@ -580,6 +591,20 @@ pub struct FileUploadQuery {
 }
 
 #[derive(Deserialize)]
+pub struct BeginChunkedUploadReq {
+    #[serde(default)]
+    pub workspace_id: Option<String>,
+    #[serde(default)]
+    pub channel: Option<String>,
+    #[serde(default)]
+    pub filename: Option<String>,
+    #[serde(default)]
+    pub content_type: Option<String>,
+    #[serde(default)]
+    pub total_size: Option<u64>,
+}
+
+#[derive(Deserialize)]
 pub struct FileListQuery {
     #[serde(default)]
     pub workspace_id: Option<String>,
@@ -697,6 +722,10 @@ pub struct MessagesQuery {
     pub agent: Option<String>,
     #[serde(default, deserialize_with = "deserialize_opt_bool")]
     pub inbox: Option<bool>,
+    #[serde(default)]
+    pub id: Option<i64>,
+    #[serde(default)]
+    pub q: Option<String>,
     #[serde(default = "default_limit")]
     pub limit: i64,
     #[serde(default)]
@@ -830,6 +859,16 @@ pub fn build_router(state: Arc<AppState>) -> Router {
             "/api/files",
             post(api_upload_file).layer(DefaultBodyLimit::max(MAX_FILE_BYTES + 4096)),
         )
+        .route("/api/files/uploads", post(api_begin_chunked_upload))
+        .route(
+            "/api/files/uploads/:upload_id/:chunk_index",
+            put(api_upload_chunk).layer(DefaultBodyLimit::max(MAX_UPLOAD_CHUNK_BYTES + 4096)),
+        )
+        .route(
+            "/api/files/uploads/:upload_id/complete",
+            post(api_complete_chunked_upload),
+        )
+        .route("/api/files/uploads/:upload_id", delete(api_abort_chunked_upload))
         .route("/api/files/:id", get(api_get_file))
         .route(
             "/mcp",
@@ -939,6 +978,19 @@ pub fn build_router(state: Arc<AppState>) -> Router {
                 .post(user_upload_file)
                 .layer(DefaultBodyLimit::max(MAX_FILE_BYTES + 4096)),
         )
+        .route("/api/user/files/uploads", post(user_begin_chunked_upload))
+        .route(
+            "/api/user/files/uploads/:upload_id/:chunk_index",
+            put(user_upload_chunk).layer(DefaultBodyLimit::max(MAX_UPLOAD_CHUNK_BYTES + 4096)),
+        )
+        .route(
+            "/api/user/files/uploads/:upload_id/complete",
+            post(user_complete_chunked_upload),
+        )
+        .route(
+            "/api/user/files/uploads/:upload_id",
+            delete(user_abort_chunked_upload),
+        )
         .route(
             "/api/user/files/:id",
             get(user_get_file).delete(user_delete_file),
@@ -953,8 +1005,68 @@ pub fn build_router(state: Arc<AppState>) -> Router {
             get(user_get_wake_config).put(user_update_wake_config),
         )
         .route("/api/user/wake", post(user_wake))
+        .route("/api/user/plugins", get(user_list_plugins))
+        .route("/api/user/plugins/:id", put(user_toggle_plugin))
+        .route("/api/user/update/check", get(user_check_update))
+        .route("/api/user/update/apply", post(user_apply_update))
+        .layer(middleware::from_fn(request_logging_middleware))
         .layer(CorsLayer::permissive())
         .with_state(state)
+}
+
+async fn request_logging_middleware(request: Request, next: Next) -> Response {
+    let method = request.method().clone();
+    let uri_text = request.uri().to_string();
+    let sanitized_uri = crate::logging::sanitize_uri(&uri_text);
+    let path = request.uri().path().to_string();
+    let workspace_header = request
+        .headers()
+        .get("x-workspace-id")
+        .and_then(|value| value.to_str().ok())
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .unwrap_or("-")
+        .to_string();
+    let is_long_poll = path == "/api/wake/wait" || path == "/api/events";
+    let started_at = Instant::now();
+
+    let response = next.run(request).await;
+
+    let elapsed_ms = started_at.elapsed().as_millis();
+    let status_code = response.status().as_u16();
+    let is_optional_asset_miss = status_code == 404
+        && (path.starts_with("/api/user/provider-icon/") || path.ends_with("/avatar"));
+
+    if status_code >= 500 {
+        crate::logging::log_error(
+            "http",
+            &format!(
+                "{} {} status={} duration_ms={} ws={}",
+                method, sanitized_uri, status_code, elapsed_ms, workspace_header
+            ),
+        );
+    }
+    else if status_code >= 400 && !is_optional_asset_miss {
+        crate::logging::log_warn(
+            "http",
+            &format!(
+                "{} {} status={} duration_ms={} ws={}",
+                method, sanitized_uri, status_code, elapsed_ms, workspace_header
+            ),
+        );
+    }
+
+    if !is_long_poll && elapsed_ms >= 500 {
+        crate::logging::log_warn(
+            "slow",
+            &format!(
+                "{} {} status={} duration_ms={} ws={}",
+                method, sanitized_uri, status_code, elapsed_ms, workspace_header
+            ),
+        );
+    }
+
+    response
 }
 
 pub async fn run_server(
@@ -964,11 +1076,45 @@ pub async fn run_server(
     user_password: Option<String>,
     user_name: Option<String>,
     reset_password: bool,
+    max_file_bytes: u64,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let store = Store::open_encrypted(data_dir, key_file)?;
+    let log_path = crate::logging::init_server_logging(data_dir);
+    crate::logging::log_info(
+        "startup",
+        &format!(
+            "legion v{} starting (bind={}, data_dir={}, log_file={}, max_file_mb={})",
+            env!("CARGO_PKG_VERSION"),
+            bind,
+            data_dir,
+            log_path.display(),
+            max_file_bytes / (1024 * 1024)
+        ),
+    );
+
+    let store = match Store::open_encrypted(data_dir, key_file) {
+        Ok(opened) => opened,
+        Err(error) => {
+            crate::logging::log_error(
+                "startup",
+                &format!("Store::open_encrypted failed: {}", error),
+            );
+            return Err(error.into());
+        }
+    };
+    store.set_max_chunked_file_bytes(max_file_bytes);
 
     if reset_password {
-        let temporary_password = store.reset_user_password_random()?;
+        let temporary_password = match store.reset_user_password_random() {
+            Ok(password) => password,
+            Err(error) => {
+                crate::logging::log_error(
+                    "startup",
+                    &format!("reset_user_password_random failed: {}", error),
+                );
+                return Err(error.into());
+            }
+        };
+        crate::logging::log_info("startup", "dashboard password was reset to a temporary value");
         println!("==================================================");
         println!("Dashboard password has been reset.");
         println!("Temporary password: {}", temporary_password);
@@ -978,8 +1124,33 @@ pub async fn run_server(
 
     if let Some(resolved_user_name) = user_name {
         if !resolved_user_name.trim().is_empty() {
-            store.set_user_name(&resolved_user_name)?;
+            if let Err(error) = store.set_user_name(&resolved_user_name) {
+                crate::logging::log_error(
+                    "startup",
+                    &format!("set_user_name failed: {}", error),
+                );
+                return Err(error.into());
+            }
         }
+    }
+
+    let workspace_count = store.list_workspaces().map(|items| items.len()).unwrap_or(0);
+    let agent_count = store.list_agents().map(|items| items.len()).unwrap_or(0);
+    let channel_count = store.list_channels().map(|items| items.len()).unwrap_or(0);
+    crate::logging::log_info(
+        "startup",
+        &format!(
+            "store ready (workspaces={}, default_ws_agents={}, default_ws_channels={})",
+            workspace_count, agent_count, channel_count
+        ),
+    );
+
+    let plugins_dir_path = PathBuf::from(data_dir).join("plugins");
+    if let Err(error) = fs::create_dir_all(&plugins_dir_path) {
+        crate::logging::log_error(
+            "startup",
+            &format!("failed to prepare plugins directory {}: {}", plugins_dir_path.display(), error),
+        );
     }
 
     let (tx, _) = broadcast::channel(256);
@@ -997,12 +1168,30 @@ pub async fn run_server(
         wake_registry,
         auto_wake_debounce_ms: 2000,
         http_client,
+        data_dir: Some(PathBuf::from(data_dir)),
+        bind_addr: Some(bind.to_string()),
+        key_file: key_file.map(PathBuf::from),
+        update_in_progress: Arc::new(AtomicBool::new(false)),
     });
     let app = build_router(state);
 
-    let listener = tokio::net::TcpListener::bind(bind).await?;
+    let listener = match tokio::net::TcpListener::bind(bind).await {
+        Ok(bound) => bound,
+        Err(error) => {
+            crate::logging::log_error(
+                "startup",
+                &format!("failed to bind {}: {}", bind, error),
+            );
+            return Err(error.into());
+        }
+    };
+    crate::logging::log_info("startup", &format!("listening on http://{}", bind));
     println!("legion server listening on http://{}", bind);
-    axum::serve(listener, app).await?;
+    if let Err(error) = axum::serve(listener, app).await {
+        crate::logging::log_error("startup", &format!("axum::serve exited with error: {}", error));
+        return Err(error.into());
+    }
+    crate::logging::log_info("shutdown", "server stopped cleanly");
     Ok(())
 }
 
@@ -1501,42 +1690,68 @@ fn store_error_json(error: StoreError) -> (StatusCode, Json<Value>) {
             (StatusCode::BAD_REQUEST, Json(json!({"error": message})))
         }
         StoreError::Forbidden(message) => {
+            crate::logging::log_warn("store", &format!("forbidden: {}", message));
             (StatusCode::FORBIDDEN, Json(json!({"error": message})))
         }
         StoreError::NotFound(message) => (StatusCode::NOT_FOUND, Json(json!({"error": message}))),
-        StoreError::SchemaMismatch(message) => (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(json!({"error": message})),
-        ),
-        StoreError::Crypto(message) => (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(json!({"error": message})),
-        ),
-        StoreError::Io(io_error) => (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(json!({"error": io_error.to_string()})),
-        ),
-        StoreError::Sqlite(sqlite_error) => (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(json!({"error": sqlite_error.to_string()})),
-        ),
+        StoreError::SchemaMismatch(message) => {
+            crate::logging::log_error("store", &format!("schema mismatch: {}", message));
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({"error": message})),
+            )
+        }
+        StoreError::Crypto(message) => {
+            crate::logging::log_error("store", &format!("crypto error: {}", message));
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({"error": message})),
+            )
+        }
+        StoreError::Io(io_error) => {
+            let text = io_error.to_string();
+            crate::logging::log_error("store", &format!("io error: {}", text));
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({"error": text})),
+            )
+        }
+        StoreError::Sqlite(sqlite_error) => {
+            let text = sqlite_error.to_string();
+            crate::logging::log_error("store", &format!("sqlite error: {}", text));
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({"error": text})),
+            )
+        }
     }
 }
 
 fn store_error_status(error: StoreError) -> Response {
     match error {
         StoreError::Validation(message) => (StatusCode::BAD_REQUEST, message).into_response(),
-        StoreError::Forbidden(message) => (StatusCode::FORBIDDEN, message).into_response(),
+        StoreError::Forbidden(message) => {
+            crate::logging::log_warn("store", &format!("forbidden: {}", message));
+            (StatusCode::FORBIDDEN, message).into_response()
+        }
         StoreError::NotFound(message) => (StatusCode::NOT_FOUND, message).into_response(),
         StoreError::SchemaMismatch(message) => {
+            crate::logging::log_error("store", &format!("schema mismatch: {}", message));
             (StatusCode::INTERNAL_SERVER_ERROR, message).into_response()
         }
-        StoreError::Crypto(message) => (StatusCode::INTERNAL_SERVER_ERROR, message).into_response(),
+        StoreError::Crypto(message) => {
+            crate::logging::log_error("store", &format!("crypto error: {}", message));
+            (StatusCode::INTERNAL_SERVER_ERROR, message).into_response()
+        }
         StoreError::Io(io_error) => {
-            (StatusCode::INTERNAL_SERVER_ERROR, io_error.to_string()).into_response()
+            let text = io_error.to_string();
+            crate::logging::log_error("store", &format!("io error: {}", text));
+            (StatusCode::INTERNAL_SERVER_ERROR, text).into_response()
         }
         StoreError::Sqlite(sqlite_error) => {
-            (StatusCode::INTERNAL_SERVER_ERROR, sqlite_error.to_string()).into_response()
+            let text = sqlite_error.to_string();
+            crate::logging::log_error("store", &format!("sqlite error: {}", text));
+            (StatusCode::INTERNAL_SERVER_ERROR, text).into_response()
         }
     }
 }
@@ -2131,6 +2346,7 @@ async fn user_delete_agent(
             if let Some(agent_id) = removed_agent_id {
                 state.wake_registry.remove_agent(&agent_id);
             }
+            let _ = state.tx.send(0);
             StatusCode::OK.into_response()
         }
         Err(error) => store_error_status(error),
@@ -2363,6 +2579,7 @@ async fn user_update_channel(
             speakers: request.speakers.as_deref(),
             max_messages: request.max_messages,
             reset_message_limit: request.reset_message_limit,
+            is_active: request.is_active,
         },
     ) {
         Ok(info) => {
@@ -2631,6 +2848,42 @@ async fn user_list_messages(
         Err(error) => return store_error_json(error),
     };
     let clamped_limit = query.limit.clamp(1, 500) as usize;
+    if let Some(target_message_id) = query.id {
+        return match state
+            .store
+            .get_message_by_id_in_workspace(&workspace_id, target_message_id)
+        {
+            Ok(Some(message)) => (StatusCode::OK, Json(serde_json::to_value(vec![message]).unwrap())),
+            Ok(None) => (
+                StatusCode::OK,
+                Json(serde_json::to_value(Vec::<MessageRecord>::new()).unwrap()),
+            ),
+            Err(error) => store_error_json(error),
+        };
+    }
+    if let Some(search_query) = query.q.as_deref().map(str::trim).filter(|value| !value.is_empty()) {
+        let search_scope = if query.inbox.unwrap_or(false) {
+            UserMessageSearchScope::Inbox
+        }
+        else if let Some(agent_name) = query.agent.as_deref().map(str::trim).filter(|value| !value.is_empty()) {
+            UserMessageSearchScope::AgentDm(agent_name)
+        }
+        else if let Some(channel_name) = query.channel.as_deref().map(str::trim).filter(|value| !value.is_empty()) {
+            UserMessageSearchScope::Channel(channel_name)
+        }
+        else {
+            UserMessageSearchScope::All
+        };
+        return match state.store.search_user_messages_in_workspace(
+            &workspace_id,
+            search_scope,
+            search_query,
+            clamped_limit,
+        ) {
+            Ok(messages) => (StatusCode::OK, Json(serde_json::to_value(messages).unwrap())),
+            Err(error) => store_error_json(error),
+        };
+    }
     if query.inbox.unwrap_or(false) {
         return match state
             .store
@@ -3277,6 +3530,104 @@ fn is_agent_allowed_for_file(store: &Store, agent: &AgentInfo, file_info: &FileI
     false
 }
 
+async fn api_begin_chunked_upload(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Json(request): Json<BeginChunkedUploadReq>,
+) -> impl IntoResponse {
+    let Some(agent) = resolve_agent(&state, &headers, None) else {
+        return (
+            StatusCode::UNAUTHORIZED,
+            Json(json!({"error": "INVALID_TOKEN"})),
+        );
+    };
+    let filename = request.filename.as_deref().unwrap_or("file.bin");
+    let target_channel = request
+        .channel
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .or_else(|| agent.channels.first().map(String::as_str))
+        .unwrap_or("*");
+    let content_type = request
+        .content_type
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty());
+    match state.store.begin_chunked_upload_in_workspace(
+        &agent.workspace_id,
+        &agent.name,
+        target_channel,
+        filename,
+        content_type,
+        request.total_size,
+    ) {
+        Ok(info) => (StatusCode::OK, Json(serde_json::to_value(info).unwrap())),
+        Err(error) => store_error_json(error),
+    }
+}
+
+async fn api_upload_chunk(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path((upload_id, chunk_index)): Path<(String, u32)>,
+    body: Bytes,
+) -> impl IntoResponse {
+    let Some(agent) = resolve_agent(&state, &headers, None) else {
+        return (
+            StatusCode::UNAUTHORIZED,
+            Json(json!({"error": "INVALID_TOKEN"})),
+        );
+    };
+    match state.store.append_chunked_upload_part(
+        &upload_id,
+        &agent.workspace_id,
+        &agent.name,
+        chunk_index,
+        &body,
+    ) {
+        Ok(info) => (StatusCode::OK, Json(serde_json::to_value(info).unwrap())),
+        Err(error) => store_error_json(error),
+    }
+}
+
+async fn api_complete_chunked_upload(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(upload_id): Path<String>,
+) -> impl IntoResponse {
+    let Some(agent) = resolve_agent(&state, &headers, None) else {
+        return (
+            StatusCode::UNAUTHORIZED,
+            Json(json!({"error": "INVALID_TOKEN"})),
+        );
+    };
+    match state
+        .store
+        .finish_chunked_upload(&upload_id, &agent.workspace_id, &agent.name)
+    {
+        Ok(info) => (StatusCode::OK, Json(serde_json::to_value(info).unwrap())),
+        Err(error) => store_error_json(error),
+    }
+}
+
+async fn api_abort_chunked_upload(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(upload_id): Path<String>,
+) -> Response {
+    let Some(agent) = resolve_agent(&state, &headers, None) else {
+        return (StatusCode::UNAUTHORIZED, "INVALID_TOKEN").into_response();
+    };
+    match state
+        .store
+        .abort_chunked_upload(&upload_id, &agent.workspace_id, &agent.name)
+    {
+        Ok(_) => StatusCode::OK.into_response(),
+        Err(error) => store_error_status(error),
+    }
+}
+
 async fn api_get_file(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
@@ -3285,12 +3636,12 @@ async fn api_get_file(
     let Some(agent) = resolve_agent(&state, &headers, None) else {
         return (StatusCode::UNAUTHORIZED, "INVALID_TOKEN").into_response();
     };
-    match state.store.get_file_with_bytes(&id) {
-        Ok((info, bytes)) => {
+    match state.store.open_file_stream(&id) {
+        Ok((info, payload_reader)) => {
             if !is_agent_allowed_for_file(&state.store, &agent, &info) {
                 return (StatusCode::FORBIDDEN, "FORBIDDEN").into_response();
             }
-            build_file_response(info, bytes)
+            build_streaming_file_response(info, payload_reader)
         }
         Err(error) => store_error_status(error),
     }
@@ -3357,6 +3708,143 @@ async fn user_upload_file(
     }
 }
 
+async fn user_begin_chunked_upload(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Query(ws_query): Query<WorkspaceQuery>,
+    Json(request): Json<BeginChunkedUploadReq>,
+) -> impl IntoResponse {
+    if !check_user_auth(&state, &headers) {
+        return (
+            StatusCode::UNAUTHORIZED,
+            Json(json!({"error": "UNAUTHORIZED"})),
+        );
+    }
+    let preferred_ws = request
+        .workspace_id
+        .as_deref()
+        .or(ws_query.workspace_id.as_deref());
+    let workspace_id = match extract_workspace_id(&state, &headers, preferred_ws) {
+        Ok(ws_id) => ws_id,
+        Err(error) => return store_error_json(error),
+    };
+    let uploader = state
+        .store
+        .get_user_name()
+        .unwrap_or_else(|_| "human".to_string());
+    let filename = request.filename.as_deref().unwrap_or("file.bin");
+    let target_channel = request
+        .channel
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .unwrap_or("#general");
+    let content_type = request
+        .content_type
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty());
+    match state.store.begin_chunked_upload_in_workspace(
+        &workspace_id,
+        &uploader,
+        target_channel,
+        filename,
+        content_type,
+        request.total_size,
+    ) {
+        Ok(info) => (StatusCode::OK, Json(serde_json::to_value(info).unwrap())),
+        Err(error) => store_error_json(error),
+    }
+}
+
+async fn user_upload_chunk(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Query(ws_query): Query<WorkspaceQuery>,
+    Path((upload_id, chunk_index)): Path<(String, u32)>,
+    body: Bytes,
+) -> impl IntoResponse {
+    if !check_user_auth(&state, &headers) {
+        return (
+            StatusCode::UNAUTHORIZED,
+            Json(json!({"error": "UNAUTHORIZED"})),
+        );
+    }
+    let workspace_id = match extract_workspace_id(&state, &headers, ws_query.workspace_id.as_deref()) {
+        Ok(ws_id) => ws_id,
+        Err(error) => return store_error_json(error),
+    };
+    let uploader = state
+        .store
+        .get_user_name()
+        .unwrap_or_else(|_| "human".to_string());
+    match state.store.append_chunked_upload_part(
+        &upload_id,
+        &workspace_id,
+        &uploader,
+        chunk_index,
+        &body,
+    ) {
+        Ok(info) => (StatusCode::OK, Json(serde_json::to_value(info).unwrap())),
+        Err(error) => store_error_json(error),
+    }
+}
+
+async fn user_complete_chunked_upload(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Query(ws_query): Query<WorkspaceQuery>,
+    Path(upload_id): Path<String>,
+) -> impl IntoResponse {
+    if !check_user_auth(&state, &headers) {
+        return (
+            StatusCode::UNAUTHORIZED,
+            Json(json!({"error": "UNAUTHORIZED"})),
+        );
+    }
+    let workspace_id = match extract_workspace_id(&state, &headers, ws_query.workspace_id.as_deref()) {
+        Ok(ws_id) => ws_id,
+        Err(error) => return store_error_json(error),
+    };
+    let uploader = state
+        .store
+        .get_user_name()
+        .unwrap_or_else(|_| "human".to_string());
+    match state
+        .store
+        .finish_chunked_upload(&upload_id, &workspace_id, &uploader)
+    {
+        Ok(info) => (StatusCode::OK, Json(serde_json::to_value(info).unwrap())),
+        Err(error) => store_error_json(error),
+    }
+}
+
+async fn user_abort_chunked_upload(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Query(ws_query): Query<WorkspaceQuery>,
+    Path(upload_id): Path<String>,
+) -> Response {
+    if !check_user_auth(&state, &headers) {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    let workspace_id = match extract_workspace_id(&state, &headers, ws_query.workspace_id.as_deref()) {
+        Ok(ws_id) => ws_id,
+        Err(error) => return store_error_status(error),
+    };
+    let uploader = state
+        .store
+        .get_user_name()
+        .unwrap_or_else(|_| "human".to_string());
+    match state
+        .store
+        .abort_chunked_upload(&upload_id, &workspace_id, &uploader)
+    {
+        Ok(_) => StatusCode::OK.into_response(),
+        Err(error) => store_error_status(error),
+    }
+}
+
 async fn user_get_file(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
@@ -3365,8 +3853,8 @@ async fn user_get_file(
     if !check_user_auth(&state, &headers) {
         return StatusCode::UNAUTHORIZED.into_response();
     }
-    match state.store.get_file_with_bytes(&id) {
-        Ok((info, bytes)) => build_file_response(info, bytes),
+    match state.store.open_file_stream(&id) {
+        Ok((info, payload_reader)) => build_streaming_file_response(info, payload_reader),
         Err(error) => store_error_status(error),
     }
 }
@@ -3420,7 +3908,19 @@ fn ascii_fallback_filename(input: &str) -> String {
     ascii
 }
 
-fn build_file_response(info: FileInfo, bytes: Vec<u8>) -> Response {
+struct ChannelByteStream {
+    receiver: tokio::sync::mpsc::Receiver<Result<Bytes, std::io::Error>>,
+}
+
+impl futures_core::Stream for ChannelByteStream {
+    type Item = Result<Bytes, std::io::Error>;
+
+    fn poll_next(mut self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+        self.receiver.poll_recv(context)
+    }
+}
+
+fn attach_file_headers(response: &mut Response, info: &FileInfo) {
     let content_type_header = HeaderValue::from_str(&info.mime_type)
         .unwrap_or_else(|_| HeaderValue::from_static("application/octet-stream"));
     let ascii_name = ascii_fallback_filename(&info.name);
@@ -3432,10 +3932,14 @@ fn build_file_response(info: FileInfo, bytes: Vec<u8>) -> Response {
     let disposition_header = HeaderValue::from_str(&disposition_value)
         .unwrap_or_else(|_| HeaderValue::from_static("inline"));
 
-    let mut response = (StatusCode::OK, bytes).into_response();
     let response_headers = response.headers_mut();
     response_headers.insert(header::CONTENT_TYPE, content_type_header);
     response_headers.insert(header::CONTENT_DISPOSITION, disposition_header);
+    if info.size_bytes >= 0 {
+        if let Ok(len_header) = HeaderValue::from_str(&info.size_bytes.to_string()) {
+            response_headers.insert(header::CONTENT_LENGTH, len_header);
+        }
+    }
     response_headers.insert(
         header::HeaderName::from_static("x-content-type-options"),
         HeaderValue::from_static("nosniff"),
@@ -3444,7 +3948,47 @@ fn build_file_response(info: FileInfo, bytes: Vec<u8>) -> Response {
         header::CACHE_CONTROL,
         HeaderValue::from_static("private, max-age=3600"),
     );
-    response
+}
+
+fn build_streaming_file_response(info: FileInfo, mut payload_reader: FilePayloadReader) -> Response {
+    match &mut payload_reader {
+        FilePayloadReader::Buffered(slot) => {
+            let bytes = slot.take().unwrap_or_default();
+            let mut response = (StatusCode::OK, bytes).into_response();
+            attach_file_headers(&mut response, &info);
+            response
+        }
+        FilePayloadReader::EncryptedChunks { .. } => {
+            let (sender, receiver) = tokio::sync::mpsc::channel(2);
+            tokio::task::spawn_blocking(move || {
+                loop {
+                    match payload_reader.read_next_chunk() {
+                        Ok(Some(chunk)) => {
+                            if sender.blocking_send(Ok(Bytes::from(chunk))).is_err() {
+                                break;
+                            }
+                        }
+                        Ok(None) => {
+                            break;
+                        }
+                        Err(error) => {
+                            let io_error = std::io::Error::new(
+                                std::io::ErrorKind::InvalidData,
+                                error.to_string(),
+                            );
+                            let _ = sender.blocking_send(Err(io_error));
+                            break;
+                        }
+                    }
+                }
+            });
+            let stream = ChannelByteStream { receiver };
+            let mut response = Response::new(Body::from_stream(stream));
+            *response.status_mut() = StatusCode::OK;
+            attach_file_headers(&mut response, &info);
+            response
+        }
+    }
 }
 
 async fn user_get_wake_config(
@@ -3523,6 +4067,250 @@ async fn user_wake(
     (StatusCode::OK, Json(serde_json::to_value(report).unwrap()))
 }
 
+#[derive(Serialize)]
+struct PluginEntryDto {
+    id: String,
+    name: String,
+    version: String,
+    description: String,
+    author: String,
+    entry: String,
+    dir_name: String,
+    enabled: bool,
+    has_manifest: bool,
+    error: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct TogglePluginReq {
+    enabled: bool,
+}
+
+fn resolve_plugins_dir(state: &AppState) -> PathBuf {
+    let base_dir = state
+        .data_dir
+        .clone()
+        .unwrap_or_else(|| PathBuf::from("data"));
+    base_dir.join("plugins")
+}
+
+async fn user_list_plugins(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+) -> impl IntoResponse {
+    if !check_user_auth(&state, &headers) {
+        return (
+            StatusCode::UNAUTHORIZED,
+            Json(json!({"error": "UNAUTHORIZED"})),
+        );
+    }
+    let plugins_dir = resolve_plugins_dir(&state);
+    if !plugins_dir.exists() {
+        let _ = fs::create_dir_all(&plugins_dir);
+    }
+    let enabled_map = match state.store.get_plugin_enabled_map() {
+        Ok(map) => map,
+        Err(error) => return store_error_json(error),
+    };
+
+    let mut plugins: Vec<PluginEntryDto> = Vec::new();
+    if let Ok(entries) = fs::read_dir(&plugins_dir) {
+        let mut dir_entries: Vec<fs::DirEntry> = entries.flatten().collect();
+        dir_entries.sort_by_key(|entry| entry.file_name());
+        for entry in dir_entries {
+            let entry_path = entry.path();
+            if !entry_path.is_dir() {
+                continue;
+            }
+            let dir_name = entry.file_name().to_string_lossy().to_string();
+            if dir_name.starts_with('.') {
+                continue;
+            }
+            let manifest_path = entry_path.join("plugin.json");
+            let mut plugin_id = dir_name.clone();
+            let mut plugin_name = dir_name.clone();
+            let mut version = String::new();
+            let mut description = String::new();
+            let mut author = String::new();
+            let mut entry_file = String::new();
+            let mut has_manifest = false;
+            let mut manifest_error: Option<String> = None;
+
+            if manifest_path.is_file() {
+                has_manifest = true;
+                match fs::read_to_string(&manifest_path) {
+                    Ok(raw_manifest) => match serde_json::from_str::<Value>(&raw_manifest) {
+                        Ok(manifest_json) => {
+                            if let Some(id_val) = manifest_json.get("id").and_then(|v| v.as_str()) {
+                                let trimmed_id = id_val.trim();
+                                if !trimmed_id.is_empty() {
+                                    plugin_id = trimmed_id.to_string();
+                                }
+                            }
+                            if let Some(name_val) = manifest_json.get("name").and_then(|v| v.as_str()) {
+                                let trimmed_name = name_val.trim();
+                                if !trimmed_name.is_empty() {
+                                    plugin_name = trimmed_name.to_string();
+                                }
+                            }
+                            version = manifest_json
+                                .get("version")
+                                .and_then(|v| v.as_str())
+                                .unwrap_or("")
+                                .trim()
+                                .to_string();
+                            description = manifest_json
+                                .get("description")
+                                .and_then(|v| v.as_str())
+                                .unwrap_or("")
+                                .trim()
+                                .to_string();
+                            author = manifest_json
+                                .get("author")
+                                .and_then(|v| v.as_str())
+                                .unwrap_or("")
+                                .trim()
+                                .to_string();
+                            entry_file = manifest_json
+                                .get("entry")
+                                .and_then(|v| v.as_str())
+                                .unwrap_or("")
+                                .trim()
+                                .to_string();
+                        }
+                        Err(parse_error) => {
+                            manifest_error = Some(format!("invalid plugin.json: {}", parse_error));
+                        }
+                    },
+                    Err(io_error) => {
+                        manifest_error = Some(format!("cannot read plugin.json: {}", io_error));
+                    }
+                }
+            }
+            let is_enabled = enabled_map.get(&plugin_id).copied().unwrap_or(true);
+            plugins.push(PluginEntryDto {
+                id: plugin_id,
+                name: plugin_name,
+                version,
+                description,
+                author,
+                entry: entry_file,
+                dir_name,
+                enabled: is_enabled,
+                has_manifest,
+                error: manifest_error,
+            });
+        }
+    }
+
+    (
+        StatusCode::OK,
+        Json(json!({
+            "plugins_dir": plugins_dir.to_string_lossy().to_string(),
+            "plugins": plugins,
+        })),
+    )
+}
+
+async fn user_toggle_plugin(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(plugin_id): Path<String>,
+    Json(request): Json<TogglePluginReq>,
+) -> impl IntoResponse {
+    if !check_user_auth(&state, &headers) {
+        return (
+            StatusCode::UNAUTHORIZED,
+            Json(json!({"error": "UNAUTHORIZED"})),
+        );
+    }
+    match state.store.set_plugin_enabled(&plugin_id, request.enabled) {
+        Ok(()) => (
+            StatusCode::OK,
+            Json(json!({
+                "id": plugin_id.trim(),
+                "enabled": request.enabled,
+            })),
+        ),
+        Err(error) => store_error_json(error),
+    }
+}
+
+async fn user_check_update(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+) -> impl IntoResponse {
+    if !check_user_auth(&state, &headers) {
+        return (
+            StatusCode::UNAUTHORIZED,
+            Json(json!({"error": "UNAUTHORIZED"})),
+        );
+    }
+    let update_info = crate::ops::check_latest_release(env!("CARGO_PKG_VERSION")).await;
+    let is_updating = state.update_in_progress.load(Ordering::SeqCst);
+    let mut payload_value = serde_json::to_value(update_info).unwrap_or_else(|_| json!({}));
+    if let Some(object_map) = payload_value.as_object_mut() {
+        object_map.insert("updating".to_string(), json!(is_updating));
+    }
+    (StatusCode::OK, Json(payload_value))
+}
+
+async fn user_apply_update(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+) -> impl IntoResponse {
+    if !check_user_auth(&state, &headers) {
+        return (
+            StatusCode::UNAUTHORIZED,
+            Json(json!({"error": "UNAUTHORIZED"})),
+        );
+    }
+    if state
+        .update_in_progress
+        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+        .is_err()
+    {
+        return (
+            StatusCode::CONFLICT,
+            Json(json!({"error": "UPDATE_ALREADY_IN_PROGRESS"})),
+        );
+    }
+
+    let check_info = crate::ops::check_latest_release(env!("CARGO_PKG_VERSION")).await;
+    if !check_info.can_auto_update {
+        state.update_in_progress.store(false, Ordering::SeqCst);
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({"error": "AUTO_UPDATE_NOT_WRITABLE"})),
+        );
+    }
+
+    let launch_result = crate::ops::spawn_detached_self_update(
+        state.data_dir.as_deref(),
+        state.bind_addr.as_deref(),
+        state.key_file.as_deref(),
+    );
+    match launch_result {
+        Ok(()) => (
+            StatusCode::ACCEPTED,
+            Json(json!({
+                "status": "updating",
+                "current_version": check_info.current_version,
+                "latest_version": check_info.latest_version,
+                "auto_restart_supported": check_info.auto_restart_supported,
+                "service_kind": check_info.service_kind,
+            })),
+        ),
+        Err(error_message) => {
+            state.update_in_progress.store(false, Ordering::SeqCst);
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({"error": error_message})),
+            )
+        }
+    }
+}
+
 fn effective_wake_mode(mode: &str, auto_wake_fallback: bool) -> &str {
     let trimmed = mode.trim();
     if trimmed.is_empty() {
@@ -3553,7 +4341,7 @@ fn wake_mode_allows_channel(
     has_call_targets: bool,
     explicit_call_all: bool,
 ) -> bool {
-    if channel.limit_reached {
+    if !channel.is_active || channel.limit_reached {
         return false;
     }
     match effective_wake_mode(&channel.wake_mode, channel.auto_wake) {
@@ -3619,6 +4407,9 @@ fn spawn_auto_wake_for_message_with_options(
         .unwrap_or_default();
     if target.starts_with('#') {
         if let Some(target_channel) = channels.iter().find(|channel| channel.name == target) {
+            if !target_channel.is_active {
+                return;
+            }
             if effective_wake_mode(&target_channel.wake_mode, target_channel.auto_wake) == "call_only"
                 && !call_all
                 && call_targets.is_empty()
@@ -3631,7 +4422,9 @@ fn spawn_auto_wake_for_message_with_options(
         agent.is_active && effective_wake_mode(&agent.wake_mode, agent.auto_wake) != "off"
     });
     let any_channel_auto_wake = channels.iter().any(|channel| {
-        !channel.limit_reached && effective_wake_mode(&channel.wake_mode, channel.auto_wake) != "off"
+        channel.is_active
+            && !channel.limit_reached
+            && effective_wake_mode(&channel.wake_mode, channel.auto_wake) != "off"
     });
     if !any_agent_auto_wake && !any_channel_auto_wake {
         return;
@@ -4009,10 +4802,21 @@ async fn dispatch_wake(
                     webhooks_sent += 1;
                 }
                 else {
-                    webhook_errors.push(format!("{} -> HTTP {}", webhook_url, response.status()));
+                    let safe_url = crate::logging::sanitize_uri(&webhook_url);
+                    let status = response.status();
+                    crate::logging::log_warn(
+                        "webhook",
+                        &format!("wake webhook failed: {} -> HTTP {}", safe_url, status),
+                    );
+                    webhook_errors.push(format!("{} -> HTTP {}", webhook_url, status));
                 }
             }
             Err(error) => {
+                let safe_url = crate::logging::sanitize_uri(&webhook_url);
+                crate::logging::log_warn(
+                    "webhook",
+                    &format!("wake webhook error: {} -> {}", safe_url, error),
+                );
                 webhook_errors.push(format!("{} -> {}", webhook_url, error));
             }
         }
@@ -4776,6 +5580,10 @@ mod tests {
             wake_registry,
             auto_wake_debounce_ms: 80,
             http_client: Client::new(),
+            data_dir: None,
+            bind_addr: None,
+            key_file: None,
+            update_in_progress: Arc::new(AtomicBool::new(false)),
         });
         let router = build_router(state.clone());
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -8336,5 +9144,389 @@ mod tests {
         assert_eq!(overview_ws2["workspaces"].as_array().unwrap().len(), 2);
         assert_eq!(overview_ws2["agents"][0]["client_version"], "0.3.6");
         assert_eq!(overview_ws2["channels"].as_array().unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn test_http_chunked_file_upload_and_streaming_download() {
+        let (base_url, _state) = spawn_test_server(Some("chunk-secret".to_string()), None).await;
+        let client = reqwest::Client::new();
+
+        let created_agent: Value = client
+            .post(format!("{}/api/user/agents", base_url))
+            .bearer_auth("chunk-secret")
+            .json(&json!({ "name": "packer", "role": "Dev" }))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let agent_token = created_agent["token"].as_str().unwrap().to_string();
+
+        client
+            .post(format!("{}/api/user/channels", base_url))
+            .bearer_auth("chunk-secret")
+            .json(&json!({ "name": "#builds", "description": "Build outputs" }))
+            .send()
+            .await
+            .unwrap();
+        client
+            .post(format!("{}/api/user/agents/packer/channels", base_url))
+            .bearer_auth("chunk-secret")
+            .json(&json!({ "channel": "#builds" }))
+            .send()
+            .await
+            .unwrap();
+
+        let part_a = vec![0x11u8; 65_536];
+        let part_b = vec![0x22u8; 25_000];
+        let total_size = (part_a.len() + part_b.len()) as u64;
+
+        let init_resp = client
+            .post(format!("{}/api/files/uploads", base_url))
+            .bearer_auth(&agent_token)
+            .json(&json!({
+                "channel": "#builds",
+                "filename": "game-release.zip",
+                "content_type": "application/zip",
+                "total_size": total_size
+            }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(init_resp.status(), StatusCode::OK);
+        let init_json: Value = init_resp.json().await.unwrap();
+        let upload_id = init_json["upload_id"].as_str().unwrap();
+
+        let chunk0_resp = client
+            .put(format!("{}/api/files/uploads/{}/0", base_url, upload_id))
+            .bearer_auth(&agent_token)
+            .body(part_a.clone())
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(chunk0_resp.status(), StatusCode::OK);
+
+        let chunk1_resp = client
+            .put(format!("{}/api/files/uploads/{}/1", base_url, upload_id))
+            .bearer_auth(&agent_token)
+            .body(part_b.clone())
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(chunk1_resp.status(), StatusCode::OK);
+
+        let complete_resp = client
+            .post(format!("{}/api/files/uploads/{}/complete", base_url, upload_id))
+            .bearer_auth(&agent_token)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(complete_resp.status(), StatusCode::OK);
+        let complete_json: Value = complete_resp.json().await.unwrap();
+        let file_id = complete_json["id"].as_str().unwrap();
+        assert_eq!(complete_json["size_bytes"], total_size as i64);
+
+        let download_resp = client
+            .get(format!("{}/api/files/{}", base_url, file_id))
+            .bearer_auth(&agent_token)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(download_resp.status(), StatusCode::OK);
+        let downloaded_bytes = download_resp.bytes().await.unwrap();
+        let mut expected_bytes = Vec::new();
+        expected_bytes.extend_from_slice(&part_a);
+        expected_bytes.extend_from_slice(&part_b);
+        assert_eq!(downloaded_bytes.as_ref(), expected_bytes.as_slice());
+
+        let user_init: Value = client
+            .post(format!("{}/api/user/files/uploads", base_url))
+            .bearer_auth("chunk-secret")
+            .json(&json!({
+                "channel": "#builds",
+                "filename": "user-upload.bin",
+                "total_size": 12
+            }))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let user_upload_id = user_init["upload_id"].as_str().unwrap();
+        client
+            .put(format!(
+                "{}/api/user/files/uploads/{}/0",
+                base_url, user_upload_id
+            ))
+            .bearer_auth("chunk-secret")
+            .body(b"hello-".to_vec())
+            .send()
+            .await
+            .unwrap();
+        client
+            .put(format!(
+                "{}/api/user/files/uploads/{}/1",
+                base_url, user_upload_id
+            ))
+            .bearer_auth("chunk-secret")
+            .body(b"world!".to_vec())
+            .send()
+            .await
+            .unwrap();
+        let user_done: Value = client
+            .post(format!(
+                "{}/api/user/files/uploads/{}/complete",
+                base_url, user_upload_id
+            ))
+            .bearer_auth("chunk-secret")
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let user_file_id = user_done["id"].as_str().unwrap();
+        let user_dl = client
+            .get(format!("{}/api/user/files/{}", base_url, user_file_id))
+            .bearer_auth("chunk-secret")
+            .send()
+            .await
+            .unwrap()
+            .bytes()
+            .await
+            .unwrap();
+        assert_eq!(user_dl.as_ref(), b"hello-world!");
+    }
+
+    #[tokio::test]
+    async fn test_inactive_channel_skips_auto_wake_but_allows_messages() {
+        let (base_url, state) = spawn_test_server(Some("active-secret".to_string()), None).await;
+        state.store.set_user_name("owner").unwrap();
+        let client = reqwest::Client::new();
+
+        let worker: Value = client
+            .post(format!("{}/api/user/agents", base_url))
+            .bearer_auth("active-secret")
+            .json(&json!({ "name": "worker_ch", "role": "Dev" }))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let worker_token = worker["token"].as_str().unwrap().to_string();
+
+        client
+            .post(format!("{}/api/user/channels", base_url))
+            .bearer_auth("active-secret")
+            .json(&json!({ "name": "#paused", "description": "Paused room" }))
+            .send()
+            .await
+            .unwrap();
+        client
+            .post(format!("{}/api/user/agents/worker_ch/channels", base_url))
+            .bearer_auth("active-secret")
+            .json(&json!({ "channel": "#paused" }))
+            .send()
+            .await
+            .unwrap();
+        let updated: Value = client
+            .put(format!("{}/api/user/channels/%23paused", base_url))
+            .bearer_auth("active-secret")
+            .json(&json!({ "wake_mode": "all", "is_active": false }))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(updated["is_active"], false);
+
+        let send_resp = client
+            .post(format!("{}/api/user/messages", base_url))
+            .bearer_auth("active-secret")
+            .json(&json!({ "target": "#paused", "payload": "archived note" }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(send_resp.status(), StatusCode::OK);
+
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        let pending = client
+            .get(format!("{}/api/wake/wait?timeout=0", base_url))
+            .bearer_auth(&worker_token)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(pending.status(), StatusCode::NO_CONTENT);
+
+        let unread_text = client
+            .get(format!("{}/api/sub?channel=%23paused&ack=false", base_url))
+            .bearer_auth(&worker_token)
+            .send()
+            .await
+            .unwrap()
+            .text()
+            .await
+            .unwrap();
+        assert!(unread_text.contains("archived note"));
+    }
+
+    #[tokio::test]
+    async fn test_http_user_messages_search_by_id_and_keyword() {
+        let (base_url, _state) = spawn_test_server(Some("search-secret".to_string()), None).await;
+        let client = reqwest::Client::new();
+
+        let create_channel_resp = client
+            .post(format!("{}/api/user/channels", base_url))
+            .bearer_auth("search-secret")
+            .json(&json!({ "name": "#legacy", "description": "Old history room" }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(create_channel_resp.status(), StatusCode::OK);
+
+        let first_msg: Value = client
+            .post(format!("{}/api/user/messages", base_url))
+            .bearer_auth("search-secret")
+            .json(&json!({ "target": "#legacy", "payload": "하이 아주 오래된 첫 메시지" }))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let first_id = first_msg["id"].as_i64().unwrap();
+
+        for index in 0..205 {
+            let filler = format!("recent noise {}", index);
+            let resp = client
+                .post(format!("{}/api/user/messages", base_url))
+                .bearer_auth("search-secret")
+                .json(&json!({ "target": "#legacy", "payload": filler }))
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(resp.status(), StatusCode::OK);
+        }
+
+        let by_id_items: Vec<Value> = client
+            .get(format!("{}/api/user/messages?id={}", base_url, first_id))
+            .bearer_auth("search-secret")
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(by_id_items.len(), 1);
+        assert_eq!(by_id_items[0]["id"].as_i64(), Some(first_id));
+
+        let missing_items: Vec<Value> = client
+            .get(format!("{}/api/user/messages?id=999999", base_url))
+            .bearer_auth("search-secret")
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert!(missing_items.is_empty());
+
+        let keyword_items: Vec<Value> = client
+            .get(format!("{}/api/user/messages?channel=%23legacy&q=%ED%95%98%EC%9D%B4", base_url))
+            .bearer_auth("search-secret")
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(keyword_items.len(), 1);
+        assert_eq!(keyword_items[0]["id"].as_i64(), Some(first_id));
+    }
+
+    #[tokio::test]
+    async fn test_http_plugins_list_and_toggle() {
+        let unique_dir = std::env::temp_dir().join(format!(
+            "legion_plugins_http_test_{}",
+            uuid::Uuid::new_v4()
+        ));
+        let plugin_dir = unique_dir.join("plugins").join("hello-plugin");
+        fs::create_dir_all(&plugin_dir).unwrap();
+        fs::write(
+            plugin_dir.join("plugin.json"),
+            r#"{"id":"hello-plugin","name":"Hello Plugin","version":"0.1.0","description":"Test plugin","author":"tester","entry":"index.js"}"#,
+        )
+        .unwrap();
+
+        let store = Store::open_memory().unwrap();
+        let (tx, _) = broadcast::channel(64);
+        let (wake_tx, _) = broadcast::channel(64);
+        let wake_registry = Arc::new(WakeRegistry::new());
+        let state = Arc::new(AppState {
+            store,
+            user_password: Some("plugin-secret".to_string()),
+            tx,
+            wake_tx,
+            wake_registry,
+            auto_wake_debounce_ms: 80,
+            http_client: Client::new(),
+            data_dir: Some(unique_dir.clone()),
+            bind_addr: Some("127.0.0.1:0".to_string()),
+            key_file: None,
+            update_in_progress: Arc::new(AtomicBool::new(false)),
+        });
+        let router = build_router(state);
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            axum::serve(listener, router).await.unwrap();
+        });
+        let base_url = format!("http://{}", address);
+        let client = Client::new();
+
+        let list_payload: Value = client
+            .get(format!("{}/api/user/plugins", base_url))
+            .bearer_auth("plugin-secret")
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let plugins_array = list_payload["plugins"].as_array().unwrap();
+        assert_eq!(plugins_array.len(), 1);
+        assert_eq!(plugins_array[0]["id"], "hello-plugin");
+        assert_eq!(plugins_array[0]["name"], "Hello Plugin");
+        assert_eq!(plugins_array[0]["enabled"], true);
+        assert_eq!(plugins_array[0]["has_manifest"], true);
+
+        let toggle_resp: Value = client
+            .put(format!("{}/api/user/plugins/hello-plugin", base_url))
+            .bearer_auth("plugin-secret")
+            .json(&json!({ "enabled": false }))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(toggle_resp["enabled"], false);
+
+        let list_after: Value = client
+            .get(format!("{}/api/user/plugins", base_url))
+            .bearer_auth("plugin-secret")
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(list_after["plugins"][0]["enabled"], false);
+
+        let _ = fs::remove_dir_all(&unique_dir);
     }
 }

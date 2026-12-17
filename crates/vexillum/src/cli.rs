@@ -1,9 +1,26 @@
 use reqwest::Client;
 use serde_json::{json, Value};
 use std::fs;
-use std::io::{self, Read};
-use std::path::Path;
+use std::io::{self, Read, Write};
+use std::path::{Path, PathBuf};
 use std::time::Duration;
+
+const CHUNKED_UPLOAD_THRESHOLD_BYTES: u64 = 16 * 1024 * 1024;
+const DEFAULT_CLIENT_CHUNK_BYTES: usize = 8 * 1024 * 1024;
+const MAX_CLIENT_CHUNK_BYTES: usize = 16 * 1024 * 1024;
+
+pub enum FetchedFile {
+    Inline {
+        filename: String,
+        mime_type: String,
+        bytes: Vec<u8>,
+    },
+    Saved {
+        mime_type: String,
+        path: PathBuf,
+        size_bytes: u64,
+    },
+}
 
 #[derive(Clone, Default)]
 pub struct PublishOptions {
@@ -103,41 +120,170 @@ impl ClientConfig {
         file_path: &str,
     ) -> Result<String, Box<dyn std::error::Error>> {
         let local_path = Path::new(file_path);
-        let file_bytes = fs::read(local_path)?;
+        let total_size = fs::metadata(local_path)?.len();
+        if total_size == 0 {
+            return Err("upload failed: file cannot be empty".into());
+        }
         let filename = local_path
             .file_name()
             .and_then(|value| value.to_str())
             .unwrap_or("file.bin");
         let guessed_mime = guess_mime_from_extension(filename);
 
-        let client = Client::new();
-        let url = format!(
-            "{}/api/files?filename={}&channel={}",
-            self.host.trim_end_matches('/'),
-            url_encode_component(filename),
-            url_encode_component(channel)
-        );
-        let response = self
-            .apply_auth(
-                client
-                    .post(&url)
-                    .header("content-type", guessed_mime)
-                    .body(file_bytes),
-            )
+        if total_size <= CHUNKED_UPLOAD_THRESHOLD_BYTES {
+            let file_bytes = fs::read(local_path)?;
+            let client = Client::new();
+            let url = format!(
+                "{}/api/files?filename={}&channel={}",
+                self.host.trim_end_matches('/'),
+                url_encode_component(filename),
+                url_encode_component(channel)
+            );
+            let response = self
+                .apply_auth(
+                    client
+                        .post(&url)
+                        .header("content-type", guessed_mime)
+                        .body(file_bytes),
+                )
+                .send()
+                .await?;
+
+            let status = response.status();
+            let body_text = response.text().await?;
+            if !status.is_success() {
+                return Err(format!("upload failed ({}): {}", status, body_text).into());
+            }
+            let parsed: Value = serde_json::from_str(&body_text)?;
+            let file_id = parsed
+                .get("id")
+                .and_then(|value| value.as_str())
+                .ok_or("missing file id in response")?;
+            return Ok(file_id.to_string());
+        }
+
+        self.upload_file_chunked(channel, local_path, filename, guessed_mime, total_size)
+            .await
+    }
+
+    async fn upload_file_chunked(
+        &self,
+        channel: &str,
+        local_path: &Path,
+        filename: &str,
+        mime_type: &str,
+        total_size: u64,
+    ) -> Result<String, Box<dyn std::error::Error>> {
+        let base_url = self.host.trim_end_matches('/');
+        let client = Client::builder()
+            .timeout(Duration::from_secs(120))
+            .build()?;
+
+        let init_url = format!("{}/api/files/uploads", base_url);
+        let init_body = json!({
+            "channel": channel,
+            "filename": filename,
+            "content_type": mime_type,
+            "total_size": total_size
+        });
+        let init_response = self
+            .apply_auth(client.post(&init_url).json(&init_body))
             .send()
             .await?;
-
-        let status = response.status();
-        let body_text = response.text().await?;
-        if !status.is_success() {
-            return Err(format!("upload failed ({}): {}", status, body_text).into());
+        let init_status = init_response.status();
+        let init_text = init_response.text().await?;
+        if !init_status.is_success() {
+            return Err(format!(
+                "chunked upload init failed ({}): {}",
+                init_status, init_text
+            )
+            .into());
         }
-        let parsed: Value = serde_json::from_str(&body_text)?;
-        let file_id = parsed
-            .get("id")
+        let init_json: Value = serde_json::from_str(&init_text)?;
+        let upload_id = init_json
+            .get("upload_id")
             .and_then(|value| value.as_str())
-            .ok_or("missing file id in response")?;
-        Ok(file_id.to_string())
+            .ok_or("missing upload_id in chunked upload init response")?
+            .to_string();
+        let chunk_size = init_json
+            .get("chunk_size")
+            .and_then(|value| value.as_u64())
+            .map(|value| (value as usize).clamp(64 * 1024, MAX_CLIENT_CHUNK_BYTES))
+            .unwrap_or(DEFAULT_CLIENT_CHUNK_BYTES);
+
+        let upload_result: Result<String, Box<dyn std::error::Error>> = async {
+            let mut file = fs::File::open(local_path)?;
+            let mut chunk_buffer = vec![0u8; chunk_size];
+            let mut chunk_index: u32 = 0;
+
+            loop {
+                let bytes_read = read_full_chunk(&mut file, &mut chunk_buffer)?;
+                if bytes_read == 0 {
+                    break;
+                }
+                let chunk_url = format!(
+                    "{}/api/files/uploads/{}/{}",
+                    base_url,
+                    url_encode_component(&upload_id),
+                    chunk_index
+                );
+                let chunk_payload = chunk_buffer[..bytes_read].to_vec();
+                let part_response = self
+                    .apply_auth(
+                        client
+                            .put(&chunk_url)
+                            .header("content-type", "application/octet-stream")
+                            .body(chunk_payload),
+                    )
+                    .send()
+                    .await?;
+                let part_status = part_response.status();
+                if !part_status.is_success() {
+                    let error_body = part_response.text().await.unwrap_or_default();
+                    return Err(format!(
+                        "chunk {} upload failed ({}): {}",
+                        chunk_index, part_status, error_body
+                    )
+                    .into());
+                }
+                chunk_index = chunk_index
+                    .checked_add(1)
+                    .ok_or("file chunk index overflow")?;
+            }
+
+            let complete_url = format!(
+                "{}/api/files/uploads/{}/complete",
+                base_url,
+                url_encode_component(&upload_id)
+            );
+            let complete_response = self.apply_auth(client.post(&complete_url)).send().await?;
+            let complete_status = complete_response.status();
+            let complete_text = complete_response.text().await?;
+            if !complete_status.is_success() {
+                return Err(format!(
+                    "chunked upload complete failed ({}): {}",
+                    complete_status, complete_text
+                )
+                .into());
+            }
+            let parsed: Value = serde_json::from_str(&complete_text)?;
+            let file_id = parsed
+                .get("id")
+                .and_then(|value| value.as_str())
+                .ok_or("missing file id in complete response")?;
+            Ok(file_id.to_string())
+        }
+        .await;
+
+        if upload_result.is_err() {
+            let abort_url = format!(
+                "{}/api/files/uploads/{}",
+                base_url,
+                url_encode_component(&upload_id)
+            );
+            let _ = self.apply_auth(client.delete(&abort_url)).send().await;
+        }
+        upload_result
     }
 
     #[allow(dead_code)]
@@ -339,7 +485,7 @@ impl ClientConfig {
             self.host.trim_end_matches('/'),
             url_encode_component(file_id.trim())
         );
-        let response = self.apply_auth(client.get(&url)).send().await?;
+        let mut response = self.apply_auth(client.get(&url)).send().await?;
         let status = response.status();
         let header_filename = response
             .headers()
@@ -352,7 +498,6 @@ impl ClientConfig {
             return Ok(format!("ERR {} {}", status, error_body));
         }
 
-        let bytes = response.bytes().await?;
         let output_name = output_override
             .map(str::to_string)
             .or(header_filename)
@@ -363,8 +508,14 @@ impl ClientConfig {
                 fs::create_dir_all(parent_directory)?;
             }
         }
-        fs::write(output_path, &bytes)?;
-        Ok(format!("SAVED {} ({} bytes)", output_name, bytes.len()))
+        let mut output_file = fs::File::create(output_path)?;
+        let mut written_bytes: u64 = 0;
+        while let Some(chunk) = response.chunk().await? {
+            output_file.write_all(&chunk)?;
+            written_bytes += chunk.len() as u64;
+        }
+        output_file.flush()?;
+        Ok(format!("SAVED {} ({} bytes)", output_name, written_bytes))
     }
 
     pub async fn wait_wake(
@@ -393,10 +544,12 @@ impl ClientConfig {
         Ok(Some(parsed))
     }
 
-    pub async fn fetch_file_bytes(
+    pub async fn fetch_file_or_stream_to_disk(
         &self,
         file_id: &str,
-    ) -> Result<(String, String, Vec<u8>), Box<dyn std::error::Error + Send + Sync>> {
+        save_to: Option<&Path>,
+        max_inline_bytes: usize,
+    ) -> Result<FetchedFile, Box<dyn std::error::Error + Send + Sync>> {
         let trimmed_id = file_id.trim();
         let client = Client::new();
         let url = format!(
@@ -404,7 +557,7 @@ impl ClientConfig {
             self.host.trim_end_matches('/'),
             url_encode_component(trimmed_id)
         );
-        let response = self.apply_auth(client.get(&url)).send().await?;
+        let mut response = self.apply_auth(client.get(&url)).send().await?;
         let status = response.status();
         let header_filename = response
             .headers()
@@ -417,6 +570,7 @@ impl ClientConfig {
             .and_then(|value| value.to_str().ok())
             .unwrap_or("application/octet-stream")
             .to_string();
+        let declared_length = response.content_length();
 
         if !status.is_success() {
             let error_body = response.text().await.unwrap_or_default();
@@ -424,8 +578,117 @@ impl ClientConfig {
         }
 
         let filename = header_filename.unwrap_or_else(|| format!("{}.bin", trimmed_id));
-        let bytes = response.bytes().await?.to_vec();
-        Ok((filename, mime_type, bytes))
+        let default_save_path = || {
+            let safe_id = sanitize_cli_filename(trimmed_id);
+            let safe_name = sanitize_cli_filename(&filename);
+            std::env::temp_dir()
+                .join("legion-files")
+                .join(format!("{}_{}", safe_id, safe_name))
+        };
+
+        let force_stream_to_disk = save_to.is_some()
+            || declared_length.map_or(false, |length| length > max_inline_bytes as u64);
+
+        if force_stream_to_disk {
+            let target_path = save_to
+                .map(Path::to_path_buf)
+                .unwrap_or_else(default_save_path);
+            let mut file = create_file_with_parents(&target_path)?;
+            let mut written_bytes: u64 = 0;
+            while let Some(chunk) = response.chunk().await? {
+                file.write_all(&chunk)?;
+                written_bytes += chunk.len() as u64;
+            }
+            file.flush()?;
+            return Ok(FetchedFile::Saved {
+                mime_type,
+                path: target_path,
+                size_bytes: written_bytes,
+            });
+        }
+
+        let mut buffer = Vec::new();
+        let mut spilled_file: Option<(PathBuf, fs::File, u64)> = None;
+        while let Some(chunk) = response.chunk().await? {
+            if let Some((_, ref mut file, ref mut written)) = spilled_file {
+                file.write_all(&chunk)?;
+                *written += chunk.len() as u64;
+            }
+            else if buffer.len() + chunk.len() > max_inline_bytes {
+                let target_path = default_save_path();
+                let mut file = create_file_with_parents(&target_path)?;
+                file.write_all(&buffer)?;
+                file.write_all(&chunk)?;
+                let written = (buffer.len() + chunk.len()) as u64;
+                buffer.clear();
+                spilled_file = Some((target_path, file, written));
+            }
+            else {
+                buffer.extend_from_slice(&chunk);
+            }
+        }
+
+        if let Some((path, mut file, size_bytes)) = spilled_file {
+            file.flush()?;
+            return Ok(FetchedFile::Saved {
+                mime_type,
+                path,
+                size_bytes,
+            });
+        }
+
+        Ok(FetchedFile::Inline {
+            filename,
+            mime_type,
+            bytes: buffer,
+        })
+    }
+}
+
+fn read_full_chunk(file: &mut fs::File, buffer: &mut [u8]) -> io::Result<usize> {
+    let mut filled = 0;
+    while filled < buffer.len() {
+        let count = file.read(&mut buffer[filled..])?;
+        if count == 0 {
+            break;
+        }
+        filled += count;
+    }
+    Ok(filled)
+}
+
+fn create_file_with_parents(target_path: &Path) -> io::Result<fs::File> {
+    if let Some(parent_directory) = target_path.parent() {
+        if !parent_directory.as_os_str().is_empty() {
+            fs::create_dir_all(parent_directory)?;
+        }
+    }
+    fs::File::create(target_path)
+}
+
+fn sanitize_cli_filename(raw_name: &str) -> String {
+    let base_name = raw_name.rsplit(['/', '\\']).next().unwrap_or("file.bin");
+    let cleaned: String = base_name
+        .chars()
+        .map(|character| {
+            if character.is_ascii_control()
+                || matches!(
+                    character,
+                    '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|'
+                )
+            {
+                '_'
+            }
+            else {
+                character
+            }
+        })
+        .collect();
+    if cleaned.trim().is_empty() {
+        "file.bin".to_string()
+    }
+    else {
+        cleaned
     }
 }
 

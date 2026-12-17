@@ -1,24 +1,31 @@
 use crate::segment::{SegmentStore, StoredMessage, DEFAULT_SEGMENT_MAX_BYTES};
-use aes_gcm::aead::{Aead, AeadCore, KeyInit, OsRng};
+use aes_gcm::aead::{Aead, AeadCore, KeyInit, OsRng, Payload};
 use aes_gcm::{Aes256Gcm, Key, Nonce};
 use chrono::{DateTime, Local, NaiveDate, NaiveDateTime, TimeZone, Utc};
 use rusqlite::ffi;
 use rusqlite::serialize::OwnedData;
 use rusqlite::{params, Connection, DatabaseName};
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::fs;
+use std::io::{Cursor, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::ptr::NonNull;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use uuid::Uuid;
 
 const DB_MAGIC: &[u8; 6] = b"LGNDB1";
 const FILE_MAGIC: &[u8; 6] = b"LGNAT1";
+const FILE_CHUNKED_MAGIC: &[u8; 6] = b"LGNAT2";
 const NONCE_LEN: usize = 12;
 pub const MAX_FILE_BYTES: usize = 25 * 1024 * 1024;
+pub const MAX_UPLOAD_CHUNK_BYTES: usize = 16 * 1024 * 1024;
+pub const DEFAULT_UPLOAD_CHUNK_BYTES: usize = 8 * 1024 * 1024;
+pub const DEFAULT_MAX_CHUNKED_FILE_BYTES: u64 = 1024 * 1024 * 1024;
 pub const MAX_AVATAR_BYTES: usize = 5 * 1024 * 1024;
+const CHUNK_SESSION_TTL_SECS: i64 = 2 * 60 * 60;
 pub const CURRENT_SCHEMA_VERSION: &str = env!("CARGO_PKG_VERSION");
 pub const SYSTEM_SENDER: &str = "system";
 pub const DEFAULT_UNREAD_LIMIT: usize = 50;
@@ -245,6 +252,7 @@ pub struct ChannelUpdateFields<'a> {
     pub speakers: Option<&'a [String]>,
     pub max_messages: Option<i64>,
     pub reset_message_limit: Option<bool>,
+    pub is_active: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -268,6 +276,14 @@ pub struct HistoryQuery {
     pub query: Option<String>,
     pub limit: Option<i64>,
     pub before: Option<i64>,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub enum UserMessageSearchScope<'a> {
+    All,
+    Inbox,
+    Channel(&'a str),
+    AgentDm(&'a str),
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -308,6 +324,8 @@ pub struct ChannelInfo {
     pub total_messages: i64,
     #[serde(default)]
     pub limit_reached: bool,
+    #[serde(default = "default_true")]
+    pub is_active: bool,
     #[serde(default)]
     pub created_at: String,
 }
@@ -374,6 +392,86 @@ pub struct WakeConfig {
     pub webhook_token: String,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ChunkedUploadInitInfo {
+    pub upload_id: String,
+    pub chunk_size: usize,
+    pub max_file_bytes: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ChunkedUploadPartInfo {
+    pub upload_id: String,
+    pub chunk_index: u32,
+    pub received_bytes: u64,
+}
+
+enum ChunkUploadSink {
+    Disk {
+        part_path: PathBuf,
+        final_path: PathBuf,
+        file: fs::File,
+        key: [u8; 32],
+    },
+    Memory {
+        buffer: Vec<u8>,
+        key: [u8; 32],
+    },
+}
+
+struct ChunkedUploadSession {
+    upload_id: String,
+    file_id: String,
+    workspace_id: String,
+    uploader: String,
+    channel: String,
+    filename: String,
+    mime_type: String,
+    expected_size: Option<u64>,
+    next_chunk_index: u32,
+    received_bytes: u64,
+    created_epoch_secs: i64,
+    sink: ChunkUploadSink,
+}
+
+pub enum FilePayloadReader {
+    Buffered(Option<Vec<u8>>),
+    EncryptedChunks {
+        reader: Box<dyn Read + Send>,
+        key: [u8; 32],
+        next_chunk_index: u32,
+        finished: bool,
+    },
+}
+
+impl FilePayloadReader {
+    pub fn read_next_chunk(&mut self) -> StoreResult<Option<Vec<u8>>> {
+        match self {
+            FilePayloadReader::Buffered(slot) => Ok(slot.take()),
+            FilePayloadReader::EncryptedChunks {
+                reader,
+                key,
+                next_chunk_index,
+                finished,
+            } => {
+                if *finished {
+                    return Ok(None);
+                }
+                let Some(plaintext) =
+                    decrypt_next_chunk_from_reader(reader, key, *next_chunk_index)?
+                else {
+                    *finished = true;
+                    return Ok(None);
+                };
+                *next_chunk_index = next_chunk_index
+                    .checked_add(1)
+                    .ok_or_else(|| StoreError::Crypto("chunk index overflow".to_string()))?;
+                Ok(Some(plaintext))
+            }
+        }
+    }
+}
+
 #[derive(Clone)]
 struct PersistenceConfig {
     db_path: PathBuf,
@@ -389,6 +487,8 @@ pub struct Store {
     persistence: Option<PersistenceConfig>,
     memory_files: Arc<Mutex<HashMap<String, Vec<u8>>>>,
     memory_avatars: Arc<Mutex<HashMap<String, (String, Vec<u8>)>>>,
+    upload_sessions: Arc<Mutex<HashMap<String, Arc<Mutex<ChunkedUploadSession>>>>>,
+    max_chunked_file_bytes: Arc<AtomicU64>,
 }
 
 impl Store {
@@ -403,6 +503,8 @@ impl Store {
             persistence: None,
             memory_files: Arc::new(Mutex::new(HashMap::new())),
             memory_avatars: Arc::new(Mutex::new(HashMap::new())),
+            upload_sessions: Arc::new(Mutex::new(HashMap::new())),
+            max_chunked_file_bytes: Arc::new(AtomicU64::new(DEFAULT_MAX_CHUNKED_FILE_BYTES)),
         })
     }
 
@@ -413,7 +515,7 @@ impl Store {
     fn is_supported_gen7_schema_version(version: &str) -> bool {
         matches!(
             version.trim(),
-            "0.3.6" | "0.3.7" | "0.3.8" | CURRENT_SCHEMA_VERSION
+            "0.3.6" | "0.3.7" | "0.3.8" | "0.3.9" | CURRENT_SCHEMA_VERSION
         )
     }
 
@@ -479,6 +581,17 @@ impl Store {
 
         // Open channel segment logs only after the index DB key and schema version are verified.
         let segments = SegmentStore::open_disk(channels_dir, key, max_segment_bytes)?;
+        let uploads_dir = persistence.files_dir.join("uploads");
+        if uploads_dir.exists() {
+            if let Ok(entries) = fs::read_dir(&uploads_dir) {
+                for entry in entries.flatten() {
+                    let entry_path = entry.path();
+                    if entry_path.extension().and_then(|value| value.to_str()) == Some("part") {
+                        let _ = fs::remove_file(entry_path);
+                    }
+                }
+            }
+        }
 
         Ok(Self {
             connection: Arc::new(Mutex::new(connection)),
@@ -486,7 +599,18 @@ impl Store {
             persistence: Some(persistence),
             memory_files: Arc::new(Mutex::new(HashMap::new())),
             memory_avatars: Arc::new(Mutex::new(HashMap::new())),
+            upload_sessions: Arc::new(Mutex::new(HashMap::new())),
+            max_chunked_file_bytes: Arc::new(AtomicU64::new(DEFAULT_MAX_CHUNKED_FILE_BYTES)),
         })
+    }
+
+    pub fn set_max_chunked_file_bytes(&self, max_bytes: u64) {
+        let clamped = max_bytes.max(MAX_FILE_BYTES as u64);
+        self.max_chunked_file_bytes.store(clamped, Ordering::Relaxed);
+    }
+
+    pub fn max_chunked_file_bytes(&self) -> u64 {
+        self.max_chunked_file_bytes.load(Ordering::Relaxed)
     }
 
     fn verify_existing_schema(connection: &Connection, data_path: &Path) -> StoreResult<bool> {
@@ -2082,12 +2206,57 @@ impl Store {
         let Some(ref agent_id) = removed_id else {
             return Err(StoreError::NotFound("agent not found".to_string()));
         };
+        let actual_agent_name: String = connection
+            .query_row(
+                "SELECT name FROM agents WHERE id = ?1",
+                params![agent_id],
+                |row| row.get(0),
+            )
+            .map_err(|_| StoreError::NotFound("agent not found".to_string()))?;
+        let member_channels: Vec<(String, String)> = {
+            let mut statement = connection.prepare(
+                "SELECT c.id, c.name
+                 FROM channels c
+                 INNER JOIN channel_members cm ON cm.channel_id = c.id
+                 WHERE cm.agent_id = ?1
+                 ORDER BY c.name ASC",
+            )?;
+            let rows = statement.query_map(params![agent_id], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            })?;
+            let mut items = Vec::new();
+            for item in rows {
+                items.push(item?);
+            }
+            items
+        };
         let affected = connection.execute(
             "DELETE FROM agents WHERE id = ?1",
             params![agent_id],
         )?;
         if affected == 0 {
             return Err(StoreError::NotFound("agent not found".to_string()));
+        }
+        let leave_timestamp = Utc::now().to_rfc3339();
+        let leave_payload = format!("{} left", actual_agent_name);
+        for (channel_id, channel_name) in member_channels {
+            self.segments.append(
+                &channel_id,
+                StoredMessage {
+                    id: 0,
+                    sender: SYSTEM_SENDER.to_string(),
+                    sender_id: None,
+                    target: channel_name,
+                    target_id: Some(channel_id.clone()),
+                    payload: leave_payload.clone(),
+                    created_at: leave_timestamp.clone(),
+                    file_ids: Vec::new(),
+                    reply_to: None,
+                    call_targets: Vec::new(),
+                    call_all: false,
+                    no_reply: false,
+                },
+            )?;
         }
         let _ = connection.execute(
             "DELETE FROM settings WHERE key IN (?1, ?2)",
@@ -2688,6 +2857,11 @@ impl Store {
                 "channel name cannot be empty".to_string(),
             ));
         };
+        if is_numeric_only_channel_name(&name) {
+            return Err(StoreError::Validation(
+                "channel name cannot consist only of digits".to_string(),
+            ));
+        }
         let resolved_color = match color {
             Some(raw_color) => {
                 let trimmed = raw_color.trim();
@@ -2833,6 +3007,11 @@ impl Store {
                         "channel name cannot be empty".to_string(),
                     ));
                 };
+                if normalized != existing.name && is_numeric_only_channel_name(&normalized) {
+                    return Err(StoreError::Validation(
+                        "channel name cannot consist only of digits".to_string(),
+                    ));
+                }
                 normalized
             }
             None => existing.name.clone(),
@@ -2966,6 +3145,19 @@ impl Store {
 
         if let Some(speaker_names) = fields.speakers {
             self.set_channel_speakers_locked(&connection, &workspace_id, &existing.id, speaker_names)?;
+        }
+
+        if let Some(active_flag) = fields.is_active {
+            let active_key = format!("channel_inactive:{}", existing.id);
+            if active_flag {
+                let _ = connection.execute("DELETE FROM settings WHERE key = ?1", params![active_key]);
+            }
+            else {
+                connection.execute(
+                    "INSERT OR REPLACE INTO settings (key, value) VALUES (?1, '1')",
+                    params![active_key],
+                )?;
+            }
         }
 
         self.persist_locked(&connection)?;
@@ -3289,7 +3481,11 @@ impl Store {
         )?;
         connection.execute("DELETE FROM channels WHERE id = ?1", params![channel_id])?;
         let avatar_mime_key = format!("avatar_mime:ch:{}", channel_id);
-        let _ = connection.execute("DELETE FROM settings WHERE key = ?1", params![avatar_mime_key]);
+        let inactive_key = format!("channel_inactive:{}", channel_id);
+        let _ = connection.execute(
+            "DELETE FROM settings WHERE key IN (?1, ?2)",
+            params![avatar_mime_key, inactive_key],
+        );
         self.persist_locked(&connection)?;
         drop(connection);
 
@@ -3411,6 +3607,15 @@ impl Store {
         let current_messages = (total_messages - limit_baseline_count).max(0);
         let limit_reached = max_messages > 0 && current_messages >= max_messages;
         let has_avatar = !avatar_updated_at.trim().is_empty();
+        let inactive_key = format!("channel_inactive:{}", channel_id);
+        let inactive_flag: Option<String> = connection
+            .query_row(
+                "SELECT value FROM settings WHERE key = ?1",
+                params![inactive_key],
+                |row| row.get(0),
+            )
+            .ok();
+        let is_active = inactive_flag.as_deref() != Some("1");
         Ok(ChannelInfo {
             id: channel_id,
             workspace_id,
@@ -3431,6 +3636,7 @@ impl Store {
             current_messages,
             total_messages,
             limit_reached,
+            is_active,
             created_at,
         })
     }
@@ -3947,6 +4153,47 @@ impl Store {
         Ok(hydrated.into_iter().next().unwrap())
     }
 
+    fn build_reply_preview(
+        parent_message: &StoredMessage,
+        agent_id_to_name: &HashMap<String, String>,
+        channel_id_to_name: &HashMap<String, String>,
+    ) -> ReplyPreview {
+        let parent_sender = match parent_message.sender_id.as_ref() {
+            Some(agent_id) => agent_id_to_name
+                .get(agent_id)
+                .cloned()
+                .unwrap_or_else(|| parent_message.sender.clone()),
+            None => parent_message.sender.clone(),
+        };
+        let parent_target = match parent_message.target_id.as_ref() {
+            Some(entity_id) => channel_id_to_name
+                .get(entity_id)
+                .or_else(|| agent_id_to_name.get(entity_id))
+                .cloned()
+                .unwrap_or_else(|| parent_message.target.clone()),
+            None => parent_message.target.clone(),
+        };
+        let single_line = parent_message
+            .payload
+            .replace('\r', " ")
+            .replace('\n', " ");
+        let trimmed_payload = single_line.trim();
+        let char_count = trimmed_payload.chars().count();
+        let payload_excerpt = if char_count > 120 {
+            let prefix: String = trimmed_payload.chars().take(117).collect();
+            format!("{}...", prefix)
+        }
+        else {
+            trimmed_payload.to_string()
+        };
+        ReplyPreview {
+            id: parent_message.id,
+            sender: parent_sender,
+            target: parent_target,
+            payload_excerpt,
+        }
+    }
+
     fn hydrate_messages_locked(
         &self,
         connection: &Connection,
@@ -3992,7 +4239,54 @@ impl Store {
             }
         }
 
-        let mut reply_cache: HashMap<i64, Option<ReplyPreview>> = HashMap::new();
+        let mut in_batch_lookup: HashMap<i64, usize> =
+            HashMap::with_capacity(stored_messages.len());
+        for (index, message) in stored_messages.iter().enumerate() {
+            in_batch_lookup.insert(message.id, index);
+        }
+
+        let mut missing_reply_ids: HashSet<i64> = HashSet::new();
+        for message in &stored_messages {
+            if let Some(reply_id) = message.reply_to {
+                if !in_batch_lookup.contains_key(&reply_id) {
+                    missing_reply_ids.insert(reply_id);
+                }
+            }
+        }
+
+        let fetched_reply_parents = if missing_reply_ids.is_empty() {
+            HashMap::new()
+        }
+        else {
+            self.segments.find_messages_by_ids(&missing_reply_ids)?
+        };
+
+        let mut reply_previews: HashMap<i64, ReplyPreview> = HashMap::new();
+        for message in &stored_messages {
+            let Some(reply_id) = message.reply_to else {
+                continue;
+            };
+            if reply_previews.contains_key(&reply_id) {
+                continue;
+            }
+            if let Some(&parent_index) = in_batch_lookup.get(&reply_id) {
+                let preview = Self::build_reply_preview(
+                    &stored_messages[parent_index],
+                    &agent_id_to_name,
+                    &channel_id_to_name,
+                );
+                reply_previews.insert(reply_id, preview);
+            }
+            else if let Some(parent_message) = fetched_reply_parents.get(&reply_id) {
+                let preview = Self::build_reply_preview(
+                    parent_message,
+                    &agent_id_to_name,
+                    &channel_id_to_name,
+                );
+                reply_previews.insert(reply_id, preview);
+            }
+        }
+
         let mut records = Vec::with_capacity(stored_messages.len());
         for message in stored_messages {
             let sender = match message.sender_id.as_ref() {
@@ -4019,57 +4313,9 @@ impl Store {
                 }
             }
 
-            let reply_preview = if let Some(reply_id) = message.reply_to {
-                if let Some(cached_preview) = reply_cache.get(&reply_id) {
-                    cached_preview.clone()
-                }
-                else {
-                    let computed_preview = match self.segments.find_message_by_id(reply_id) {
-                        Ok(Some((_, parent_message))) => {
-                            let parent_sender = match parent_message.sender_id.as_ref() {
-                                Some(agent_id) => agent_id_to_name
-                                    .get(agent_id)
-                                    .cloned()
-                                    .unwrap_or(parent_message.sender),
-                                None => parent_message.sender,
-                            };
-                            let parent_target = match parent_message.target_id.as_ref() {
-                                Some(entity_id) => channel_id_to_name
-                                    .get(entity_id)
-                                    .or_else(|| agent_id_to_name.get(entity_id))
-                                    .cloned()
-                                    .unwrap_or(parent_message.target),
-                                None => parent_message.target,
-                            };
-                            let single_line = parent_message
-                                .payload
-                                .replace('\r', " ")
-                                .replace('\n', " ");
-                            let trimmed_payload = single_line.trim();
-                            let char_count = trimmed_payload.chars().count();
-                            let payload_excerpt = if char_count > 120 {
-                                let prefix: String = trimmed_payload.chars().take(117).collect();
-                                format!("{}...", prefix)
-                            }
-                            else {
-                                trimmed_payload.to_string()
-                            };
-                            Some(ReplyPreview {
-                                id: parent_message.id,
-                                sender: parent_sender,
-                                target: parent_target,
-                                payload_excerpt,
-                            })
-                        }
-                        _ => None,
-                    };
-                    reply_cache.insert(reply_id, computed_preview.clone());
-                    computed_preview
-                }
-            }
-            else {
-                None
-            };
+            let reply_preview = message
+                .reply_to
+                .and_then(|reply_id| reply_previews.get(&reply_id).cloned());
 
             records.push(MessageRecord {
                 id: message.id,
@@ -4371,9 +4617,18 @@ impl Store {
             }
         }
 
-        let query_expr = match history_query.query.as_deref() {
-            Some(raw_query) => QueryExpr::parse(raw_query)?,
-            None => None,
+        let exact_id_filter = history_query
+            .query
+            .as_deref()
+            .and_then(parse_exact_message_id_query);
+        let query_expr = if exact_id_filter.is_some() {
+            None
+        }
+        else {
+            match history_query.query.as_deref() {
+                Some(raw_query) => QueryExpr::parse(raw_query)?,
+                None => None,
+            }
         };
 
         let effective_limit = history_query.limit.unwrap_or(20).clamp(1, 1000) as usize;
@@ -4415,7 +4670,11 @@ impl Store {
             }
         }
 
-        raw_candidates.retain(|message| message.id < before_id);
+        raw_candidates.retain(|message| {
+            let matches_before = message.id < before_id;
+            let matches_exact_id = exact_id_filter.map_or(true, |target_id| message.id == target_id);
+            matches_before && matches_exact_id
+        });
         raw_candidates.sort_by(|left, right| right.id.cmp(&left.id));
 
         if since_bound.is_some() || until_bound.is_some() {
@@ -4566,11 +4825,7 @@ impl Store {
             return Err(StoreError::NotFound("channel not found".to_string()));
         };
         let clamped_limit = limit.clamp(1, 50_000);
-        let mut channel_messages = self.segments.read_stream_all(&channel_id)?;
-        if channel_messages.len() > clamped_limit {
-            let drain_count = channel_messages.len() - clamped_limit;
-            channel_messages.drain(0..drain_count);
-        }
+        let channel_messages = self.segments.read_stream_tail(&channel_id, clamped_limit)?;
         self.hydrate_messages_locked(&connection, channel_messages)
     }
 
@@ -4626,6 +4881,74 @@ impl Store {
         Ok(combined)
     }
 
+    fn collect_workspace_messages_tail_locked(
+        &self,
+        connection: &Connection,
+        workspace_id: &str,
+        limit: usize,
+    ) -> StoreResult<Vec<StoredMessage>> {
+        let default_ws_id = self.default_workspace_id_locked(connection).unwrap_or_default();
+        let is_default_ws = workspace_id == default_ws_id;
+        let workspace_count: i64 = connection
+            .query_row("SELECT COUNT(*) FROM workspaces", [], |row| row.get(0))
+            .unwrap_or(1);
+        let single_workspace = workspace_count <= 1;
+        let (ws_agent_ids, ws_channel_ids) =
+            self.workspace_entity_sets_locked(connection, workspace_id)?;
+        let mut combined = Vec::new();
+        for stream_key in self.segments.stream_keys() {
+            if stream_key == STREAM_DM {
+                let messages = if single_workspace {
+                    self.segments.read_stream_tail(&stream_key, limit)?
+                }
+                else {
+                    self.segments.read_stream_all(&stream_key)?
+                };
+                for message in messages {
+                    let sender_in_ws = message
+                        .sender_id
+                        .as_deref()
+                        .map_or(false, |sid| ws_agent_ids.contains(sid));
+                    let target_in_ws = message
+                        .target_id
+                        .as_deref()
+                        .map_or(false, |tid| ws_agent_ids.contains(tid));
+                    let legacy_untagged =
+                        message.sender_id.is_none() && message.target_id.is_none() && is_default_ws;
+                    if sender_in_ws || target_in_ws || legacy_untagged {
+                        combined.push(message);
+                    }
+                }
+            }
+            else if stream_key == STREAM_BROADCAST || stream_key == STREAM_MISC {
+                let messages = if single_workspace {
+                    self.segments.read_stream_tail(&stream_key, limit)?
+                }
+                else {
+                    self.segments.read_stream_all(&stream_key)?
+                };
+                for message in messages {
+                    let in_ws = message
+                        .sender_id
+                        .as_deref()
+                        .map_or(is_default_ws, |sid| ws_agent_ids.contains(sid));
+                    if in_ws {
+                        combined.push(message);
+                    }
+                }
+            }
+            else if ws_channel_ids.contains(&stream_key) {
+                combined.extend(self.segments.read_stream_tail(&stream_key, limit)?);
+            }
+        }
+        combined.sort_by_key(|message| message.id);
+        if combined.len() > limit {
+            let drain_count = combined.len() - limit;
+            combined.drain(0..drain_count);
+        }
+        Ok(combined)
+    }
+
     pub fn list_all_messages_in_workspace(
         &self,
         raw_workspace_id: &str,
@@ -4634,11 +4957,8 @@ impl Store {
         let clamped_limit = limit.clamp(1, 50_000);
         let connection = self.connection.lock().unwrap();
         let workspace_id = self.resolve_workspace_id_locked(&connection, Some(raw_workspace_id))?;
-        let mut combined = self.collect_workspace_messages_locked(&connection, &workspace_id)?;
-        if combined.len() > clamped_limit {
-            let drain_count = combined.len() - clamped_limit;
-            combined.drain(0..drain_count);
-        }
+        let combined =
+            self.collect_workspace_messages_tail_locked(&connection, &workspace_id, clamped_limit)?;
         self.hydrate_messages_locked(&connection, combined)
     }
 
@@ -4713,6 +5033,249 @@ impl Store {
         self.hydrate_messages_locked(&connection, matched)
     }
 
+    fn find_stored_message_by_id_in_workspace_locked(
+        &self,
+        connection: &Connection,
+        workspace_id: &str,
+        message_id: i64,
+    ) -> StoreResult<Option<StoredMessage>> {
+        if message_id <= 0 {
+            return Ok(None);
+        }
+        let Some((stream_key, stored_message)) = self.segments.find_message_by_id(message_id)? else {
+            return Ok(None);
+        };
+        let default_workspace_id = self.default_workspace_id_locked(connection).unwrap_or_default();
+        let is_default_workspace = workspace_id == default_workspace_id;
+        let (workspace_agent_ids, workspace_channel_ids) =
+            self.workspace_entity_sets_locked(connection, workspace_id)?;
+        let belongs_to_workspace = if stream_key == STREAM_DM {
+            let sender_in_workspace = stored_message
+                .sender_id
+                .as_deref()
+                .map_or(false, |sender_id| workspace_agent_ids.contains(sender_id));
+            let target_in_workspace = stored_message
+                .target_id
+                .as_deref()
+                .map_or(false, |target_id| workspace_agent_ids.contains(target_id));
+            let legacy_untagged = stored_message.sender_id.is_none()
+                && stored_message.target_id.is_none()
+                && is_default_workspace;
+            sender_in_workspace || target_in_workspace || legacy_untagged
+        }
+        else if stream_key == STREAM_BROADCAST || stream_key == STREAM_MISC {
+            stored_message
+                .sender_id
+                .as_deref()
+                .map_or(is_default_workspace, |sender_id| workspace_agent_ids.contains(sender_id))
+        }
+        else {
+            workspace_channel_ids.contains(&stream_key)
+        };
+        if !belongs_to_workspace {
+            return Ok(None);
+        }
+        Ok(Some(stored_message))
+    }
+
+    pub fn get_message_by_id_in_workspace(
+        &self,
+        raw_workspace_id: &str,
+        message_id: i64,
+    ) -> StoreResult<Option<MessageRecord>> {
+        if message_id <= 0 {
+            return Ok(None);
+        }
+        let connection = self.connection.lock().unwrap();
+        let workspace_id = self.resolve_workspace_id_locked(&connection, Some(raw_workspace_id))?;
+        let Some(stored_message) =
+            self.find_stored_message_by_id_in_workspace_locked(&connection, &workspace_id, message_id)?
+        else {
+            return Ok(None);
+        };
+        let hydrated_messages = self.hydrate_messages_locked(&connection, vec![stored_message])?;
+        Ok(hydrated_messages.into_iter().next())
+    }
+
+    pub fn search_user_messages_in_workspace(
+        &self,
+        raw_workspace_id: &str,
+        scope: UserMessageSearchScope<'_>,
+        raw_query: &str,
+        limit: usize,
+    ) -> StoreResult<Vec<MessageRecord>> {
+        let trimmed_query = raw_query.trim();
+        if trimmed_query.is_empty() {
+            return Ok(Vec::new());
+        }
+        let clamped_limit = limit.clamp(1, 500);
+        let connection = self.connection.lock().unwrap();
+        let workspace_id = self.resolve_workspace_id_locked(&connection, Some(raw_workspace_id))?;
+
+        if let Some(exact_message_id) = parse_exact_message_id_query(trimmed_query) {
+            let Some(stored_message) = self.find_stored_message_by_id_in_workspace_locked(
+                &connection,
+                &workspace_id,
+                exact_message_id,
+            )?
+            else {
+                return Ok(Vec::new());
+            };
+            return self.hydrate_messages_locked(&connection, vec![stored_message]);
+        }
+
+        let candidates: Vec<StoredMessage> = match scope {
+            UserMessageSearchScope::All => {
+                self.collect_workspace_messages_locked(&connection, &workspace_id)?
+            }
+            UserMessageSearchScope::Inbox => {
+                let user_name = self.get_user_name_locked(&connection);
+                self.collect_user_inbox_stored_in_workspace(&connection, &workspace_id, &user_name)?
+            }
+            UserMessageSearchScope::Channel(channel_id_or_name) => {
+                let Some((channel_id, _channel_name)) = self.resolve_channel_in_workspace_locked(
+                    &connection,
+                    &workspace_id,
+                    channel_id_or_name,
+                )?
+                else {
+                    return Err(StoreError::NotFound("channel not found".to_string()));
+                };
+                self.segments.read_stream_all(&channel_id)?
+            }
+            UserMessageSearchScope::AgentDm(agent_name) => {
+                let agent = match self.get_agent_in_workspace_locked(
+                    &connection,
+                    &workspace_id,
+                    agent_name.trim(),
+                ) {
+                    Ok(found_agent) => found_agent,
+                    Err(StoreError::Sqlite(rusqlite::Error::QueryReturnedNoRows)) => {
+                        return Err(StoreError::NotFound("agent not found".to_string()));
+                    }
+                    Err(error) => {
+                        return Err(error);
+                    }
+                };
+                self.segments
+                    .read_stream_all(STREAM_DM)?
+                    .into_iter()
+                    .filter(|message| {
+                        is_message_from_agent(message, &agent.id, &agent.name)
+                            || is_direct_message_to_agent(message, &agent.id, &agent.name)
+                    })
+                    .collect()
+            }
+        };
+
+        let mut agent_name_map: HashMap<String, String> = HashMap::new();
+        {
+            let mut statement = connection.prepare("SELECT id, name FROM agents")?;
+            let rows = statement.query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)))?;
+            for row_result in rows {
+                let (agent_id, resolved_agent_name) = row_result?;
+                agent_name_map.insert(agent_id, resolved_agent_name);
+            }
+        }
+
+        let mut channel_name_map: HashMap<String, String> = HashMap::new();
+        {
+            let mut statement = connection.prepare("SELECT id, name FROM channels")?;
+            let rows = statement.query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)))?;
+            for row_result in rows {
+                let (channel_id, resolved_channel_name) = row_result?;
+                channel_name_map.insert(channel_id, resolved_channel_name);
+            }
+        }
+
+        let mut file_name_map: HashMap<String, String> = HashMap::new();
+        {
+            let mut statement = connection.prepare("SELECT id, name FROM files")?;
+            let rows = statement.query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)))?;
+            for row_result in rows {
+                let (file_id, resolved_file_name) = row_result?;
+                file_name_map.insert(file_id, resolved_file_name);
+            }
+        }
+
+        let bare_numeric_id = parse_bare_positive_message_id(trimmed_query);
+        let search_terms: Vec<String> = trimmed_query
+            .to_lowercase()
+            .split_whitespace()
+            .map(|token| token.to_string())
+            .collect();
+
+        let mut matched: Vec<StoredMessage> = Vec::new();
+        for message in candidates.into_iter().rev() {
+            let matches_numeric_id = bare_numeric_id.map_or(false, |target_id| message.id == target_id);
+            let matches_terms = if search_terms.is_empty() {
+                false
+            }
+            else {
+                let resolved_sender = message
+                    .sender_id
+                    .as_deref()
+                    .and_then(|sender_id| agent_name_map.get(sender_id))
+                    .map(String::as_str)
+                    .unwrap_or(&message.sender);
+                let resolved_target = message
+                    .target_id
+                    .as_deref()
+                    .and_then(|target_id| {
+                        channel_name_map
+                            .get(target_id)
+                            .or_else(|| agent_name_map.get(target_id))
+                    })
+                    .map(String::as_str)
+                    .unwrap_or(&message.target);
+                let attached_file_names: Vec<&str> = message
+                    .file_ids
+                    .iter()
+                    .filter_map(|file_id| file_name_map.get(file_id).map(String::as_str))
+                    .collect();
+                let searchable_haystack = format!(
+                    "{}\n{}\n{}\n{}\n{}\n{}",
+                    message.payload,
+                    message.sender,
+                    resolved_sender,
+                    message.target,
+                    resolved_target,
+                    attached_file_names.join(" ")
+                )
+                .to_lowercase();
+                search_terms
+                    .iter()
+                    .all(|term| searchable_haystack.contains(term.as_str()))
+            };
+
+            if matches_numeric_id || matches_terms {
+                matched.push(message);
+                if matched.len() >= clamped_limit {
+                    break;
+                }
+            }
+        }
+
+        if let Some(target_message_id) = bare_numeric_id {
+            let already_present = matched
+                .iter()
+                .any(|message| message.id == target_message_id);
+            if !already_present {
+                if let Some(exact_stored_message) = self.find_stored_message_by_id_in_workspace_locked(
+                    &connection,
+                    &workspace_id,
+                    target_message_id,
+                )?
+                {
+                    matched.push(exact_stored_message);
+                }
+            }
+        }
+
+        matched.sort_by_key(|message| message.id);
+        self.hydrate_messages_locked(&connection, matched)
+    }
+
     fn count_user_inbox_unread_in_workspace_locked(
         &self,
         connection: &Connection,
@@ -4741,16 +5304,48 @@ impl Store {
                 .and_then(|v| v.parse::<i64>().ok())
                 .unwrap_or(0);
         }
-        let items =
-            self.collect_user_inbox_stored_in_workspace(connection, workspace_id, &user_name)?;
-        let count = items
-            .into_iter()
-            .filter(|msg| {
-                msg.id > cursor
-                    && msg.sender != SYSTEM_SENDER
-                    && !msg.sender.eq_ignore_ascii_case(&user_name)
-            })
-            .count() as i64;
+        let (ws_agent_ids, ws_channel_ids) =
+            self.workspace_entity_sets_locked(connection, workspace_id)?;
+        let is_default_ws = workspace_id == default_ws_id;
+        let mut count: i64 = 0;
+        for stream_key in self.segments.stream_keys() {
+            if stream_key == STREAM_DM {
+                for message in self.segments.read_stream_after(&stream_key, cursor, None)? {
+                    if message.sender == SYSTEM_SENDER
+                        || message.sender.eq_ignore_ascii_case(&user_name)
+                    {
+                        continue;
+                    }
+                    let to_user = message.target_id.is_none()
+                        && message.target.eq_ignore_ascii_case(&user_name)
+                        && message
+                            .sender_id
+                            .as_deref()
+                            .map_or(is_default_ws, |sid| ws_agent_ids.contains(sid));
+                    let from_user = message.sender_id.is_none()
+                        && message.sender.eq_ignore_ascii_case(&user_name)
+                        && message
+                            .target_id
+                            .as_deref()
+                            .map_or(is_default_ws, |tid| ws_agent_ids.contains(tid));
+                    if to_user || from_user {
+                        count += 1;
+                    }
+                }
+            }
+            else if ws_channel_ids.contains(&stream_key)
+                || ((stream_key == STREAM_BROADCAST || stream_key == STREAM_MISC) && is_default_ws)
+            {
+                for message in self.segments.read_stream_after(&stream_key, cursor, None)? {
+                    if message.sender != SYSTEM_SENDER
+                        && !message.sender.eq_ignore_ascii_case(&user_name)
+                        && payload_mentions_user(&message.payload, &user_name)
+                    {
+                        count += 1;
+                    }
+                }
+            }
+        }
         Ok(count)
     }
 
@@ -5090,12 +5685,409 @@ impl Store {
         }
         else {
             let memory_map = self.memory_files.lock().unwrap();
-            memory_map
+            let raw_bytes = memory_map
                 .get(&info.id)
-                .cloned()
-                .ok_or_else(|| StoreError::NotFound("file payload missing".to_string()))?
+                .ok_or_else(|| StoreError::NotFound("file payload missing".to_string()))?;
+            if raw_bytes.starts_with(FILE_CHUNKED_MAGIC) {
+                let mut cursor = Cursor::new(raw_bytes.clone());
+                let mut magic_buf = [0u8; 6];
+                cursor.read_exact(&mut magic_buf)?;
+                let memory_key = derive_memory_file_key();
+                decrypt_chunked_file_reader(&mut cursor, &memory_key)?
+            }
+            else {
+                raw_bytes.clone()
+            }
         };
         Ok((info, bytes))
+    }
+
+    pub fn open_file_stream(&self, file_id: &str) -> StoreResult<(FileInfo, FilePayloadReader)> {
+        let connection = self.connection.lock().unwrap();
+        let info = match connection.query_row(
+            "SELECT id, message_id, channel, uploader, name, mime_type, size_bytes, created_at
+             FROM files WHERE id = ?1",
+            params![file_id.trim()],
+            map_file_row,
+        ) {
+            Ok(record) => record,
+            Err(rusqlite::Error::QueryReturnedNoRows) => {
+                return Err(StoreError::NotFound("file not found".to_string()));
+            }
+            Err(error) => {
+                return Err(StoreError::Sqlite(error));
+            }
+        };
+        drop(connection);
+
+        if let Some(persistence) = &self.persistence {
+            let reader = open_encrypted_file_reader(&persistence.files_dir, &persistence.key, &info.id)?;
+            return Ok((info, reader));
+        }
+
+        let memory_map = self.memory_files.lock().unwrap();
+        let raw_bytes = memory_map
+            .get(&info.id)
+            .ok_or_else(|| StoreError::NotFound("file payload missing".to_string()))?;
+        if raw_bytes.starts_with(FILE_CHUNKED_MAGIC) {
+            let mut cursor = Cursor::new(raw_bytes.clone());
+            let mut magic_buf = [0u8; 6];
+            cursor.read_exact(&mut magic_buf)?;
+            let memory_key = derive_memory_file_key();
+            return Ok((
+                info,
+                FilePayloadReader::EncryptedChunks {
+                    reader: Box::new(cursor),
+                    key: memory_key,
+                    next_chunk_index: 0,
+                    finished: false,
+                },
+            ));
+        }
+        Ok((info, FilePayloadReader::Buffered(Some(raw_bytes.clone()))))
+    }
+
+    fn cleanup_stale_upload_sessions(&self) {
+        let now_secs = Utc::now().timestamp();
+        let stale_sessions: Vec<Arc<Mutex<ChunkedUploadSession>>> = {
+            let mut sessions = self.upload_sessions.lock().unwrap();
+            let mut stale_keys = Vec::new();
+            let mut removed = Vec::new();
+            for (upload_id, session_arc) in sessions.iter() {
+                if let Ok(session) = session_arc.try_lock() {
+                    if now_secs - session.created_epoch_secs > CHUNK_SESSION_TTL_SECS {
+                        stale_keys.push(upload_id.clone());
+                    }
+                }
+            }
+            for stale_key in stale_keys {
+                if let Some(session_arc) = sessions.remove(&stale_key) {
+                    removed.push(session_arc);
+                }
+            }
+            removed
+        };
+        for session_arc in stale_sessions {
+            if let Ok(session) = session_arc.lock() {
+                if let ChunkUploadSink::Disk { ref part_path, .. } = session.sink {
+                    let _ = fs::remove_file(part_path);
+                }
+            }
+        }
+    }
+
+    pub fn begin_chunked_upload_in_workspace(
+        &self,
+        raw_workspace_id: &str,
+        uploader: &str,
+        raw_channel: &str,
+        raw_filename: &str,
+        header_mime: Option<&str>,
+        expected_size: Option<u64>,
+    ) -> StoreResult<ChunkedUploadInitInfo> {
+        self.cleanup_stale_upload_sessions();
+        let max_file_bytes = self.max_chunked_file_bytes();
+        if let Some(declared_size) = expected_size {
+            if declared_size == 0 {
+                return Err(StoreError::Validation("file cannot be empty".to_string()));
+            }
+            if declared_size > max_file_bytes {
+                return Err(StoreError::Validation(format!(
+                    "file exceeds maximum size limit ({} bytes)",
+                    max_file_bytes
+                )));
+            }
+        }
+
+        let trimmed_raw_channel = raw_channel.trim();
+        if trimmed_raw_channel.is_empty() {
+            return Err(StoreError::Validation(
+                "file channel cannot be empty".to_string(),
+            ));
+        }
+        let filename = sanitize_filename(raw_filename);
+        let mime_type = detect_mime_type(&filename, header_mime);
+
+        let connection = self.connection.lock().unwrap();
+        let workspace_id = self.resolve_workspace_id_locked(&connection, Some(raw_workspace_id))?;
+        let trimmed_channel = if let Some(resolved) =
+            self.resolve_channel_name_in_workspace_locked(&connection, &workspace_id, trimmed_raw_channel)?
+        {
+            resolved
+        }
+        else {
+            let fallback = normalize_channel_or_target(trimmed_raw_channel);
+            if fallback.is_empty() {
+                return Err(StoreError::Validation(
+                    "file channel cannot be empty".to_string(),
+                ));
+            }
+            fallback
+        };
+        drop(connection);
+
+        let upload_id = generate_file_id();
+        let file_id = generate_file_id();
+        let sink = if let Some(persistence) = &self.persistence {
+            let uploads_dir = persistence.files_dir.join("uploads");
+            fs::create_dir_all(&persistence.files_dir)?;
+            fs::create_dir_all(&uploads_dir)?;
+            let part_path = uploads_dir.join(format!("{}.part", upload_id));
+            let final_path = persistence.files_dir.join(&file_id);
+            let mut part_file = fs::File::create(&part_path)?;
+            part_file.write_all(FILE_CHUNKED_MAGIC)?;
+            ChunkUploadSink::Disk {
+                part_path,
+                final_path,
+                file: part_file,
+                key: persistence.key,
+            }
+        }
+        else {
+            let mut buffer = Vec::from(FILE_CHUNKED_MAGIC.as_slice());
+            buffer.reserve(1024);
+            ChunkUploadSink::Memory {
+                buffer,
+                key: derive_memory_file_key(),
+            }
+        };
+
+        let session = ChunkedUploadSession {
+            upload_id: upload_id.clone(),
+            file_id,
+            workspace_id,
+            uploader: uploader.trim().to_string(),
+            channel: trimmed_channel,
+            filename,
+            mime_type,
+            expected_size,
+            next_chunk_index: 0,
+            received_bytes: 0,
+            created_epoch_secs: Utc::now().timestamp(),
+            sink,
+        };
+        {
+            let mut sessions = self.upload_sessions.lock().unwrap();
+            sessions.insert(upload_id.clone(), Arc::new(Mutex::new(session)));
+        }
+
+        Ok(ChunkedUploadInitInfo {
+            upload_id,
+            chunk_size: DEFAULT_UPLOAD_CHUNK_BYTES,
+            max_file_bytes,
+        })
+    }
+
+    pub fn append_chunked_upload_part(
+        &self,
+        upload_id: &str,
+        workspace_id: &str,
+        uploader: &str,
+        chunk_index: u32,
+        chunk_data: &[u8],
+    ) -> StoreResult<ChunkedUploadPartInfo> {
+        if chunk_data.is_empty() {
+            return Err(StoreError::Validation("upload chunk cannot be empty".to_string()));
+        }
+        if chunk_data.len() > MAX_UPLOAD_CHUNK_BYTES {
+            return Err(StoreError::Validation(
+                "upload chunk exceeds maximum chunk size".to_string(),
+            ));
+        }
+
+        let session_arc = {
+            let sessions = self.upload_sessions.lock().unwrap();
+            sessions
+                .get(upload_id.trim())
+                .cloned()
+                .ok_or_else(|| StoreError::NotFound("upload session not found".to_string()))?
+        };
+
+        let max_file_bytes = self.max_chunked_file_bytes();
+        let mut session = session_arc.lock().unwrap();
+        if session.workspace_id != workspace_id || session.uploader != uploader.trim() {
+            return Err(StoreError::Forbidden(
+                "upload session belongs to another owner".to_string(),
+            ));
+        }
+        if chunk_index != session.next_chunk_index {
+            return Err(StoreError::Validation(format!(
+                "unexpected chunk index {} (expected {})",
+                chunk_index, session.next_chunk_index
+            )));
+        }
+        let next_total = session
+            .received_bytes
+            .checked_add(chunk_data.len() as u64)
+            .ok_or_else(|| StoreError::Validation("file size overflow".to_string()))?;
+        if next_total > max_file_bytes {
+            return Err(StoreError::Validation(format!(
+                "file exceeds maximum size limit ({} bytes)",
+                max_file_bytes
+            )));
+        }
+        if let Some(expected_total) = session.expected_size {
+            if next_total > expected_total {
+                return Err(StoreError::Validation(
+                    "uploaded bytes exceed declared total size".to_string(),
+                ));
+            }
+        }
+
+        let frame_bytes = match &session.sink {
+            ChunkUploadSink::Disk { key, .. } | ChunkUploadSink::Memory { key, .. } => {
+                encrypt_chunk_frame(key, chunk_index, chunk_data)?
+            }
+        };
+        match &mut session.sink {
+            ChunkUploadSink::Disk { file, .. } => {
+                file.write_all(&frame_bytes)?;
+            }
+            ChunkUploadSink::Memory { buffer, .. } => {
+                buffer.extend_from_slice(&frame_bytes);
+            }
+        }
+        session.next_chunk_index = session
+            .next_chunk_index
+            .checked_add(1)
+            .ok_or_else(|| StoreError::Validation("too many chunks".to_string()))?;
+        session.received_bytes = next_total;
+
+        Ok(ChunkedUploadPartInfo {
+            upload_id: session.upload_id.clone(),
+            chunk_index,
+            received_bytes: session.received_bytes,
+        })
+    }
+
+    pub fn finish_chunked_upload(
+        &self,
+        upload_id: &str,
+        workspace_id: &str,
+        uploader: &str,
+    ) -> StoreResult<FileInfo> {
+        let trimmed_upload_id = upload_id.trim();
+        let session_arc = {
+            let sessions = self.upload_sessions.lock().unwrap();
+            sessions
+                .get(trimmed_upload_id)
+                .cloned()
+                .ok_or_else(|| StoreError::NotFound("upload session not found".to_string()))?
+        };
+
+        {
+            let session = session_arc.lock().unwrap();
+            if session.workspace_id != workspace_id || session.uploader != uploader.trim() {
+                return Err(StoreError::Forbidden(
+                    "upload session belongs to another owner".to_string(),
+                ));
+            }
+            if session.received_bytes == 0 {
+                return Err(StoreError::Validation("file cannot be empty".to_string()));
+            }
+            if let Some(expected_total) = session.expected_size {
+                if session.received_bytes != expected_total {
+                    return Err(StoreError::Validation(format!(
+                        "incomplete upload: received {} of {} bytes",
+                        session.received_bytes, expected_total
+                    )));
+                }
+            }
+        }
+
+        {
+            let mut sessions = self.upload_sessions.lock().unwrap();
+            sessions.remove(trimmed_upload_id);
+        }
+
+        let session_mutex = Arc::try_unwrap(session_arc).map_err(|_| {
+            StoreError::Validation("upload session is still active".to_string())
+        })?;
+        let mut session = session_mutex.into_inner().unwrap();
+
+        let end_marker = 0u32.to_be_bytes();
+        match &mut session.sink {
+            ChunkUploadSink::Disk {
+                part_path,
+                final_path,
+                file,
+                ..
+            } => {
+                file.write_all(&end_marker)?;
+                file.sync_all()?;
+                fs::rename(part_path, final_path)?;
+            }
+            ChunkUploadSink::Memory { buffer, .. } => {
+                buffer.extend_from_slice(&end_marker);
+                let finished_bytes = std::mem::take(buffer);
+                let mut memory_map = self.memory_files.lock().unwrap();
+                memory_map.insert(session.file_id.clone(), finished_bytes);
+            }
+        }
+
+        let now = Utc::now().to_rfc3339();
+        let size_bytes = session.received_bytes as i64;
+        let connection = self.connection.lock().unwrap();
+        connection.execute(
+            "INSERT INTO files (id, workspace_id, name, mime_type, size_bytes, uploader, channel, message_id, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, NULL, ?8)",
+            params![
+                session.file_id,
+                session.workspace_id,
+                session.filename,
+                session.mime_type,
+                size_bytes,
+                session.uploader,
+                session.channel,
+                now
+            ],
+        )?;
+        self.persist_locked(&connection)?;
+
+        Ok(FileInfo {
+            id: session.file_id,
+            message_id: None,
+            channel: session.channel,
+            uploader: session.uploader,
+            name: session.filename,
+            mime_type: session.mime_type,
+            size_bytes,
+            created_at: now,
+        })
+    }
+
+    pub fn abort_chunked_upload(
+        &self,
+        upload_id: &str,
+        workspace_id: &str,
+        uploader: &str,
+    ) -> StoreResult<()> {
+        let trimmed_upload_id = upload_id.trim();
+        let session_arc = {
+            let sessions = self.upload_sessions.lock().unwrap();
+            sessions
+                .get(trimmed_upload_id)
+                .cloned()
+                .ok_or_else(|| StoreError::NotFound("upload session not found".to_string()))?
+        };
+        {
+            let session = session_arc.lock().unwrap();
+            if session.workspace_id != workspace_id || session.uploader != uploader.trim() {
+                return Err(StoreError::Forbidden(
+                    "upload session belongs to another owner".to_string(),
+                ));
+            }
+        }
+        {
+            let mut sessions = self.upload_sessions.lock().unwrap();
+            sessions.remove(trimmed_upload_id);
+        }
+        if let Ok(session) = session_arc.lock() {
+            if let ChunkUploadSink::Disk { ref part_path, .. } = session.sink {
+                let _ = fs::remove_file(part_path);
+            }
+        }
+        Ok(())
     }
 
     pub fn delete_file(&self, file_id: &str) -> StoreResult<()> {
@@ -5371,6 +6363,45 @@ impl Store {
         self.persist_locked(&connection)?;
         drop(connection);
         self.get_user_profile()
+    }
+
+    pub fn get_plugin_enabled_map(&self) -> StoreResult<HashMap<String, bool>> {
+        let connection = self.connection.lock().unwrap();
+        let mut statement = connection.prepare(
+            "SELECT key, value FROM settings WHERE key LIKE 'plugin_enabled:%'",
+        )?;
+        let rows = statement.query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })?;
+        let mut result_map: HashMap<String, bool> = HashMap::new();
+        for row_result in rows {
+            let (setting_key, setting_value) = row_result?;
+            if let Some(plugin_id) = setting_key.strip_prefix("plugin_enabled:") {
+                if !plugin_id.is_empty() {
+                    result_map.insert(plugin_id.to_string(), setting_value.trim() != "0");
+                }
+            }
+        }
+        Ok(result_map)
+    }
+
+    pub fn set_plugin_enabled(&self, raw_plugin_id: &str, enabled: bool) -> StoreResult<()> {
+        let plugin_id = raw_plugin_id.trim();
+        let invalid_plugin_id = plugin_id.is_empty()
+            || plugin_id.len() > 128
+            || plugin_id.contains('/')
+            || plugin_id.contains('\\')
+            || plugin_id.contains("..")
+            || plugin_id.chars().any(|character| character.is_control());
+        if invalid_plugin_id {
+            return Err(StoreError::Validation("invalid plugin id".to_string()));
+        }
+        let connection = self.connection.lock().unwrap();
+        let setting_key = format!("plugin_enabled:{}", plugin_id);
+        let setting_value = if enabled { "1" } else { "0" };
+        self.set_setting_locked(&connection, &setting_key, setting_value)?;
+        self.persist_locked(&connection)?;
+        Ok(())
     }
 
     pub fn get_user_avatar(&self) -> StoreResult<(String, Vec<u8>)> {
@@ -5657,6 +6688,42 @@ fn is_direct_message_to_agent(message: &StoredMessage, agent_id: &str, agent_nam
     message.target == agent_name
 }
 
+fn parse_exact_message_id_query(raw_query: &str) -> Option<i64> {
+    let trimmed = raw_query.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let digits = if let Some(after_hash) = trimmed.strip_prefix('#') {
+        after_hash.trim()
+    }
+    else if trimmed.len() >= 3 && trimmed[..3].eq_ignore_ascii_case("id:") {
+        trimmed[3..].trim()
+    }
+    else {
+        return None;
+    };
+    if digits.is_empty() || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    let parsed_id = digits.parse::<i64>().ok()?;
+    if parsed_id <= 0 {
+        return None;
+    }
+    Some(parsed_id)
+}
+
+fn parse_bare_positive_message_id(raw_query: &str) -> Option<i64> {
+    let trimmed = raw_query.trim();
+    if trimmed.is_empty() || !trimmed.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    let parsed_id = trimmed.parse::<i64>().ok()?;
+    if parsed_id <= 0 {
+        return None;
+    }
+    Some(parsed_id)
+}
+
 fn map_file_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<FileInfo> {
     Ok(FileInfo {
         id: row.get(0)?,
@@ -5668,6 +6735,143 @@ fn map_file_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<FileInfo> {
         size_bytes: row.get(6)?,
         created_at: row.get(7)?,
     })
+}
+
+fn derive_memory_file_key() -> [u8; 32] {
+    [0x4Cu8; 32]
+}
+
+fn encrypt_chunk_frame(key: &[u8; 32], chunk_index: u32, plaintext: &[u8]) -> StoreResult<Vec<u8>> {
+    let cipher = Aes256Gcm::new(Key::<Aes256Gcm>::from_slice(key));
+    let nonce = Aes256Gcm::generate_nonce(&mut OsRng);
+    let aad = chunk_index.to_be_bytes();
+    let ciphertext = cipher
+        .encrypt(
+            &nonce,
+            Payload {
+                msg: plaintext,
+                aad: &aad,
+            },
+        )
+        .map_err(|_| StoreError::Crypto("failed to encrypt file chunk".to_string()))?;
+    let cipher_len = u32::try_from(ciphertext.len())
+        .map_err(|_| StoreError::Crypto("encrypted chunk exceeds u32 length".to_string()))?;
+    let mut frame = Vec::with_capacity(4 + NONCE_LEN + ciphertext.len());
+    frame.extend_from_slice(&cipher_len.to_be_bytes());
+    frame.extend_from_slice(nonce.as_slice());
+    frame.extend_from_slice(&ciphertext);
+    Ok(frame)
+}
+
+fn decrypt_next_chunk_from_reader<R: Read>(
+    reader: &mut R,
+    key: &[u8; 32],
+    chunk_index: u32,
+) -> StoreResult<Option<Vec<u8>>> {
+    let mut len_buf = [0u8; 4];
+    reader.read_exact(&mut len_buf).map_err(|error| {
+        if error.kind() == std::io::ErrorKind::UnexpectedEof {
+            StoreError::Crypto("truncated chunked encrypted file".to_string())
+        }
+        else {
+            StoreError::Io(error)
+        }
+    })?;
+    let cipher_len = u32::from_be_bytes(len_buf) as usize;
+    if cipher_len == 0 {
+        return Ok(None);
+    }
+    if cipher_len > MAX_UPLOAD_CHUNK_BYTES + 1024 {
+        return Err(StoreError::Crypto(
+            "chunked file frame exceeds safe limit".to_string(),
+        ));
+    }
+    let mut nonce_buf = [0u8; NONCE_LEN];
+    reader.read_exact(&mut nonce_buf).map_err(|error| {
+        if error.kind() == std::io::ErrorKind::UnexpectedEof {
+            StoreError::Crypto("truncated chunk nonce".to_string())
+        }
+        else {
+            StoreError::Io(error)
+        }
+    })?;
+    let mut ciphertext = vec![0u8; cipher_len];
+    reader.read_exact(&mut ciphertext).map_err(|error| {
+        if error.kind() == std::io::ErrorKind::UnexpectedEof {
+            StoreError::Crypto("truncated chunk payload".to_string())
+        }
+        else {
+            StoreError::Io(error)
+        }
+    })?;
+    let cipher = Aes256Gcm::new(Key::<Aes256Gcm>::from_slice(key));
+    let nonce = Nonce::from_slice(&nonce_buf);
+    let aad = chunk_index.to_be_bytes();
+    let plaintext = cipher
+        .decrypt(
+            nonce,
+            Payload {
+                msg: &ciphertext,
+                aad: &aad,
+            },
+        )
+        .map_err(|_| {
+            StoreError::Crypto("failed to decrypt file chunk (wrong key or tampered file)".to_string())
+        })?;
+    Ok(Some(plaintext))
+}
+
+fn decrypt_chunked_file_reader<R: Read>(reader: &mut R, key: &[u8; 32]) -> StoreResult<Vec<u8>> {
+    let mut output = Vec::new();
+    let mut chunk_index: u32 = 0;
+    while let Some(chunk) = decrypt_next_chunk_from_reader(reader, key, chunk_index)? {
+        output.extend_from_slice(&chunk);
+        chunk_index = chunk_index
+            .checked_add(1)
+            .ok_or_else(|| StoreError::Crypto("chunk index overflow".to_string()))?;
+    }
+    Ok(output)
+}
+
+fn open_encrypted_file_reader(
+    files_dir: &Path,
+    key: &[u8; 32],
+    file_id: &str,
+) -> StoreResult<FilePayloadReader> {
+    let target_path = files_dir.join(file_id);
+    if !target_path.exists() {
+        return Err(StoreError::NotFound(
+            "encrypted file not found".to_string(),
+        ));
+    }
+    let mut file = fs::File::open(&target_path)?;
+    let mut magic_buf = [0u8; 6];
+    file.read_exact(&mut magic_buf).map_err(|error| {
+        if error.kind() == std::io::ErrorKind::UnexpectedEof {
+            StoreError::Crypto("encrypted file is too small or corrupted".to_string())
+        }
+        else {
+            StoreError::Io(error)
+        }
+    })?;
+    if &magic_buf == FILE_CHUNKED_MAGIC {
+        return Ok(FilePayloadReader::EncryptedChunks {
+            reader: Box::new(file),
+            key: *key,
+            next_chunk_index: 0,
+            finished: false,
+        });
+    }
+    if &magic_buf == FILE_MAGIC {
+        file.seek(SeekFrom::Start(0))?;
+        let mut encrypted_bytes = Vec::new();
+        file.read_to_end(&mut encrypted_bytes)?;
+        let plaintext = decrypt_bytes_with_magic(key, FILE_MAGIC, &encrypted_bytes)?;
+        return Ok(FilePayloadReader::Buffered(Some(plaintext)));
+    }
+    Err(StoreError::Crypto(
+        "unrecognized encrypted file header".to_string(),
+    ))
 }
 
 fn save_encrypted_file(
@@ -5696,8 +6900,22 @@ fn load_encrypted_file(
             "encrypted file not found".to_string(),
         ));
     }
-    let encrypted_bytes = fs::read(&target_path)?;
-    decrypt_bytes_with_magic(key, FILE_MAGIC, &encrypted_bytes)
+    let mut file = fs::File::open(&target_path)?;
+    let mut magic_buf = [0u8; 6];
+    file.read_exact(&mut magic_buf).map_err(|error| {
+        if error.kind() == std::io::ErrorKind::UnexpectedEof {
+            StoreError::Crypto("encrypted file is too small or corrupted".to_string())
+        }
+        else {
+            StoreError::Io(error)
+        }
+    })?;
+    if &magic_buf == FILE_CHUNKED_MAGIC {
+        return decrypt_chunked_file_reader(&mut file, key);
+    }
+    let mut rest_bytes = Vec::from(magic_buf.as_slice());
+    file.read_to_end(&mut rest_bytes)?;
+    decrypt_bytes_with_magic(key, FILE_MAGIC, &rest_bytes)
 }
 
 fn encrypt_bytes_with_magic(key: &[u8; 32], magic: &[u8; 6], plaintext: &[u8]) -> StoreResult<Vec<u8>> {
@@ -5941,6 +7159,11 @@ pub fn normalize_channel(raw: &str) -> Option<String> {
         return None;
     }
     Some(format!("#{}", stripped))
+}
+
+fn is_numeric_only_channel_name(normalized_channel_name: &str) -> bool {
+    let stripped = normalized_channel_name.trim().trim_start_matches('#').trim();
+    !stripped.is_empty() && stripped.bytes().all(|byte| byte.is_ascii_digit())
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -7492,6 +8715,32 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn test_delete_agent_records_left_system_message() {
+        let store = Store::open_memory().unwrap();
+        store.create_agent("departing_worker", "Dev").unwrap();
+        store.create_channel("#general", "General").unwrap();
+        store.assign_agent_channel("#general", "departing_worker").unwrap();
+        store.create_agent("observer", "QA").unwrap();
+        store.assign_agent_channel("#general", "observer").unwrap();
+
+        store.delete_agent("departing_worker").unwrap();
+
+        let history = store
+            .search_history(
+                "observer",
+                &HistoryQuery {
+                    channel: Some("#general".to_string()),
+                    limit: Some(20),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        assert!(history
+            .iter()
+            .any(|message| message.sender == SYSTEM_SENDER && message.payload == "departing_worker left"));
+    }
+
+    #[test]
     fn test_stage2_agent_clone_color_scope_and_active_flags() {
         let store = Store::open_memory().unwrap();
         let created = store
@@ -7832,5 +9081,389 @@ pub(crate) mod tests {
         assert_eq!(stamped, CURRENT_SCHEMA_VERSION);
         drop(reopened);
         let _ = fs::remove_dir_all(&data_dir);
+    }
+
+    #[test]
+    fn test_list_channel_messages_tail_and_batch_reply_preview_across_segments() {
+        let unique_suffix = Uuid::new_v4().to_string();
+        let data_dir = std::env::temp_dir().join(format!("legion_tail_reply_{}", unique_suffix));
+        let data_string = data_dir.to_string_lossy().to_string();
+
+        let store = Store::open_encrypted_with_segment_bytes(&data_string, None, 320).unwrap();
+        store.create_channel("#fast", "Fast channel").unwrap();
+        store.create_agent("worker_a", "Dev").unwrap();
+        store.assign_agent_channel("#fast", "worker_a").unwrap();
+
+        let root_old = store
+            .insert_message("human", "#fast", "root message in oldest segment")
+            .unwrap();
+        let mut recent_parent_id = root_old.id;
+        for index in 1..=26 {
+            let reply_target = if index == 25 {
+                Some(root_old.id)
+            }
+            else if index == 26 {
+                Some(recent_parent_id)
+            }
+            else {
+                None
+            };
+            let inserted = store
+                .insert_message_with_options(
+                    "worker_a",
+                    "#fast",
+                    &format!("payload item {}", index),
+                    &MessageSendOptions {
+                        reply_to: reply_target,
+                        ..MessageSendOptions::default()
+                    },
+                )
+                .unwrap();
+            if index == 22 {
+                recent_parent_id = inserted.id;
+            }
+        }
+
+        store
+            .insert_message("worker_a", "#fast", "@human ping in inbox")
+            .unwrap();
+        let default_ws = store.default_workspace_id().unwrap();
+        assert_eq!(
+            store.count_user_inbox_unread_in_workspace(&default_ws).unwrap(),
+            1
+        );
+
+        let loaded = store
+            .list_channel_messages_in_workspace(&default_ws, "#fast", 10)
+            .unwrap();
+        assert_eq!(loaded.len(), 10);
+        let reply_old = loaded
+            .iter()
+            .find(|item| item.payload == "payload item 25")
+            .unwrap();
+        assert_eq!(
+            reply_old.reply_preview.as_ref().unwrap().payload_excerpt,
+            "root message in oldest segment"
+        );
+        let reply_in_batch = loaded
+            .iter()
+            .find(|item| item.payload == "payload item 26")
+            .unwrap();
+        assert_eq!(
+            reply_in_batch.reply_preview.as_ref().unwrap().payload_excerpt,
+            "payload item 22"
+        );
+
+        let all_tail = store
+            .list_all_messages_in_workspace(&default_ws, 5)
+            .unwrap();
+        assert_eq!(all_tail.len(), 5);
+        assert_eq!(all_tail.last().unwrap().payload, "@human ping in inbox");
+
+        drop(store);
+        let _ = fs::remove_dir_all(&data_dir);
+    }
+
+    #[test]
+    fn test_chunked_encrypted_file_roundtrip_stream_and_legacy_compat() {
+        let data_dir = std::env::temp_dir().join(format!("legion_chunked_{}", Uuid::new_v4()));
+        let store = Store::open_encrypted(data_dir.to_str().unwrap(), None).unwrap();
+        let default_ws = store.default_workspace_id().unwrap();
+        store.create_agent("builder", "Dev").unwrap();
+
+        let legacy = store
+            .create_file_in_workspace(
+                &default_ws,
+                "builder",
+                "#general",
+                "small.txt",
+                Some("text/plain"),
+                b"legacy-hello",
+            )
+            .unwrap();
+        let (_, legacy_bytes) = store.get_file_with_bytes(&legacy.id).unwrap();
+        assert_eq!(legacy_bytes, b"legacy-hello");
+
+        let chunk_one = vec![0x41u8; 4096];
+        let chunk_two = vec![0x5Au8; 1500];
+        let expected_size = (chunk_one.len() + chunk_two.len()) as u64;
+        let init = store
+            .begin_chunked_upload_in_workspace(
+                &default_ws,
+                "builder",
+                "#general",
+                "game-build.zip",
+                Some("application/zip"),
+                Some(expected_size),
+            )
+            .unwrap();
+
+        let out_of_order =
+            store.append_chunked_upload_part(&init.upload_id, &default_ws, "builder", 1, &chunk_one);
+        assert!(out_of_order.is_err());
+
+        let part0 = store
+            .append_chunked_upload_part(&init.upload_id, &default_ws, "builder", 0, &chunk_one)
+            .unwrap();
+        assert_eq!(part0.received_bytes, chunk_one.len() as u64);
+
+        let part1 = store
+            .append_chunked_upload_part(&init.upload_id, &default_ws, "builder", 1, &chunk_two)
+            .unwrap();
+        assert_eq!(part1.received_bytes, expected_size);
+
+        let saved_info = store
+            .finish_chunked_upload(&init.upload_id, &default_ws, "builder")
+            .unwrap();
+        assert_eq!(saved_info.size_bytes, expected_size as i64);
+        assert_eq!(saved_info.name, "game-build.zip");
+
+        let mut expected_combined = Vec::new();
+        expected_combined.extend_from_slice(&chunk_one);
+        expected_combined.extend_from_slice(&chunk_two);
+
+        let (_, full_bytes) = store.get_file_with_bytes(&saved_info.id).unwrap();
+        assert_eq!(full_bytes, expected_combined);
+
+        let (_, mut reader) = store.open_file_stream(&saved_info.id).unwrap();
+        let mut streamed_bytes = Vec::new();
+        while let Some(part) = reader.read_next_chunk().unwrap() {
+            streamed_bytes.extend_from_slice(&part);
+        }
+        assert_eq!(streamed_bytes, expected_combined);
+
+        let aborted = store
+            .begin_chunked_upload_in_workspace(
+                &default_ws,
+                "builder",
+                "#general",
+                "aborted.zip",
+                None,
+                None,
+            )
+            .unwrap();
+        store
+            .append_chunked_upload_part(&aborted.upload_id, &default_ws, "builder", 0, b"partial")
+            .unwrap();
+        store
+            .abort_chunked_upload(&aborted.upload_id, &default_ws, "builder")
+            .unwrap();
+        assert!(!data_dir
+            .join("files")
+            .join("uploads")
+            .join(format!("{}.part", aborted.upload_id))
+            .exists());
+
+        drop(store);
+        let _ = fs::remove_dir_all(&data_dir);
+    }
+
+    #[test]
+    fn test_channel_is_active_flag_persists_without_schema_bump() {
+        let store = Store::open_memory().unwrap();
+        let created = store.create_channel("#archive", "Old room").unwrap();
+        assert!(created.is_active);
+
+        let updated_inactive = store
+            .update_channel_full(
+                "#archive",
+                ChannelUpdateFields {
+                    is_active: Some(false),
+                    ..ChannelUpdateFields::default()
+                },
+            )
+            .unwrap();
+        assert!(!updated_inactive.is_active);
+        let listed = store.list_channels().unwrap();
+        assert!(!listed.iter().find(|channel| channel.name == "#archive").unwrap().is_active);
+
+        let updated_active = store
+            .update_channel_full(
+                "#archive",
+                ChannelUpdateFields {
+                    is_active: Some(true),
+                    ..ChannelUpdateFields::default()
+                },
+            )
+            .unwrap();
+        assert!(updated_active.is_active);
+    }
+
+    #[test]
+    fn test_user_message_search_by_id_and_full_history_keyword() {
+        let store = Store::open_memory().unwrap();
+        let default_ws = store.default_workspace_id().unwrap();
+        let second_ws = store.create_workspace("Second WS", "", None).unwrap();
+        store.create_channel("#general", "General room").unwrap();
+        store.create_channel("#other", "Second room").unwrap();
+        store
+            .create_channel_in_workspace(&second_ws.id, "#ws2-room", "Room 2", None, None, None)
+            .unwrap();
+        let alpha_agent = store.create_agent("alpha", "coder").unwrap();
+        store.assign_agent_channel("#general", &alpha_agent.name).unwrap();
+        store.assign_agent_channel("#other", &alpha_agent.name).unwrap();
+
+        let oldest_general = store
+            .insert_message_in_workspace(
+                &default_ws,
+                "user",
+                "#general",
+                "오래된 하이 메시지",
+                &MessageSendOptions::default(),
+            )
+            .unwrap();
+        for index in 0..210 {
+            let filler_payload = format!("filler message {}", index);
+            store
+                .insert_message_in_workspace(
+                    &default_ws,
+                    "user",
+                    "#general",
+                    &filler_payload,
+                    &MessageSendOptions::default(),
+                )
+                .unwrap();
+        }
+        let other_channel_msg = store
+            .insert_message_in_workspace(
+                &default_ws,
+                "user",
+                "#other",
+                "cross room target note",
+                &MessageSendOptions::default(),
+            )
+            .unwrap();
+        let second_ws_msg = store
+            .insert_message_in_workspace(
+                &second_ws.id,
+                "user",
+                "#ws2-room",
+                "하이 from second workspace",
+                &MessageSendOptions::default(),
+            )
+            .unwrap();
+        let tenth_or_later = store
+            .insert_message_in_workspace(
+                &default_ws,
+                &alpha_agent.name,
+                "#general",
+                "tenth check",
+                &MessageSendOptions::default(),
+            )
+            .unwrap();
+
+        let found_all = store
+            .search_user_messages_in_workspace(&default_ws, UserMessageSearchScope::All, "하이", 200)
+            .unwrap();
+        assert_eq!(found_all.len(), 1);
+        assert_eq!(found_all[0].id, oldest_general.id);
+
+        let found_channel = store
+            .search_user_messages_in_workspace(
+                &default_ws,
+                UserMessageSearchScope::Channel("#general"),
+                "하이",
+                200,
+            )
+            .unwrap();
+        assert_eq!(found_channel.len(), 1);
+        assert_eq!(found_channel[0].id, oldest_general.id);
+
+        let lookup_by_id = store
+            .get_message_by_id_in_workspace(&default_ws, oldest_general.id)
+            .unwrap();
+        assert_eq!(lookup_by_id.as_ref().map(|msg| msg.id), Some(oldest_general.id));
+
+        let cross_channel_by_hash = store
+            .search_user_messages_in_workspace(
+                &default_ws,
+                UserMessageSearchScope::Channel("#general"),
+                &format!("#{}", other_channel_msg.id),
+                200,
+            )
+            .unwrap();
+        assert_eq!(cross_channel_by_hash.len(), 1);
+        assert_eq!(cross_channel_by_hash[0].id, other_channel_msg.id);
+
+        let isolated_lookup = store
+            .get_message_by_id_in_workspace(&default_ws, second_ws_msg.id)
+            .unwrap();
+        assert!(isolated_lookup.is_none());
+
+        let exact_history = store
+            .search_history_in_workspace(
+                &default_ws,
+                "alpha",
+                &HistoryQuery {
+                    query: Some(format!("#{}", oldest_general.id)),
+                    limit: Some(20),
+                    ..HistoryQuery::default()
+                },
+            )
+            .unwrap();
+        assert_eq!(exact_history.len(), 1);
+        assert_eq!(exact_history[0].id, oldest_general.id);
+
+        let exact_history_prefix = store
+            .search_history_in_workspace(
+                &default_ws,
+                "alpha",
+                &HistoryQuery {
+                    query: Some(format!("id:{}", tenth_or_later.id)),
+                    limit: Some(20),
+                    ..HistoryQuery::default()
+                },
+            )
+            .unwrap();
+        assert_eq!(exact_history_prefix.len(), 1);
+        assert_eq!(exact_history_prefix[0].id, tenth_or_later.id);
+    }
+
+    #[test]
+    fn test_numeric_only_channel_name_rejected_on_create_and_rename() {
+        let store = Store::open_memory().unwrap();
+        let err_bare = store.create_channel("123", "bad").unwrap_err();
+        assert!(matches!(err_bare, StoreError::Validation(_)));
+        let err_hashed = store.create_channel("#456", "bad").unwrap_err();
+        assert!(matches!(err_hashed, StoreError::Validation(_)));
+
+        let team_one = store.create_channel("#1팀", "ok").unwrap();
+        assert_eq!(team_one.name, "#1팀");
+        let year_notice = store.create_channel("2026공지", "ok").unwrap();
+        assert_eq!(year_notice.name, "#2026공지");
+
+        let rename_err = store
+            .update_channel_full(
+                "#1팀",
+                ChannelUpdateFields {
+                    new_name: Some("#999"),
+                    ..ChannelUpdateFields::default()
+                },
+            )
+            .unwrap_err();
+        assert!(matches!(rename_err, StoreError::Validation(_)));
+    }
+
+    #[test]
+    fn test_plugin_enabled_settings_roundtrip_and_validation() {
+        let store = Store::open_memory().unwrap();
+        assert!(store.get_plugin_enabled_map().unwrap().is_empty());
+
+        store.set_plugin_enabled("hello-plugin", false).unwrap();
+        let map_after_disable = store.get_plugin_enabled_map().unwrap();
+        assert_eq!(map_after_disable.get("hello-plugin"), Some(&false));
+
+        store.set_plugin_enabled("hello-plugin", true).unwrap();
+        let map_after_enable = store.get_plugin_enabled_map().unwrap();
+        assert_eq!(map_after_enable.get("hello-plugin"), Some(&true));
+
+        assert!(matches!(
+            store.set_plugin_enabled("../escape", false),
+            Err(StoreError::Validation(_))
+        ));
+        assert!(matches!(
+            store.set_plugin_enabled("", true),
+            Err(StoreError::Validation(_))
+        ));
     }
 }

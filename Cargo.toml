@@ -3,7 +3,7 @@ resolver = "2"
 members = ["crates/legion", "crates/vexillum", "crates/recension"]
 
 [workspace.package]
-version = "0.3.9"
+version = "0.3.10"
 edition = "2021"
 
 [profile.release]

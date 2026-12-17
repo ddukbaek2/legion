@@ -38,6 +38,7 @@ const VERSION_GENERATIONS: &[(&str, u32)] = &[
     ("0.3.7", 7),
     ("0.3.8", 7),
     ("0.3.9", 7),
+    ("0.3.10", 7),
 ];
 
 #[derive(Parser)]

@@ -1,5 +1,6 @@
 mod broker;
 mod db;
+mod logging;
 mod ops;
 mod segment;
 
@@ -51,6 +52,10 @@ struct ServerCli {
     /// Automatically accept downgrade data-loss warning during --update
     #[arg(short = 'y', long = "yes", default_value_t = false)]
     yes: bool,
+
+    /// Maximum file upload size in MiB for chunked transfers (default: 1024 MiB)
+    #[arg(long = "max-file-mb", env = "LEGION_MAX_FILE_MB", default_value_t = 1024)]
+    max_file_mb: u64,
 }
 
 fn has_explicit_cli_or_env_flag(flag_name: &str, env_name: &str) -> bool {
@@ -97,6 +102,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         ops::run_self_update_with_options("legion", env!("CARGO_PKG_VERSION"), update_options).await?;
         return Ok(());
     }
+    let max_file_bytes = parsed_arguments.max_file_mb.clamp(25, 10_240) * 1024 * 1024;
     broker::run_server(
         &parsed_arguments.bind,
         &parsed_arguments.data_dir,
@@ -104,6 +110,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         parsed_arguments.user_password,
         parsed_arguments.user_name,
         parsed_arguments.reset_password,
+        max_file_bytes,
     )
     .await?;
     Ok(())

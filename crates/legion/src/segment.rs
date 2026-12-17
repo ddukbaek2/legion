@@ -2,7 +2,7 @@ use crate::db::{StoreError, StoreResult};
 use aes_gcm::aead::{Aead, AeadCore, KeyInit, OsRng};
 use aes_gcm::{Aes256Gcm, Key, Nonce};
 use serde::{Deserialize, Serialize};
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -13,7 +13,7 @@ pub const SEGMENT_MAGIC: &[u8; 6] = b"LGNLG1";
 pub const DEFAULT_SEGMENT_MAX_BYTES: u64 = 16 * 1024 * 1024;
 const NONCE_LEN: usize = 12;
 const AES_GCM_TAG_LEN: usize = 16;
-const TAIL_CACHE_LIMIT: usize = 200;
+const TAIL_CACHE_LIMIT: usize = 500;
 
 fn is_false(value: &bool) -> bool {
     !*value
@@ -453,6 +453,68 @@ impl SegmentStore {
         Ok(None)
     }
 
+    /// Finds multiple messages by ID in one pass (RAM tail_cache first, then reverse disk scan).
+    pub fn find_messages_by_ids(
+        &self,
+        message_ids: &HashSet<i64>,
+    ) -> StoreResult<HashMap<i64, StoredMessage>> {
+        let mut remaining: HashSet<i64> = message_ids
+            .iter()
+            .copied()
+            .filter(|id| *id > 0)
+            .collect();
+        let mut found: HashMap<i64, StoredMessage> = HashMap::new();
+        if remaining.is_empty() {
+            return Ok(found);
+        }
+
+        let min_target_id = *remaining.iter().min().unwrap_or(&0);
+        let mut older_streams_to_scan: Vec<(String, Vec<SegmentMeta>)> = Vec::new();
+        {
+            let streams_guard = self.streams.lock().unwrap();
+            for (stream_key, stream_state) in streams_guard.iter() {
+                if stream_state.max_id < min_target_id {
+                    continue;
+                }
+                for message in &stream_state.tail_cache {
+                    if remaining.remove(&message.id) {
+                        found.insert(message.id, message.clone());
+                        if remaining.is_empty() {
+                            return Ok(found);
+                        }
+                    }
+                }
+                if stream_state.has_older_segments {
+                    older_streams_to_scan.push((stream_key.clone(), stream_state.segments.clone()));
+                }
+            }
+        }
+
+        if remaining.is_empty() {
+            return Ok(found);
+        }
+        let Some(ref disk_config) = self.disk else {
+            return Ok(found);
+        };
+
+        for (stream_key, segments) in older_streams_to_scan {
+            for segment in segments.iter().rev() {
+                let (records, _) = read_segment_file(&segment.path, &disk_config.key, false)?;
+                for mut record in records {
+                    if remaining.remove(&record.id) {
+                        fill_missing_channel_target_id(&stream_key, &mut record);
+                        found.insert(record.id, record);
+                        if remaining.is_empty() {
+                            return Ok(found);
+                        }
+                    }
+                }
+            }
+        }
+
+        Ok(found)
+    }
+
     /// Returns all known stream keys sorted ascending.
     pub fn stream_keys(&self) -> Vec<String> {
         let streams_guard = self.streams.lock().unwrap();
@@ -589,6 +651,14 @@ fn encode_message_frame(key: &[u8; 32], message: &StoredMessage) -> StoreResult<
 }
 
 fn truncate_segment_file(path: &Path, valid_end_offset: u64) -> StoreResult<()> {
+    crate::logging::log_warn(
+        "segment",
+        &format!(
+            "truncated corrupt tail in {} to offset {}",
+            path.display(),
+            valid_end_offset
+        ),
+    );
     let file = OpenOptions::new().write(true).open(path)?;
     file.set_len(valid_end_offset)?;
     file.sync_data()?;
