@@ -252,6 +252,7 @@ pub struct ChannelUpdateFields<'a> {
     pub speakers: Option<&'a [String]>,
     pub max_messages: Option<i64>,
     pub reset_message_limit: Option<bool>,
+    pub is_active: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -315,6 +316,8 @@ pub struct ChannelInfo {
     pub total_messages: i64,
     #[serde(default)]
     pub limit_reached: bool,
+    #[serde(default = "default_true")]
+    pub is_active: bool,
     #[serde(default)]
     pub created_at: String,
 }
@@ -3126,6 +3129,19 @@ impl Store {
             self.set_channel_speakers_locked(&connection, &workspace_id, &existing.id, speaker_names)?;
         }
 
+        if let Some(active_flag) = fields.is_active {
+            let active_key = format!("channel_inactive:{}", existing.id);
+            if active_flag {
+                let _ = connection.execute("DELETE FROM settings WHERE key = ?1", params![active_key]);
+            }
+            else {
+                connection.execute(
+                    "INSERT OR REPLACE INTO settings (key, value) VALUES (?1, '1')",
+                    params![active_key],
+                )?;
+            }
+        }
+
         self.persist_locked(&connection)?;
         Ok(self.get_channel_by_id_locked(&connection, &existing.id)?)
     }
@@ -3447,7 +3463,11 @@ impl Store {
         )?;
         connection.execute("DELETE FROM channels WHERE id = ?1", params![channel_id])?;
         let avatar_mime_key = format!("avatar_mime:ch:{}", channel_id);
-        let _ = connection.execute("DELETE FROM settings WHERE key = ?1", params![avatar_mime_key]);
+        let inactive_key = format!("channel_inactive:{}", channel_id);
+        let _ = connection.execute(
+            "DELETE FROM settings WHERE key IN (?1, ?2)",
+            params![avatar_mime_key, inactive_key],
+        );
         self.persist_locked(&connection)?;
         drop(connection);
 
@@ -3569,6 +3589,15 @@ impl Store {
         let current_messages = (total_messages - limit_baseline_count).max(0);
         let limit_reached = max_messages > 0 && current_messages >= max_messages;
         let has_avatar = !avatar_updated_at.trim().is_empty();
+        let inactive_key = format!("channel_inactive:{}", channel_id);
+        let inactive_flag: Option<String> = connection
+            .query_row(
+                "SELECT value FROM settings WHERE key = ?1",
+                params![inactive_key],
+                |row| row.get(0),
+            )
+            .ok();
+        let is_active = inactive_flag.as_deref() != Some("1");
         Ok(ChannelInfo {
             id: channel_id,
             workspace_id,
@@ -3589,6 +3618,7 @@ impl Store {
             current_messages,
             total_messages,
             limit_reached,
+            is_active,
             created_at,
         })
     }
@@ -8872,5 +8902,36 @@ pub(crate) mod tests {
 
         drop(store);
         let _ = fs::remove_dir_all(&data_dir);
+    }
+
+    #[test]
+    fn test_channel_is_active_flag_persists_without_schema_bump() {
+        let store = Store::open_memory().unwrap();
+        let created = store.create_channel("#archive", "Old room").unwrap();
+        assert!(created.is_active);
+
+        let updated_inactive = store
+            .update_channel_full(
+                "#archive",
+                ChannelUpdateFields {
+                    is_active: Some(false),
+                    ..ChannelUpdateFields::default()
+                },
+            )
+            .unwrap();
+        assert!(!updated_inactive.is_active);
+        let listed = store.list_channels().unwrap();
+        assert!(!listed.iter().find(|channel| channel.name == "#archive").unwrap().is_active);
+
+        let updated_active = store
+            .update_channel_full(
+                "#archive",
+                ChannelUpdateFields {
+                    is_active: Some(true),
+                    ..ChannelUpdateFields::default()
+                },
+            )
+            .unwrap();
+        assert!(updated_active.is_active);
     }
 }

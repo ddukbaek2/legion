@@ -421,6 +421,8 @@ pub struct UpdateChannelReq {
     pub max_messages: Option<i64>,
     #[serde(default)]
     pub reset_message_limit: Option<bool>,
+    #[serde(default)]
+    pub is_active: Option<bool>,
 }
 
 #[derive(Deserialize)]
@@ -2551,6 +2553,7 @@ async fn user_update_channel(
             speakers: request.speakers.as_deref(),
             max_messages: request.max_messages,
             reset_message_limit: request.reset_message_limit,
+            is_active: request.is_active,
         },
     ) {
         Ok(info) => {
@@ -4032,7 +4035,7 @@ fn wake_mode_allows_channel(
     has_call_targets: bool,
     explicit_call_all: bool,
 ) -> bool {
-    if channel.limit_reached {
+    if !channel.is_active || channel.limit_reached {
         return false;
     }
     match effective_wake_mode(&channel.wake_mode, channel.auto_wake) {
@@ -4098,6 +4101,9 @@ fn spawn_auto_wake_for_message_with_options(
         .unwrap_or_default();
     if target.starts_with('#') {
         if let Some(target_channel) = channels.iter().find(|channel| channel.name == target) {
+            if !target_channel.is_active {
+                return;
+            }
             if effective_wake_mode(&target_channel.wake_mode, target_channel.auto_wake) == "call_only"
                 && !call_all
                 && call_targets.is_empty()
@@ -4110,7 +4116,9 @@ fn spawn_auto_wake_for_message_with_options(
         agent.is_active && effective_wake_mode(&agent.wake_mode, agent.auto_wake) != "off"
     });
     let any_channel_auto_wake = channels.iter().any(|channel| {
-        !channel.limit_reached && effective_wake_mode(&channel.wake_mode, channel.auto_wake) != "off"
+        channel.is_active
+            && !channel.limit_reached
+            && effective_wake_mode(&channel.wake_mode, channel.auto_wake) != "off"
     });
     if !any_agent_auto_wake && !any_channel_auto_wake {
         return;
@@ -8980,5 +8988,79 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(user_dl.as_ref(), b"hello-world!");
+    }
+
+    #[tokio::test]
+    async fn test_inactive_channel_skips_auto_wake_but_allows_messages() {
+        let (base_url, state) = spawn_test_server(Some("active-secret".to_string()), None).await;
+        state.store.set_user_name("owner").unwrap();
+        let client = reqwest::Client::new();
+
+        let worker: Value = client
+            .post(format!("{}/api/user/agents", base_url))
+            .bearer_auth("active-secret")
+            .json(&json!({ "name": "worker_ch", "role": "Dev" }))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let worker_token = worker["token"].as_str().unwrap().to_string();
+
+        client
+            .post(format!("{}/api/user/channels", base_url))
+            .bearer_auth("active-secret")
+            .json(&json!({ "name": "#paused", "description": "Paused room" }))
+            .send()
+            .await
+            .unwrap();
+        client
+            .post(format!("{}/api/user/agents/worker_ch/channels", base_url))
+            .bearer_auth("active-secret")
+            .json(&json!({ "channel": "#paused" }))
+            .send()
+            .await
+            .unwrap();
+        let updated: Value = client
+            .put(format!("{}/api/user/channels/%23paused", base_url))
+            .bearer_auth("active-secret")
+            .json(&json!({ "wake_mode": "all", "is_active": false }))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(updated["is_active"], false);
+
+        let send_resp = client
+            .post(format!("{}/api/user/messages", base_url))
+            .bearer_auth("active-secret")
+            .json(&json!({ "target": "#paused", "payload": "archived note" }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(send_resp.status(), StatusCode::OK);
+
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        let pending = client
+            .get(format!("{}/api/wake/wait?timeout=0", base_url))
+            .bearer_auth(&worker_token)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(pending.status(), StatusCode::NO_CONTENT);
+
+        let unread_text = client
+            .get(format!("{}/api/sub?channel=%23paused&ack=false", base_url))
+            .bearer_auth(&worker_token)
+            .send()
+            .await
+            .unwrap()
+            .text()
+            .await
+            .unwrap();
+        assert!(unread_text.contains("archived note"));
     }
 }

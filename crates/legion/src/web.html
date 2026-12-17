@@ -1405,6 +1405,14 @@ catch (ignoredError) {
           <label class="checkbox-row"><input id="paneVisibleChannelsInput" type="checkbox" checked /><span data-i18n="label_show_panel">패널 펼치기</span></label>
           <label class="checkbox-row"><input id="showAllMsgCountToggle" type="checkbox" /><span data-i18n="label_show_all_count">전체 메시지 카드에 메시지 개수 표시</span></label>
           <div class="modal-field">
+            <label data-i18n="label_inactive_channel_mode">비활성 채널 표시</label>
+            <div class="segment-group">
+              <button type="button" class="segment-btn active" data-inactive-channel-mode="keep" data-i18n="inactive_mode_keep">그대로 표시</button>
+              <button type="button" class="segment-btn" data-inactive-channel-mode="bottom" data-i18n="inactive_mode_bottom">아래로 정렬</button>
+              <button type="button" class="segment-btn" data-inactive-channel-mode="hide" data-i18n="inactive_mode_hide">목록에서 숨김</button>
+            </div>
+          </div>
+          <div class="modal-field">
             <label data-i18n="label_channel_card_fields">채널 카드 표시 항목</label>
             <div class="agent-fields-grid">
               <label class="checkbox-row"><input type="checkbox" data-channel-field="description" checked /><span data-i18n="label_description">설명</span></label>
@@ -1779,6 +1787,7 @@ catch (ignoredError) {
           </div>
         </div>
       </div>
+      <label class="checkbox-row"><input id="editChannelActive" type="checkbox" checked /><span data-i18n="label_channel_active">채널 활성화</span></label>
       <div class="field-row-2">
         <div class="modal-field"><label for="editChannelName" data-i18n="label_channel_name">채널 이름</label><input id="editChannelName" required /></div>
         <div class="modal-field"><label for="editChannelTopic" data-i18n="label_topic">주제</label><input id="editChannelTopic" /></div>
@@ -2126,7 +2135,7 @@ catch (ignoredError) {
       label_agent_card_fields: '에이전트 카드 표시 항목',
       label_auto_scroll: '새 메시지 도착 시 자동 스크롤',
       btn_reset_layout: '레이아웃 초기화',
-      label_active_workspace: '활성',
+      label_active_workspace: '선택됨',
       nav_workspaces: '워크스페이스',
       dock_side_left: '← 왼쪽에 붙이기',
       dock_side_right: '오른쪽에 붙이기 →',
@@ -2169,6 +2178,8 @@ catch (ignoredError) {
       label_field_message_count: '메시지 수 · 한도',
       label_field_status_badges: '상태 배지 (호출·발화자·SYS)',
       label_inactive_agent_mode: '비활성 에이전트 표시',
+      label_inactive_channel_mode: '비활성 채널 표시',
+      label_channel_active: '채널 활성화',
       inactive_mode_keep: '그대로 표시',
       inactive_mode_bottom: '아래로 정렬',
       inactive_mode_hide: '목록에서 숨김',
@@ -2399,7 +2410,7 @@ catch (ignoredError) {
       label_agent_card_fields: 'Agent Card Fields',
       label_auto_scroll: 'Auto-scroll on new messages',
       btn_reset_layout: 'Reset Layout',
-      label_active_workspace: 'Active',
+      label_active_workspace: 'Selected',
       nav_workspaces: 'Workspaces',
       dock_side_left: '← Dock Left',
       dock_side_right: 'Dock Right →',
@@ -2442,6 +2453,8 @@ catch (ignoredError) {
       label_field_message_count: 'Message count & limit',
       label_field_status_badges: 'Status badges (Call · Speaker · SYS)',
       label_inactive_agent_mode: 'Inactive Agents',
+      label_inactive_channel_mode: 'Inactive Channels',
+      label_channel_active: 'Channel Active',
       inactive_mode_keep: 'Keep in place',
       inactive_mode_bottom: 'Sort to bottom',
       inactive_mode_hide: 'Hide from list',
@@ -2656,6 +2669,10 @@ catch (ignoredError) {
   let inactiveAgentDisplayMode = localStorage.getItem('legion_inactive_agent_mode_v1') || 'keep';
   if (inactiveAgentDisplayMode !== 'bottom' && inactiveAgentDisplayMode !== 'hide') {
     inactiveAgentDisplayMode = 'keep';
+  }
+  let inactiveChannelDisplayMode = localStorage.getItem('legion_inactive_channel_mode_v1') || 'keep';
+  if (inactiveChannelDisplayMode !== 'bottom' && inactiveChannelDisplayMode !== 'hide') {
+    inactiveChannelDisplayMode = 'keep';
   }
   let colorTintEnabled = localStorage.getItem('legion_color_tint_v1') !== '0';
   let showStatusBarEnabled = localStorage.getItem('legion_show_status_bar_v1') !== '0';
@@ -3806,21 +3823,41 @@ catch (ignoredError) {
   }
 
   function renderChannels(channels) {
-    channelsPaneCountElement.textContent = String(channels.length);
     if (!channels.length) {
+      channelsPaneCountElement.textContent = '0';
       channelsListElement.replaceChildren();
       return;
     }
     const boltIcon = svgIconMarkup('ico-bolt', true);
     const menuIcon = svgIconMarkup('ico-menu', true);
     const draggableAttr = isCoarsePointer() ? 'false' : 'true';
-    const orderedChannels = sortItemsBySavedOrder(channels, 'legion_channel_order');
+    let orderedChannels = sortItemsBySavedOrder(channels, 'legion_channel_order');
+    if (inactiveChannelDisplayMode === 'hide') {
+      orderedChannels = orderedChannels.filter((channel) => {
+        return channel.is_active !== false;
+      });
+    }
+    else if (inactiveChannelDisplayMode === 'bottom') {
+      const activeChannels = orderedChannels.filter((channel) => {
+        return channel.is_active !== false;
+      });
+      const inactiveChannels = orderedChannels.filter((channel) => {
+        return channel.is_active === false;
+      });
+      orderedChannels = activeChannels.concat(inactiveChannels);
+    }
+    channelsPaneCountElement.textContent = String(orderedChannels.length);
     const lightEffective = isLightModeEffective();
 
     channelsListElement.innerHTML = orderedChannels.map((channel) => {
       const selectedClass = (activeScope === 'channel' && activeChannel === channel.name) ? ' selected' : '';
+      const inactiveClass = channel.is_active === false ? ' is-inactive' : '';
       const modeValue = effectiveWakeMode(channel);
       const displayName = formatChannelDisplayName(channel.name);
+      const titlePills = [];
+      if (channel.is_active === false) {
+        titlePills.push('<span class="pill danger">' + escapeHtml(t('badge_inactive')) + '</span>');
+      }
       const badges = [];
       if (channelCardFieldPreferences.member_count) {
         badges.push('<span class="pill">' + channel.members.length + escapeHtml(t('badge_member_count')) + '</span>');
@@ -3854,11 +3891,11 @@ catch (ignoredError) {
         ? '<div class="card-sub">' + escapeHtml(rawDescription) + '</div>'
         : '';
       const badgesHtml = badges.length ? '<div class="card-badges">' + badges.join('') + '</div>' : '';
-      return '<div class="card channel-card' + selectedClass + customColorClass + '" draggable="' + draggableAttr + '" data-channel-name="' + escapeHtml(channel.name) + '"' + colorStyle + '>'
+      return '<div class="card channel-card' + selectedClass + inactiveClass + customColorClass + '" draggable="' + draggableAttr + '" data-channel-name="' + escapeHtml(channel.name) + '"' + colorStyle + '>'
         + '<div class="card-shell">'
         + avatarHtml
         + '<div class="card-main">'
-        + '<div class="card-title-row"><span class="card-title">' + escapeHtml(displayName) + '</span></div>'
+        + '<div class="card-title-row"><span class="card-title">' + escapeHtml(displayName) + '</span>' + titlePills.join('') + '</div>'
         + subtitleHtml
         + badgesHtml
         + '</div>'
@@ -5572,6 +5609,7 @@ catch (ignoredError) {
     document.getElementById('editChannelMemo').value = channelInfo.memo || '';
     document.getElementById('editChannelSystemPrompt').value = channelInfo.system_prompt || '';
     document.getElementById('editChannelWakeMode').value = effectiveWakeMode(channelInfo);
+    document.getElementById('editChannelActive').checked = channelInfo.is_active !== false;
     document.getElementById('editChannelMaxMessages').value = String(channelInfo.max_messages || 0);
     document.getElementById('channelLimitStatusText').textContent = (channelInfo.current_messages || 0) + ' / ' + (channelInfo.max_messages || 0);
     document.getElementById('editChannelShowCountInput').checked = isChannelCountVisible(channelInfo.name);
@@ -5761,6 +5799,29 @@ catch (ignoredError) {
     const nextActive = agent.is_active === false;
     try {
       const response = await fetch('/api/user/agents/' + encodeURIComponent(agentName), {
+        method: 'PUT',
+        headers: buildHeaders(),
+        body: JSON.stringify({ is_active: nextActive })
+      });
+      if (!response.ok) {
+        const data = await response.json();
+        throw new Error(data.error || ('HTTP ' + response.status));
+      }
+      await refreshAll();
+    }
+    catch (error) {
+      showStatusError(error.message);
+    }
+  }
+
+  async function toggleChannelGlobalActive(channelName) {
+    const channelRecord = cachedChannels.find((item) => item.name === channelName);
+    if (!channelRecord) {
+      return;
+    }
+    const nextActive = channelRecord.is_active === false;
+    try {
+      const response = await fetch('/api/user/channels/' + encodeURIComponent(channelName), {
         method: 'PUT',
         headers: buildHeaders(),
         body: JSON.stringify({ is_active: nextActive })
@@ -6767,6 +6828,9 @@ catch (ignoredError) {
     });
     document.querySelectorAll('[data-inactive-agent-mode]').forEach((buttonElement) => {
       buttonElement.classList.toggle('active', buttonElement.getAttribute('data-inactive-agent-mode') === inactiveAgentDisplayMode);
+    });
+    document.querySelectorAll('[data-inactive-channel-mode]').forEach((buttonElement) => {
+      buttonElement.classList.toggle('active', buttonElement.getAttribute('data-inactive-channel-mode') === inactiveChannelDisplayMode);
     });
     if (groupMessagesInput) {
       groupMessagesInput.checked = conversationDisplayPreferences.group_messages !== false;
@@ -7956,6 +8020,15 @@ catch (ignoredError) {
         renderAgents(cachedAgents);
       });
     });
+    document.querySelectorAll('[data-inactive-channel-mode]').forEach((buttonElement) => {
+      buttonElement.addEventListener('click', () => {
+        const selectedMode = buttonElement.getAttribute('data-inactive-channel-mode') || 'keep';
+        inactiveChannelDisplayMode = selectedMode;
+        localStorage.setItem('legion_inactive_channel_mode_v1', selectedMode);
+        syncDisplayControlsState();
+        renderChannels(cachedChannels);
+      });
+    });
     if (groupMessagesInput) {
       groupMessagesInput.addEventListener('change', () => {
         conversationDisplayPreferences.group_messages = groupMessagesInput.checked;
@@ -8453,9 +8526,11 @@ catch (ignoredError) {
       }
       event.preventDefault();
       const channelName = card.getAttribute('data-channel-name');
+      const channelInfo = cachedChannels.find((item) => item.name === channelName);
       openCardContextMenu(event.clientX, event.clientY, [
         { icon: 'ico-settings', label: t('ctx_edit'), onClick: () => openChannelDialog(channelName) },
         { icon: 'ico-bell', label: t('ctx_wake'), onClick: () => triggerManualWake({ channel: channelName }) },
+        { icon: 'ico-bolt', label: (channelInfo && channelInfo.is_active === false) ? t('ctx_activate') : t('ctx_deactivate'), onClick: () => toggleChannelGlobalActive(channelName) },
         { separator: true },
         { icon: 'ico-up', label: t('ctx_move_up'), onClick: () => {
           moveItemInSavedOrder('legion_channel_order', cachedChannels, channelName, -1);
@@ -8790,6 +8865,7 @@ catch (ignoredError) {
           color: editingChannelSelectedColor,
           system_prompt: document.getElementById('editChannelSystemPrompt').value.trim(),
           wake_mode: document.getElementById('editChannelWakeMode').value,
+          is_active: document.getElementById('editChannelActive').checked,
           max_messages: Math.max(0, Number(document.getElementById('editChannelMaxMessages').value) || 0)
         })
       });
