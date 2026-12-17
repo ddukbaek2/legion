@@ -278,6 +278,14 @@ pub struct HistoryQuery {
     pub before: Option<i64>,
 }
 
+#[derive(Debug, Clone, Copy)]
+pub enum UserMessageSearchScope<'a> {
+    All,
+    Inbox,
+    Channel(&'a str),
+    AgentDm(&'a str),
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ChannelInfo {
     #[serde(default, skip_serializing)]
@@ -4599,9 +4607,18 @@ impl Store {
             }
         }
 
-        let query_expr = match history_query.query.as_deref() {
-            Some(raw_query) => QueryExpr::parse(raw_query)?,
-            None => None,
+        let exact_id_filter = history_query
+            .query
+            .as_deref()
+            .and_then(parse_exact_message_id_query);
+        let query_expr = if exact_id_filter.is_some() {
+            None
+        }
+        else {
+            match history_query.query.as_deref() {
+                Some(raw_query) => QueryExpr::parse(raw_query)?,
+                None => None,
+            }
         };
 
         let effective_limit = history_query.limit.unwrap_or(20).clamp(1, 1000) as usize;
@@ -4643,7 +4660,11 @@ impl Store {
             }
         }
 
-        raw_candidates.retain(|message| message.id < before_id);
+        raw_candidates.retain(|message| {
+            let matches_before = message.id < before_id;
+            let matches_exact_id = exact_id_filter.map_or(true, |target_id| message.id == target_id);
+            matches_before && matches_exact_id
+        });
         raw_candidates.sort_by(|left, right| right.id.cmp(&left.id));
 
         if since_bound.is_some() || until_bound.is_some() {
@@ -4999,6 +5020,249 @@ impl Store {
             let drain_count = matched.len() - clamped_limit;
             matched.drain(0..drain_count);
         }
+        self.hydrate_messages_locked(&connection, matched)
+    }
+
+    fn find_stored_message_by_id_in_workspace_locked(
+        &self,
+        connection: &Connection,
+        workspace_id: &str,
+        message_id: i64,
+    ) -> StoreResult<Option<StoredMessage>> {
+        if message_id <= 0 {
+            return Ok(None);
+        }
+        let Some((stream_key, stored_message)) = self.segments.find_message_by_id(message_id)? else {
+            return Ok(None);
+        };
+        let default_workspace_id = self.default_workspace_id_locked(connection).unwrap_or_default();
+        let is_default_workspace = workspace_id == default_workspace_id;
+        let (workspace_agent_ids, workspace_channel_ids) =
+            self.workspace_entity_sets_locked(connection, workspace_id)?;
+        let belongs_to_workspace = if stream_key == STREAM_DM {
+            let sender_in_workspace = stored_message
+                .sender_id
+                .as_deref()
+                .map_or(false, |sender_id| workspace_agent_ids.contains(sender_id));
+            let target_in_workspace = stored_message
+                .target_id
+                .as_deref()
+                .map_or(false, |target_id| workspace_agent_ids.contains(target_id));
+            let legacy_untagged = stored_message.sender_id.is_none()
+                && stored_message.target_id.is_none()
+                && is_default_workspace;
+            sender_in_workspace || target_in_workspace || legacy_untagged
+        }
+        else if stream_key == STREAM_BROADCAST || stream_key == STREAM_MISC {
+            stored_message
+                .sender_id
+                .as_deref()
+                .map_or(is_default_workspace, |sender_id| workspace_agent_ids.contains(sender_id))
+        }
+        else {
+            workspace_channel_ids.contains(&stream_key)
+        };
+        if !belongs_to_workspace {
+            return Ok(None);
+        }
+        Ok(Some(stored_message))
+    }
+
+    pub fn get_message_by_id_in_workspace(
+        &self,
+        raw_workspace_id: &str,
+        message_id: i64,
+    ) -> StoreResult<Option<MessageRecord>> {
+        if message_id <= 0 {
+            return Ok(None);
+        }
+        let connection = self.connection.lock().unwrap();
+        let workspace_id = self.resolve_workspace_id_locked(&connection, Some(raw_workspace_id))?;
+        let Some(stored_message) =
+            self.find_stored_message_by_id_in_workspace_locked(&connection, &workspace_id, message_id)?
+        else {
+            return Ok(None);
+        };
+        let hydrated_messages = self.hydrate_messages_locked(&connection, vec![stored_message])?;
+        Ok(hydrated_messages.into_iter().next())
+    }
+
+    pub fn search_user_messages_in_workspace(
+        &self,
+        raw_workspace_id: &str,
+        scope: UserMessageSearchScope<'_>,
+        raw_query: &str,
+        limit: usize,
+    ) -> StoreResult<Vec<MessageRecord>> {
+        let trimmed_query = raw_query.trim();
+        if trimmed_query.is_empty() {
+            return Ok(Vec::new());
+        }
+        let clamped_limit = limit.clamp(1, 500);
+        let connection = self.connection.lock().unwrap();
+        let workspace_id = self.resolve_workspace_id_locked(&connection, Some(raw_workspace_id))?;
+
+        if let Some(exact_message_id) = parse_exact_message_id_query(trimmed_query) {
+            let Some(stored_message) = self.find_stored_message_by_id_in_workspace_locked(
+                &connection,
+                &workspace_id,
+                exact_message_id,
+            )?
+            else {
+                return Ok(Vec::new());
+            };
+            return self.hydrate_messages_locked(&connection, vec![stored_message]);
+        }
+
+        let candidates: Vec<StoredMessage> = match scope {
+            UserMessageSearchScope::All => {
+                self.collect_workspace_messages_locked(&connection, &workspace_id)?
+            }
+            UserMessageSearchScope::Inbox => {
+                let user_name = self.get_user_name_locked(&connection);
+                self.collect_user_inbox_stored_in_workspace(&connection, &workspace_id, &user_name)?
+            }
+            UserMessageSearchScope::Channel(channel_id_or_name) => {
+                let Some((channel_id, _channel_name)) = self.resolve_channel_in_workspace_locked(
+                    &connection,
+                    &workspace_id,
+                    channel_id_or_name,
+                )?
+                else {
+                    return Err(StoreError::NotFound("channel not found".to_string()));
+                };
+                self.segments.read_stream_all(&channel_id)?
+            }
+            UserMessageSearchScope::AgentDm(agent_name) => {
+                let agent = match self.get_agent_in_workspace_locked(
+                    &connection,
+                    &workspace_id,
+                    agent_name.trim(),
+                ) {
+                    Ok(found_agent) => found_agent,
+                    Err(StoreError::Sqlite(rusqlite::Error::QueryReturnedNoRows)) => {
+                        return Err(StoreError::NotFound("agent not found".to_string()));
+                    }
+                    Err(error) => {
+                        return Err(error);
+                    }
+                };
+                self.segments
+                    .read_stream_all(STREAM_DM)?
+                    .into_iter()
+                    .filter(|message| {
+                        is_message_from_agent(message, &agent.id, &agent.name)
+                            || is_direct_message_to_agent(message, &agent.id, &agent.name)
+                    })
+                    .collect()
+            }
+        };
+
+        let mut agent_name_map: HashMap<String, String> = HashMap::new();
+        {
+            let mut statement = connection.prepare("SELECT id, name FROM agents")?;
+            let rows = statement.query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)))?;
+            for row_result in rows {
+                let (agent_id, resolved_agent_name) = row_result?;
+                agent_name_map.insert(agent_id, resolved_agent_name);
+            }
+        }
+
+        let mut channel_name_map: HashMap<String, String> = HashMap::new();
+        {
+            let mut statement = connection.prepare("SELECT id, name FROM channels")?;
+            let rows = statement.query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)))?;
+            for row_result in rows {
+                let (channel_id, resolved_channel_name) = row_result?;
+                channel_name_map.insert(channel_id, resolved_channel_name);
+            }
+        }
+
+        let mut file_name_map: HashMap<String, String> = HashMap::new();
+        {
+            let mut statement = connection.prepare("SELECT id, name FROM files")?;
+            let rows = statement.query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)))?;
+            for row_result in rows {
+                let (file_id, resolved_file_name) = row_result?;
+                file_name_map.insert(file_id, resolved_file_name);
+            }
+        }
+
+        let bare_numeric_id = parse_bare_positive_message_id(trimmed_query);
+        let search_terms: Vec<String> = trimmed_query
+            .to_lowercase()
+            .split_whitespace()
+            .map(|token| token.to_string())
+            .collect();
+
+        let mut matched: Vec<StoredMessage> = Vec::new();
+        for message in candidates.into_iter().rev() {
+            let matches_numeric_id = bare_numeric_id.map_or(false, |target_id| message.id == target_id);
+            let matches_terms = if search_terms.is_empty() {
+                false
+            }
+            else {
+                let resolved_sender = message
+                    .sender_id
+                    .as_deref()
+                    .and_then(|sender_id| agent_name_map.get(sender_id))
+                    .map(String::as_str)
+                    .unwrap_or(&message.sender);
+                let resolved_target = message
+                    .target_id
+                    .as_deref()
+                    .and_then(|target_id| {
+                        channel_name_map
+                            .get(target_id)
+                            .or_else(|| agent_name_map.get(target_id))
+                    })
+                    .map(String::as_str)
+                    .unwrap_or(&message.target);
+                let attached_file_names: Vec<&str> = message
+                    .file_ids
+                    .iter()
+                    .filter_map(|file_id| file_name_map.get(file_id).map(String::as_str))
+                    .collect();
+                let searchable_haystack = format!(
+                    "{}\n{}\n{}\n{}\n{}\n{}",
+                    message.payload,
+                    message.sender,
+                    resolved_sender,
+                    message.target,
+                    resolved_target,
+                    attached_file_names.join(" ")
+                )
+                .to_lowercase();
+                search_terms
+                    .iter()
+                    .all(|term| searchable_haystack.contains(term.as_str()))
+            };
+
+            if matches_numeric_id || matches_terms {
+                matched.push(message);
+                if matched.len() >= clamped_limit {
+                    break;
+                }
+            }
+        }
+
+        if let Some(target_message_id) = bare_numeric_id {
+            let already_present = matched
+                .iter()
+                .any(|message| message.id == target_message_id);
+            if !already_present {
+                if let Some(exact_stored_message) = self.find_stored_message_by_id_in_workspace_locked(
+                    &connection,
+                    &workspace_id,
+                    target_message_id,
+                )?
+                {
+                    matched.push(exact_stored_message);
+                }
+            }
+        }
+
+        matched.sort_by_key(|message| message.id);
         self.hydrate_messages_locked(&connection, matched)
     }
 
@@ -6373,6 +6637,42 @@ fn is_direct_message_to_agent(message: &StoredMessage, agent_id: &str, agent_nam
         }
     }
     message.target == agent_name
+}
+
+fn parse_exact_message_id_query(raw_query: &str) -> Option<i64> {
+    let trimmed = raw_query.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let digits = if let Some(after_hash) = trimmed.strip_prefix('#') {
+        after_hash.trim()
+    }
+    else if trimmed.len() >= 3 && trimmed[..3].eq_ignore_ascii_case("id:") {
+        trimmed[3..].trim()
+    }
+    else {
+        return None;
+    };
+    if digits.is_empty() || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    let parsed_id = digits.parse::<i64>().ok()?;
+    if parsed_id <= 0 {
+        return None;
+    }
+    Some(parsed_id)
+}
+
+fn parse_bare_positive_message_id(raw_query: &str) -> Option<i64> {
+    let trimmed = raw_query.trim();
+    if trimmed.is_empty() || !trimmed.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    let parsed_id = trimmed.parse::<i64>().ok()?;
+    if parsed_id <= 0 {
+        return None;
+    }
+    Some(parsed_id)
 }
 
 fn map_file_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<FileInfo> {
@@ -8933,5 +9233,135 @@ pub(crate) mod tests {
             )
             .unwrap();
         assert!(updated_active.is_active);
+    }
+
+    #[test]
+    fn test_user_message_search_by_id_and_full_history_keyword() {
+        let store = Store::open_memory().unwrap();
+        let default_ws = store.default_workspace_id().unwrap();
+        let second_ws = store.create_workspace("Second WS", "", None).unwrap();
+        store.create_channel("#general", "General room").unwrap();
+        store.create_channel("#other", "Second room").unwrap();
+        store
+            .create_channel_in_workspace(&second_ws.id, "#ws2-room", "Room 2", None, None, None)
+            .unwrap();
+        let alpha_agent = store.create_agent("alpha", "coder").unwrap();
+        store.assign_agent_channel("#general", &alpha_agent.name).unwrap();
+        store.assign_agent_channel("#other", &alpha_agent.name).unwrap();
+
+        let oldest_general = store
+            .insert_message_in_workspace(
+                &default_ws,
+                "user",
+                "#general",
+                "오래된 하이 메시지",
+                &MessageSendOptions::default(),
+            )
+            .unwrap();
+        for index in 0..210 {
+            let filler_payload = format!("filler message {}", index);
+            store
+                .insert_message_in_workspace(
+                    &default_ws,
+                    "user",
+                    "#general",
+                    &filler_payload,
+                    &MessageSendOptions::default(),
+                )
+                .unwrap();
+        }
+        let other_channel_msg = store
+            .insert_message_in_workspace(
+                &default_ws,
+                "user",
+                "#other",
+                "cross room target note",
+                &MessageSendOptions::default(),
+            )
+            .unwrap();
+        let second_ws_msg = store
+            .insert_message_in_workspace(
+                &second_ws.id,
+                "user",
+                "#ws2-room",
+                "하이 from second workspace",
+                &MessageSendOptions::default(),
+            )
+            .unwrap();
+        let tenth_or_later = store
+            .insert_message_in_workspace(
+                &default_ws,
+                &alpha_agent.name,
+                "#general",
+                "tenth check",
+                &MessageSendOptions::default(),
+            )
+            .unwrap();
+
+        let found_all = store
+            .search_user_messages_in_workspace(&default_ws, UserMessageSearchScope::All, "하이", 200)
+            .unwrap();
+        assert_eq!(found_all.len(), 1);
+        assert_eq!(found_all[0].id, oldest_general.id);
+
+        let found_channel = store
+            .search_user_messages_in_workspace(
+                &default_ws,
+                UserMessageSearchScope::Channel("#general"),
+                "하이",
+                200,
+            )
+            .unwrap();
+        assert_eq!(found_channel.len(), 1);
+        assert_eq!(found_channel[0].id, oldest_general.id);
+
+        let lookup_by_id = store
+            .get_message_by_id_in_workspace(&default_ws, oldest_general.id)
+            .unwrap();
+        assert_eq!(lookup_by_id.as_ref().map(|msg| msg.id), Some(oldest_general.id));
+
+        let cross_channel_by_hash = store
+            .search_user_messages_in_workspace(
+                &default_ws,
+                UserMessageSearchScope::Channel("#general"),
+                &format!("#{}", other_channel_msg.id),
+                200,
+            )
+            .unwrap();
+        assert_eq!(cross_channel_by_hash.len(), 1);
+        assert_eq!(cross_channel_by_hash[0].id, other_channel_msg.id);
+
+        let isolated_lookup = store
+            .get_message_by_id_in_workspace(&default_ws, second_ws_msg.id)
+            .unwrap();
+        assert!(isolated_lookup.is_none());
+
+        let exact_history = store
+            .search_history_in_workspace(
+                &default_ws,
+                "alpha",
+                &HistoryQuery {
+                    query: Some(format!("#{}", oldest_general.id)),
+                    limit: Some(20),
+                    ..HistoryQuery::default()
+                },
+            )
+            .unwrap();
+        assert_eq!(exact_history.len(), 1);
+        assert_eq!(exact_history[0].id, oldest_general.id);
+
+        let exact_history_prefix = store
+            .search_history_in_workspace(
+                &default_ws,
+                "alpha",
+                &HistoryQuery {
+                    query: Some(format!("id:{}", tenth_or_later.id)),
+                    limit: Some(20),
+                    ..HistoryQuery::default()
+                },
+            )
+            .unwrap();
+        assert_eq!(exact_history_prefix.len(), 1);
+        assert_eq!(exact_history_prefix[0].id, tenth_or_later.id);
     }
 }

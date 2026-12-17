@@ -648,6 +648,11 @@ catch (ignoredError) {
   .msg-group.from-user .msg-sender { color: var(--sender-user); }
   .msg-target-tag { font-size: 0.85em; color: var(--muted); background: var(--badge-bg); padding: 1px 6px; border-radius: var(--radius-pill); }
   .msg-time { font-size: 0.85em; color: var(--muted); opacity: 0.82; white-space: nowrap; }
+  .msg-id { margin-left: auto; font-size: 0.8em; font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace; font-variant-numeric: tabular-nums; color: var(--muted); opacity: 0.72; white-space: nowrap; cursor: pointer; padding: 0 4px; border-radius: var(--radius-xs); transition: opacity 0.12s ease, background-color 0.12s ease, color 0.12s ease; }
+  .msg-id:hover { opacity: 1; background: var(--badge-bg); color: var(--text-strong); }
+  .msg-item-id { margin-left: auto; flex-shrink: 0; align-self: flex-start; font-size: 0.78em; font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace; font-variant-numeric: tabular-nums; color: var(--muted); opacity: 0.56; white-space: nowrap; cursor: pointer; padding: 1px 4px; border-radius: var(--radius-xs); transition: opacity 0.12s ease, background-color 0.12s ease, color 0.12s ease; }
+  .msg-item-id:hover { opacity: 1; background: var(--badge-bg); color: var(--text-strong); }
+  .msg-item:hover .msg-item-id, .msg-item:focus-within .msg-item-id { opacity: 0; pointer-events: none; }
   .msg-menu-group { position: absolute; top: 50%; transform: translateY(-50%); right: 2px; z-index: 3; display: inline-flex; align-items: center; gap: 2px; padding: 1px 4px; border-radius: var(--radius-xs); background: var(--elevated); border: 1px solid var(--border); box-shadow: var(--shadow-card); opacity: 0; transition: opacity 0.12s ease; }
   .msg-item:hover .msg-menu-group, .msg-item:focus-within .msg-menu-group { opacity: 1; }
 
@@ -669,6 +674,7 @@ catch (ignoredError) {
   .msg-system .msg-body { font-style: italic; }
   .msg-system .msg-target-tag { flex-shrink: 0; }
   .msg-system .msg-time { margin-left: auto; flex-shrink: 0; }
+  .msg-system .msg-id { margin-left: 0; flex-shrink: 0; }
 
   a.msg-link { color: var(--link-color); text-decoration: underline; text-underline-offset: 2px; overflow-wrap: anywhere; }
   a.msg-link:hover { color: var(--link-hover); }
@@ -929,6 +935,7 @@ catch (ignoredError) {
     #collapseAgentsPaneBtn, #collapseChannelsPaneBtn { display: none; }
     .pane-agents, .pane-channels { width: 100% !important; max-width: none !important; border: none !important; flex: 1; }
     .feed { width: 100%; flex: 1; }
+    .msg-item:hover .msg-item-id, .msg-item:focus-within .msg-item-id { opacity: 0.56; pointer-events: auto; }
     .msg-menu-group { position: static; transform: none; align-self: flex-end; background: transparent; border: none; box-shadow: none; padding: 0; margin-top: 2px; opacity: 0.78; }
     .pending-bar { padding: 6px 10px; }
     .composer-reply-bar { padding: 6px 10px; }
@@ -1458,6 +1465,7 @@ catch (ignoredError) {
           <label class="checkbox-row"><input id="groupMessagesInput" type="checkbox" checked /><span data-i18n="label_group_messages">같은 발화자의 연속 메시지 묶기</span></label>
           <label class="checkbox-row"><input id="compactRepliesInput" type="checkbox" checked /><span data-i18n="label_compact_replies">연속 중복 답장 인용 간략히 표시</span></label>
           <label class="checkbox-row"><input id="showSystemMessagesInput" type="checkbox" checked /><span data-i18n="label_show_system_messages">입장·퇴장·이름 변경 시스템 메시지 표시</span></label>
+          <label class="checkbox-row"><input id="showMessageIdsInput" type="checkbox" checked /><span data-i18n="label_show_message_ids">메시지 번호(#ID) 표시</span></label>
           <div class="field-row-2">
             <div class="modal-field">
               <label data-i18n="label_time_format">시간 표시 형식</label>
@@ -2085,7 +2093,7 @@ catch (ignoredError) {
       msg_info_tab_summary: '요약',
       msg_info_tab_raw: '원본 (JSON)',
       preview_title: '미리보기',
-      placeholder_search: '메시지 검색',
+      placeholder_search: '메시지 검색 (#번호, 내용)',
       placeholder_agent_name: '에이전트 이름',
       placeholder_agent_role: '역할',
       placeholder_channel_name: '채널 이름',
@@ -2186,6 +2194,10 @@ catch (ignoredError) {
       label_group_messages: '같은 발화자의 연속 메시지 묶기',
       label_compact_replies: '연속 중복 답장 인용 간략히 표시',
       label_show_system_messages: '입장·퇴장·이름 변경 시스템 메시지 표시',
+      label_show_message_ids: '메시지 번호(#ID) 표시',
+      toast_message_id_copied: '메시지 번호를 복사했습니다: ',
+      tooltip_copy_message_id: '클릭하여 메시지 번호 복사',
+      searching_messages: '전체 메시지에서 검색하는 중...',
       label_time_format: '시간 표시 형식',
       time_format_24h: '24시간',
       time_format_24h_sec: '초 포함',
@@ -2360,7 +2372,7 @@ catch (ignoredError) {
       msg_info_tab_summary: 'Summary',
       msg_info_tab_raw: 'Original (JSON)',
       preview_title: 'Preview',
-      placeholder_search: 'Search messages',
+      placeholder_search: 'Search messages (#id, text)',
       placeholder_agent_name: 'Agent name',
       placeholder_agent_role: 'Role',
       placeholder_channel_name: 'Channel name',
@@ -2461,6 +2473,10 @@ catch (ignoredError) {
       label_group_messages: 'Group consecutive messages from same sender',
       label_compact_replies: 'Compact consecutive duplicate reply quotes',
       label_show_system_messages: 'Show join, leave, and rename system messages',
+      label_show_message_ids: 'Show message IDs (#ID)',
+      toast_message_id_copied: 'Copied message ID: ',
+      tooltip_copy_message_id: 'Click to copy message ID',
+      searching_messages: 'Searching full message history...',
       label_time_format: 'Time Format',
       time_format_24h: '24-hour',
       time_format_24h_sec: 'With seconds',
@@ -2662,9 +2678,21 @@ catch (ignoredError) {
     group_messages: true,
     compact_replies: true,
     show_system_messages: true,
+    show_message_ids: true,
     time_format: '24h',
     send_key: 'enter'
   });
+
+  let serverMessageSearchState = {
+    workspaceId: '',
+    scopeKey: '',
+    queryText: '',
+    loading: false,
+    loaded: false,
+    records: []
+  };
+  let serverMessageSearchTimer = null;
+  let serverMessageSearchRequestSequence = 0;
 
   let inactiveAgentDisplayMode = localStorage.getItem('legion_inactive_agent_mode_v1') || 'keep';
   if (inactiveAgentDisplayMode !== 'bottom' && inactiveAgentDisplayMode !== 'hide') {
@@ -2864,6 +2892,7 @@ catch (ignoredError) {
   const groupMessagesInput = document.getElementById('groupMessagesInput');
   const compactRepliesInput = document.getElementById('compactRepliesInput');
   const showSystemMessagesInput = document.getElementById('showSystemMessagesInput');
+  const showMessageIdsInput = document.getElementById('showMessageIdsInput');
   const aboutVersionBadge = document.getElementById('aboutVersionBadge');
   const aboutVersionText = document.getElementById('aboutVersionText');
   const aboutHostText = document.getElementById('aboutHostText');
@@ -4036,8 +4065,195 @@ catch (ignoredError) {
     return trimmedPayload;
   }
 
+  function getCurrentSearchScopeKey() {
+    return activeScope + '|' + (activeChannel || '') + '|' + (activeDmAgent || '');
+  }
+
+  function parseMessageIdSearchQuery(rawText) {
+    const trimmedText = String(rawText || '').trim();
+    if (!trimmedText) {
+      return null;
+    }
+    const prefixedMatch = trimmedText.match(/^(?:#\s*|id:\s*)(\d+)$/i);
+    if (prefixedMatch) {
+      const exactId = Number(prefixedMatch[1]);
+      if (Number.isSafeInteger(exactId) && exactId > 0) {
+        return { exactId: exactId, idOnly: true };
+      }
+      return null;
+    }
+    const bareMatch = trimmedText.match(/^(\d+)$/);
+    if (bareMatch) {
+      const bareId = Number(bareMatch[1]);
+      if (Number.isSafeInteger(bareId) && bareId > 0) {
+        return { exactId: bareId, idOnly: false };
+      }
+    }
+    return null;
+  }
+
+  function resetServerMessageSearchState() {
+    if (serverMessageSearchTimer) {
+      clearTimeout(serverMessageSearchTimer);
+      serverMessageSearchTimer = null;
+    }
+    serverMessageSearchRequestSequence += 1;
+    serverMessageSearchState = {
+      workspaceId: '',
+      scopeKey: '',
+      queryText: '',
+      loading: false,
+      loaded: false,
+      records: []
+    };
+  }
+
+  async function copyMessageIdToClipboard(messageId) {
+    const formattedId = '#' + String(messageId);
+    try {
+      await navigator.clipboard.writeText(formattedId);
+      const toastPrefix = t('toast_message_id_copied');
+      showInfoToast(toastPrefix + formattedId);
+    }
+    catch (ignoredError) {
+    }
+  }
+
+  function requestServerMessageSearch(rawQueryText, immediate) {
+    if (serverMessageSearchTimer) {
+      clearTimeout(serverMessageSearchTimer);
+      serverMessageSearchTimer = null;
+    }
+    const trimmedQuery = String(rawQueryText || '').trim();
+    if (!trimmedQuery) {
+      resetServerMessageSearchState();
+      renderLogs();
+      return;
+    }
+    const workspaceId = activeWorkspaceId || 'default';
+    const scopeKey = getCurrentSearchScopeKey();
+    if (serverMessageSearchState.workspaceId === workspaceId
+      && serverMessageSearchState.scopeKey === scopeKey
+      && serverMessageSearchState.queryText === trimmedQuery
+      && (serverMessageSearchState.loaded || serverMessageSearchState.loading)) {
+      return;
+    }
+    const parsedIdQuery = parseMessageIdSearchQuery(trimmedQuery);
+    serverMessageSearchRequestSequence += 1;
+    const currentSequence = serverMessageSearchRequestSequence;
+    serverMessageSearchState = {
+      workspaceId: workspaceId,
+      scopeKey: scopeKey,
+      queryText: trimmedQuery,
+      loading: true,
+      loaded: false,
+      records: []
+    };
+    renderLogs();
+
+    const delayMilliseconds = immediate ? 0 : 200;
+    serverMessageSearchTimer = setTimeout(async () => {
+      serverMessageSearchTimer = null;
+      let requestUrl = '';
+      if (parsedIdQuery && parsedIdQuery.idOnly) {
+        requestUrl = '/api/user/messages?id=' + encodeURIComponent(String(parsedIdQuery.exactId));
+      }
+      else {
+        requestUrl = '/api/user/messages?q=' + encodeURIComponent(trimmedQuery) + '&limit=200';
+        if (activeScope === 'inbox') {
+          requestUrl += '&inbox=true';
+        }
+        else if (activeScope === 'dm' && activeDmAgent) {
+          requestUrl += '&agent=' + encodeURIComponent(activeDmAgent);
+        }
+        else if (activeScope === 'channel' && activeChannel) {
+          requestUrl += '&channel=' + encodeURIComponent(activeChannel);
+        }
+      }
+
+      try {
+        const headersObject = buildAuthOnlyHeaders();
+        const response = await fetch(requestUrl, { headers: headersObject });
+        if (!response.ok) {
+          throw new Error('HTTP ' + String(response.status));
+        }
+        const responseData = await response.json();
+        const currentInputValue = filterInput.value.trim();
+        const latestWorkspaceId = activeWorkspaceId || 'default';
+        const latestScopeKey = getCurrentSearchScopeKey();
+        if (currentSequence !== serverMessageSearchRequestSequence
+          || currentInputValue !== trimmedQuery
+          || latestWorkspaceId !== workspaceId
+          || latestScopeKey !== scopeKey) {
+          return;
+        }
+        serverMessageSearchState = {
+          workspaceId: workspaceId,
+          scopeKey: scopeKey,
+          queryText: trimmedQuery,
+          loading: false,
+          loaded: true,
+          records: Array.isArray(responseData) ? responseData : []
+        };
+        renderedSignature = '';
+        renderLogs();
+      }
+      catch (ignoredError) {
+        const currentInputValue = filterInput.value.trim();
+        const latestWorkspaceId = activeWorkspaceId || 'default';
+        const latestScopeKey = getCurrentSearchScopeKey();
+        if (currentSequence !== serverMessageSearchRequestSequence
+          || currentInputValue !== trimmedQuery
+          || latestWorkspaceId !== workspaceId
+          || latestScopeKey !== scopeKey) {
+          return;
+        }
+        serverMessageSearchState = {
+          workspaceId: workspaceId,
+          scopeKey: scopeKey,
+          queryText: trimmedQuery,
+          loading: false,
+          loaded: false,
+          records: []
+        };
+        renderedSignature = '';
+        renderLogs();
+      }
+    }, delayMilliseconds);
+  }
+
+  function handleFilterInputChanged(immediate) {
+    const trimmedFilterText = filterInput.value.trim();
+    if (!trimmedFilterText) {
+      resetServerMessageSearchState();
+      renderLogs();
+      return;
+    }
+    requestServerMessageSearch(trimmedFilterText, immediate);
+  }
+
   function getVisibleLogsForCurrentScope() {
-    const filterText = filterInput.value.trim().toLowerCase();
+    const rawFilterText = filterInput.value.trim();
+    const filterText = rawFilterText.toLowerCase();
+    const parsedIdQuery = parseMessageIdSearchQuery(rawFilterText);
+    const currentWorkspaceId = activeWorkspaceId || 'default';
+    const currentScopeKey = getCurrentSearchScopeKey();
+    const hasMatchedServerSearch = Boolean(rawFilterText)
+      && serverMessageSearchState.loaded
+      && serverMessageSearchState.workspaceId === currentWorkspaceId
+      && serverMessageSearchState.scopeKey === currentScopeKey
+      && serverMessageSearchState.queryText === rawFilterText;
+
+    if (hasMatchedServerSearch) {
+      let resultLogs = serverMessageSearchState.records.slice();
+      if (conversationDisplayPreferences.show_system_messages === false && !(parsedIdQuery && parsedIdQuery.idOnly)) {
+        resultLogs = resultLogs.filter((messageRecord) => {
+          return messageRecord.sender !== 'system';
+        });
+      }
+      return resultLogs;
+    }
+
     let visibleLogs = [];
     if (activeScope === 'inbox') {
       visibleLogs = cachedInboxMessages.slice();
@@ -4055,20 +4271,45 @@ catch (ignoredError) {
     else {
       visibleLogs = allLogs.slice();
     }
-    if (conversationDisplayPreferences.show_system_messages === false) {
+    if (conversationDisplayPreferences.show_system_messages === false && !(parsedIdQuery && parsedIdQuery.idOnly)) {
       visibleLogs = visibleLogs.filter((messageRecord) => {
         return messageRecord.sender !== 'system';
       });
     }
     if (filterText) {
+      if (parsedIdQuery && parsedIdQuery.idOnly) {
+        const candidatePools = [visibleLogs, allLogs, cachedChannelMessages, cachedDmMessages, cachedInboxMessages];
+        for (const candidatePool of candidatePools) {
+          const foundById = candidatePool.find((messageRecord) => {
+            return Number(messageRecord.id) === parsedIdQuery.exactId;
+          });
+          if (foundById) {
+            return [foundById];
+          }
+        }
+        return [];
+      }
+      const searchTerms = filterText.split(/\s+/).filter((token) => {
+        return Boolean(token);
+      });
       visibleLogs = visibleLogs.filter((messageRecord) => {
-        const hasMatchingFile = Boolean(messageRecord.files && messageRecord.files.some((fileInfo) => {
-          return fileInfo.name.toLowerCase().includes(filterText);
-        }));
-        return messageRecord.sender.toLowerCase().includes(filterText)
-          || messageRecord.target.toLowerCase().includes(filterText)
-          || messageRecord.payload.toLowerCase().includes(filterText)
-          || hasMatchingFile;
+        if (parsedIdQuery && Number(messageRecord.id) === parsedIdQuery.exactId) {
+          return true;
+        }
+        const attachedFileNames = messageRecord.files
+          ? messageRecord.files.map((fileInfo) => {
+            return fileInfo.name;
+          }).join(' ')
+          : '';
+        const searchableText = (
+          messageRecord.sender + '\n'
+          + messageRecord.target + '\n'
+          + messageRecord.payload + '\n'
+          + attachedFileNames
+        ).toLowerCase();
+        return searchTerms.every((term) => {
+          return searchableText.includes(term);
+        });
       });
     }
     return visibleLogs;
@@ -4130,9 +4371,13 @@ catch (ignoredError) {
   }
 
   function renderLogs() {
-    const filterText = filterInput.value.trim().toLowerCase();
+    const rawFilterText = filterInput.value.trim();
+    const filterText = rawFilterText.toLowerCase();
+    const parsedIdQuery = parseMessageIdSearchQuery(rawFilterText);
+    const shouldShowMessageIds = conversationDisplayPreferences.show_message_ids !== false || Boolean(parsedIdQuery);
     const visibleLogs = getVisibleLogsForCurrentScope();
 
+    const firstMessageId = visibleLogs.length ? visibleLogs[0].id : 0;
     const lastMessageId = visibleLogs.length ? visibleLogs[visibleLogs.length - 1].id : 0;
     const channelColorSig = cachedChannels.map((channel) => {
       return channel.name + ':' + (channel.color || '');
@@ -4145,10 +4390,17 @@ catch (ignoredError) {
       conversationDisplayPreferences.group_messages !== false ? '1' : '0',
       conversationDisplayPreferences.compact_replies !== false ? '1' : '0',
       conversationDisplayPreferences.show_system_messages !== false ? '1' : '0',
+      conversationDisplayPreferences.show_message_ids !== false ? '1' : '0',
       conversationDisplayPreferences.time_format || '24h',
       colorTintEnabled ? '1' : '0'
     ].join(':');
-    const nextSignature = viewKey + '|' + filterText + '|' + channelColorSig + '|' + agentColorSig + '|' + currentUserAvatarUpdatedAt + '|' + visibleLogs.length + '|' + lastMessageId + '|' + currentLanguage + '|' + displayPrefSig;
+    const serverSearchSig = [
+      serverMessageSearchState.loading ? '1' : '0',
+      serverMessageSearchState.loaded ? '1' : '0',
+      serverMessageSearchState.queryText,
+      serverMessageSearchState.records.length
+    ].join(':');
+    const nextSignature = viewKey + '|' + filterText + '|' + serverSearchSig + '|' + channelColorSig + '|' + agentColorSig + '|' + currentUserAvatarUpdatedAt + '|' + visibleLogs.length + '|' + firstMessageId + '|' + lastMessageId + '|' + currentLanguage + '|' + displayPrefSig;
     if (nextSignature === renderedSignature) {
       return;
     }
@@ -4160,7 +4412,11 @@ catch (ignoredError) {
     renderedSignature = nextSignature;
 
     if (!visibleLogs.length) {
-      logsElement.innerHTML = '<div class="empty-logs-state">' + escapeHtml(t('empty_messages')) + '</div>';
+      const isServerSearchLoading = Boolean(rawFilterText)
+        && serverMessageSearchState.loading
+        && serverMessageSearchState.queryText === rawFilterText;
+      const emptyLabelKey = isServerSearchLoading ? 'searching_messages' : 'empty_messages';
+      logsElement.innerHTML = '<div class="empty-logs-state">' + escapeHtml(t(emptyLabelKey)) + '</div>';
       newMsgPill.classList.add('hidden');
       return;
     }
@@ -4190,7 +4446,7 @@ catch (ignoredError) {
         systemBody.className = 'msg-body';
         systemBody.textContent = formatSystemMessagePayload(messageRecord.payload);
         systemRow.appendChild(systemBody);
-        if ((activeScope === 'all' || activeScope === 'inbox') && messageRecord.target) {
+        if ((activeScope === 'all' || activeScope === 'inbox' || Boolean(parsedIdQuery)) && messageRecord.target) {
           const systemTargetBadge = document.createElement('span');
           systemTargetBadge.className = 'msg-target-tag';
           systemTargetBadge.textContent = messageRecord.target.startsWith('#')
@@ -4202,6 +4458,17 @@ catch (ignoredError) {
         systemTimeSpan.className = 'msg-time';
         systemTimeSpan.textContent = formatShortTime(messageRecord.created_at);
         systemRow.appendChild(systemTimeSpan);
+        if (shouldShowMessageIds && messageRecord.id) {
+          const systemIdSpan = document.createElement('span');
+          systemIdSpan.className = 'msg-id';
+          systemIdSpan.textContent = '#' + String(messageRecord.id);
+          systemIdSpan.title = t('tooltip_copy_message_id');
+          systemIdSpan.addEventListener('click', (event) => {
+            event.stopPropagation();
+            copyMessageIdToClipboard(messageRecord.id);
+          });
+          systemRow.appendChild(systemIdSpan);
+        }
         logsElement.appendChild(systemRow);
         continue;
       }
@@ -4255,7 +4522,7 @@ catch (ignoredError) {
         });
         headElement.appendChild(senderSpan);
 
-        if ((activeScope === 'all' || activeScope === 'inbox' || activeScope === 'dm') && messageRecord.target) {
+        if ((activeScope === 'all' || activeScope === 'inbox' || activeScope === 'dm' || Boolean(parsedIdQuery)) && messageRecord.target) {
           const targetBadge = document.createElement('span');
           targetBadge.className = 'msg-target-tag';
           targetBadge.textContent = messageRecord.target.startsWith('#')
@@ -4268,6 +4535,17 @@ catch (ignoredError) {
         timeSpan.className = 'msg-time';
         timeSpan.textContent = formatShortTime(messageRecord.created_at);
         headElement.appendChild(timeSpan);
+        if (shouldShowMessageIds && messageRecord.id) {
+          const messageIdSpan = document.createElement('span');
+          messageIdSpan.className = 'msg-id';
+          messageIdSpan.textContent = '#' + String(messageRecord.id);
+          messageIdSpan.title = t('tooltip_copy_message_id');
+          messageIdSpan.addEventListener('click', (event) => {
+            event.stopPropagation();
+            copyMessageIdToClipboard(messageRecord.id);
+          });
+          headElement.appendChild(messageIdSpan);
+        }
         contentColumn.appendChild(headElement);
         groupElement.appendChild(contentColumn);
         logsElement.appendChild(groupElement);
@@ -4324,6 +4602,17 @@ catch (ignoredError) {
       bodyElement.className = 'msg-body';
       bodyElement.innerHTML = renderRichMessageText(messageRecord.payload, messageRecord.call_targets);
       contentRow.appendChild(bodyElement);
+      if (canGroup && shouldShowMessageIds && messageRecord.id) {
+        const messageItemIdSpan = document.createElement('span');
+        messageItemIdSpan.className = 'msg-item-id';
+        messageItemIdSpan.textContent = '#' + String(messageRecord.id);
+        messageItemIdSpan.title = t('tooltip_copy_message_id');
+        messageItemIdSpan.addEventListener('click', (event) => {
+          event.stopPropagation();
+          copyMessageIdToClipboard(messageRecord.id);
+        });
+        contentRow.appendChild(messageItemIdSpan);
+      }
       itemElement.appendChild(contentRow);
 
       const actionGroup = document.createElement('div');
@@ -5226,6 +5515,12 @@ catch (ignoredError) {
     updateFilesTabLabel();
     if (activeFeedTab === 'files') {
       renderFilesArchive();
+    }
+    if (filterInput) {
+      const activeFilterQuery = filterInput.value.trim();
+      if (activeFilterQuery) {
+        requestServerMessageSearch(activeFilterQuery, true);
+      }
     }
   }
 
@@ -6499,6 +6794,7 @@ catch (ignoredError) {
     activeDmAgent = null;
     selectedCallTargets.clear();
     clearPendingReply();
+    resetServerMessageSearchState();
     cachedAgents = [];
     cachedChannels = [];
     allLogs = [];
@@ -6840,6 +7136,9 @@ catch (ignoredError) {
     }
     if (showSystemMessagesInput) {
       showSystemMessagesInput.checked = conversationDisplayPreferences.show_system_messages !== false;
+    }
+    if (showMessageIdsInput) {
+      showMessageIdsInput.checked = conversationDisplayPreferences.show_message_ids !== false;
     }
     document.querySelectorAll('[data-time-format]').forEach((buttonElement) => {
       buttonElement.classList.toggle('active', buttonElement.getAttribute('data-time-format') === (conversationDisplayPreferences.time_format || '24h'));
@@ -7898,7 +8197,15 @@ catch (ignoredError) {
       await initializeApp();
     });
 
-    filterInput.addEventListener('input', renderLogs);
+    filterInput.addEventListener('input', () => {
+      handleFilterInputChanged(false);
+    });
+    filterInput.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter') {
+        event.preventDefault();
+        handleFilterInputChanged(true);
+      }
+    });
     userBadgeBtn.addEventListener('click', () => openSettingsPage('profile'));
     document.getElementById('backToWorkspaceBtn').addEventListener('click', closeSettingsPage);
     document.querySelectorAll('.settings-nav-btn').forEach((button) => {
@@ -8048,6 +8355,14 @@ catch (ignoredError) {
     if (showSystemMessagesInput) {
       showSystemMessagesInput.addEventListener('change', () => {
         conversationDisplayPreferences.show_system_messages = showSystemMessagesInput.checked;
+        localStorage.setItem('legion_conversation_display_v1', JSON.stringify(conversationDisplayPreferences));
+        renderedSignature = '';
+        renderLogs();
+      });
+    }
+    if (showMessageIdsInput) {
+      showMessageIdsInput.addEventListener('change', () => {
+        conversationDisplayPreferences.show_message_ids = showMessageIdsInput.checked;
         localStorage.setItem('legion_conversation_display_v1', JSON.stringify(conversationDisplayPreferences));
         renderedSignature = '';
         renderLogs();

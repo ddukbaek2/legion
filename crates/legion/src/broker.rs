@@ -2,8 +2,8 @@ use crate::db::{
     format_agent_line, format_who_line, format_wire_lines, format_wire_lines_with_prompts,
     normalize_channel, parse_agent_scope, parse_wake_mode_int, AgentInfo, AgentUpdateFields,
     ChannelInfo, ChannelUpdateFields, FileInfo, FilePayloadReader, HistoryQuery, MessageRecord,
-    MessageSendOptions, Store, StoreError, WakeConfig, WorkspaceUpdateFields, MAX_AVATAR_BYTES,
-    MAX_FILE_BYTES, MAX_UPLOAD_CHUNK_BYTES,
+    MessageSendOptions, Store, StoreError, UserMessageSearchScope, WakeConfig,
+    WorkspaceUpdateFields, MAX_AVATAR_BYTES, MAX_FILE_BYTES, MAX_UPLOAD_CHUNK_BYTES,
 };
 use axum::{
     body::{Body, Bytes},
@@ -716,6 +716,10 @@ pub struct MessagesQuery {
     pub agent: Option<String>,
     #[serde(default, deserialize_with = "deserialize_opt_bool")]
     pub inbox: Option<bool>,
+    #[serde(default)]
+    pub id: Option<i64>,
+    #[serde(default)]
+    pub q: Option<String>,
     #[serde(default = "default_limit")]
     pub limit: i64,
     #[serde(default)]
@@ -2822,6 +2826,42 @@ async fn user_list_messages(
         Err(error) => return store_error_json(error),
     };
     let clamped_limit = query.limit.clamp(1, 500) as usize;
+    if let Some(target_message_id) = query.id {
+        return match state
+            .store
+            .get_message_by_id_in_workspace(&workspace_id, target_message_id)
+        {
+            Ok(Some(message)) => (StatusCode::OK, Json(serde_json::to_value(vec![message]).unwrap())),
+            Ok(None) => (
+                StatusCode::OK,
+                Json(serde_json::to_value(Vec::<MessageRecord>::new()).unwrap()),
+            ),
+            Err(error) => store_error_json(error),
+        };
+    }
+    if let Some(search_query) = query.q.as_deref().map(str::trim).filter(|value| !value.is_empty()) {
+        let search_scope = if query.inbox.unwrap_or(false) {
+            UserMessageSearchScope::Inbox
+        }
+        else if let Some(agent_name) = query.agent.as_deref().map(str::trim).filter(|value| !value.is_empty()) {
+            UserMessageSearchScope::AgentDm(agent_name)
+        }
+        else if let Some(channel_name) = query.channel.as_deref().map(str::trim).filter(|value| !value.is_empty()) {
+            UserMessageSearchScope::Channel(channel_name)
+        }
+        else {
+            UserMessageSearchScope::All
+        };
+        return match state.store.search_user_messages_in_workspace(
+            &workspace_id,
+            search_scope,
+            search_query,
+            clamped_limit,
+        ) {
+            Ok(messages) => (StatusCode::OK, Json(serde_json::to_value(messages).unwrap())),
+            Err(error) => store_error_json(error),
+        };
+    }
     if query.inbox.unwrap_or(false) {
         return match state
             .store
@@ -9062,5 +9102,79 @@ mod tests {
             .await
             .unwrap();
         assert!(unread_text.contains("archived note"));
+    }
+
+    #[tokio::test]
+    async fn test_http_user_messages_search_by_id_and_keyword() {
+        let (base_url, _state) = spawn_test_server(Some("search-secret".to_string()), None).await;
+        let client = reqwest::Client::new();
+
+        let create_channel_resp = client
+            .post(format!("{}/api/user/channels", base_url))
+            .bearer_auth("search-secret")
+            .json(&json!({ "name": "#legacy", "description": "Old history room" }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(create_channel_resp.status(), StatusCode::OK);
+
+        let first_msg: Value = client
+            .post(format!("{}/api/user/messages", base_url))
+            .bearer_auth("search-secret")
+            .json(&json!({ "target": "#legacy", "payload": "하이 아주 오래된 첫 메시지" }))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let first_id = first_msg["id"].as_i64().unwrap();
+
+        for index in 0..205 {
+            let filler = format!("recent noise {}", index);
+            let resp = client
+                .post(format!("{}/api/user/messages", base_url))
+                .bearer_auth("search-secret")
+                .json(&json!({ "target": "#legacy", "payload": filler }))
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(resp.status(), StatusCode::OK);
+        }
+
+        let by_id_items: Vec<Value> = client
+            .get(format!("{}/api/user/messages?id={}", base_url, first_id))
+            .bearer_auth("search-secret")
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(by_id_items.len(), 1);
+        assert_eq!(by_id_items[0]["id"].as_i64(), Some(first_id));
+
+        let missing_items: Vec<Value> = client
+            .get(format!("{}/api/user/messages?id=999999", base_url))
+            .bearer_auth("search-secret")
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert!(missing_items.is_empty());
+
+        let keyword_items: Vec<Value> = client
+            .get(format!("{}/api/user/messages?channel=%23legacy&q=%ED%95%98%EC%9D%B4", base_url))
+            .bearer_auth("search-secret")
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(keyword_items.len(), 1);
+        assert_eq!(keyword_items[0]["id"].as_i64(), Some(first_id));
     }
 }
