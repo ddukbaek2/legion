@@ -19,7 +19,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::fs;
+use std::path::PathBuf;
 use std::pin::Pin;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll};
 use std::time::{Duration, Instant};
@@ -296,6 +298,10 @@ pub struct AppState {
     pub wake_registry: Arc<WakeRegistry>,
     pub auto_wake_debounce_ms: u64,
     pub http_client: reqwest::Client,
+    pub data_dir: Option<PathBuf>,
+    pub bind_addr: Option<String>,
+    pub key_file: Option<PathBuf>,
+    pub update_in_progress: Arc<AtomicBool>,
 }
 
 #[derive(Deserialize)]
@@ -999,6 +1005,10 @@ pub fn build_router(state: Arc<AppState>) -> Router {
             get(user_get_wake_config).put(user_update_wake_config),
         )
         .route("/api/user/wake", post(user_wake))
+        .route("/api/user/plugins", get(user_list_plugins))
+        .route("/api/user/plugins/:id", put(user_toggle_plugin))
+        .route("/api/user/update/check", get(user_check_update))
+        .route("/api/user/update/apply", post(user_apply_update))
         .layer(middleware::from_fn(request_logging_middleware))
         .layer(CorsLayer::permissive())
         .with_state(state)
@@ -1135,6 +1145,14 @@ pub async fn run_server(
         ),
     );
 
+    let plugins_dir_path = PathBuf::from(data_dir).join("plugins");
+    if let Err(error) = fs::create_dir_all(&plugins_dir_path) {
+        crate::logging::log_error(
+            "startup",
+            &format!("failed to prepare plugins directory {}: {}", plugins_dir_path.display(), error),
+        );
+    }
+
     let (tx, _) = broadcast::channel(256);
     let (wake_tx, _) = broadcast::channel(256);
     let wake_registry = Arc::new(WakeRegistry::new());
@@ -1150,6 +1168,10 @@ pub async fn run_server(
         wake_registry,
         auto_wake_debounce_ms: 2000,
         http_client,
+        data_dir: Some(PathBuf::from(data_dir)),
+        bind_addr: Some(bind.to_string()),
+        key_file: key_file.map(PathBuf::from),
+        update_in_progress: Arc::new(AtomicBool::new(false)),
     });
     let app = build_router(state);
 
@@ -4045,6 +4067,250 @@ async fn user_wake(
     (StatusCode::OK, Json(serde_json::to_value(report).unwrap()))
 }
 
+#[derive(Serialize)]
+struct PluginEntryDto {
+    id: String,
+    name: String,
+    version: String,
+    description: String,
+    author: String,
+    entry: String,
+    dir_name: String,
+    enabled: bool,
+    has_manifest: bool,
+    error: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct TogglePluginReq {
+    enabled: bool,
+}
+
+fn resolve_plugins_dir(state: &AppState) -> PathBuf {
+    let base_dir = state
+        .data_dir
+        .clone()
+        .unwrap_or_else(|| PathBuf::from("data"));
+    base_dir.join("plugins")
+}
+
+async fn user_list_plugins(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+) -> impl IntoResponse {
+    if !check_user_auth(&state, &headers) {
+        return (
+            StatusCode::UNAUTHORIZED,
+            Json(json!({"error": "UNAUTHORIZED"})),
+        );
+    }
+    let plugins_dir = resolve_plugins_dir(&state);
+    if !plugins_dir.exists() {
+        let _ = fs::create_dir_all(&plugins_dir);
+    }
+    let enabled_map = match state.store.get_plugin_enabled_map() {
+        Ok(map) => map,
+        Err(error) => return store_error_json(error),
+    };
+
+    let mut plugins: Vec<PluginEntryDto> = Vec::new();
+    if let Ok(entries) = fs::read_dir(&plugins_dir) {
+        let mut dir_entries: Vec<fs::DirEntry> = entries.flatten().collect();
+        dir_entries.sort_by_key(|entry| entry.file_name());
+        for entry in dir_entries {
+            let entry_path = entry.path();
+            if !entry_path.is_dir() {
+                continue;
+            }
+            let dir_name = entry.file_name().to_string_lossy().to_string();
+            if dir_name.starts_with('.') {
+                continue;
+            }
+            let manifest_path = entry_path.join("plugin.json");
+            let mut plugin_id = dir_name.clone();
+            let mut plugin_name = dir_name.clone();
+            let mut version = String::new();
+            let mut description = String::new();
+            let mut author = String::new();
+            let mut entry_file = String::new();
+            let mut has_manifest = false;
+            let mut manifest_error: Option<String> = None;
+
+            if manifest_path.is_file() {
+                has_manifest = true;
+                match fs::read_to_string(&manifest_path) {
+                    Ok(raw_manifest) => match serde_json::from_str::<Value>(&raw_manifest) {
+                        Ok(manifest_json) => {
+                            if let Some(id_val) = manifest_json.get("id").and_then(|v| v.as_str()) {
+                                let trimmed_id = id_val.trim();
+                                if !trimmed_id.is_empty() {
+                                    plugin_id = trimmed_id.to_string();
+                                }
+                            }
+                            if let Some(name_val) = manifest_json.get("name").and_then(|v| v.as_str()) {
+                                let trimmed_name = name_val.trim();
+                                if !trimmed_name.is_empty() {
+                                    plugin_name = trimmed_name.to_string();
+                                }
+                            }
+                            version = manifest_json
+                                .get("version")
+                                .and_then(|v| v.as_str())
+                                .unwrap_or("")
+                                .trim()
+                                .to_string();
+                            description = manifest_json
+                                .get("description")
+                                .and_then(|v| v.as_str())
+                                .unwrap_or("")
+                                .trim()
+                                .to_string();
+                            author = manifest_json
+                                .get("author")
+                                .and_then(|v| v.as_str())
+                                .unwrap_or("")
+                                .trim()
+                                .to_string();
+                            entry_file = manifest_json
+                                .get("entry")
+                                .and_then(|v| v.as_str())
+                                .unwrap_or("")
+                                .trim()
+                                .to_string();
+                        }
+                        Err(parse_error) => {
+                            manifest_error = Some(format!("invalid plugin.json: {}", parse_error));
+                        }
+                    },
+                    Err(io_error) => {
+                        manifest_error = Some(format!("cannot read plugin.json: {}", io_error));
+                    }
+                }
+            }
+            let is_enabled = enabled_map.get(&plugin_id).copied().unwrap_or(true);
+            plugins.push(PluginEntryDto {
+                id: plugin_id,
+                name: plugin_name,
+                version,
+                description,
+                author,
+                entry: entry_file,
+                dir_name,
+                enabled: is_enabled,
+                has_manifest,
+                error: manifest_error,
+            });
+        }
+    }
+
+    (
+        StatusCode::OK,
+        Json(json!({
+            "plugins_dir": plugins_dir.to_string_lossy().to_string(),
+            "plugins": plugins,
+        })),
+    )
+}
+
+async fn user_toggle_plugin(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(plugin_id): Path<String>,
+    Json(request): Json<TogglePluginReq>,
+) -> impl IntoResponse {
+    if !check_user_auth(&state, &headers) {
+        return (
+            StatusCode::UNAUTHORIZED,
+            Json(json!({"error": "UNAUTHORIZED"})),
+        );
+    }
+    match state.store.set_plugin_enabled(&plugin_id, request.enabled) {
+        Ok(()) => (
+            StatusCode::OK,
+            Json(json!({
+                "id": plugin_id.trim(),
+                "enabled": request.enabled,
+            })),
+        ),
+        Err(error) => store_error_json(error),
+    }
+}
+
+async fn user_check_update(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+) -> impl IntoResponse {
+    if !check_user_auth(&state, &headers) {
+        return (
+            StatusCode::UNAUTHORIZED,
+            Json(json!({"error": "UNAUTHORIZED"})),
+        );
+    }
+    let update_info = crate::ops::check_latest_release(env!("CARGO_PKG_VERSION")).await;
+    let is_updating = state.update_in_progress.load(Ordering::SeqCst);
+    let mut payload_value = serde_json::to_value(update_info).unwrap_or_else(|_| json!({}));
+    if let Some(object_map) = payload_value.as_object_mut() {
+        object_map.insert("updating".to_string(), json!(is_updating));
+    }
+    (StatusCode::OK, Json(payload_value))
+}
+
+async fn user_apply_update(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+) -> impl IntoResponse {
+    if !check_user_auth(&state, &headers) {
+        return (
+            StatusCode::UNAUTHORIZED,
+            Json(json!({"error": "UNAUTHORIZED"})),
+        );
+    }
+    if state
+        .update_in_progress
+        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+        .is_err()
+    {
+        return (
+            StatusCode::CONFLICT,
+            Json(json!({"error": "UPDATE_ALREADY_IN_PROGRESS"})),
+        );
+    }
+
+    let check_info = crate::ops::check_latest_release(env!("CARGO_PKG_VERSION")).await;
+    if !check_info.can_auto_update {
+        state.update_in_progress.store(false, Ordering::SeqCst);
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({"error": "AUTO_UPDATE_NOT_WRITABLE"})),
+        );
+    }
+
+    let launch_result = crate::ops::spawn_detached_self_update(
+        state.data_dir.as_deref(),
+        state.bind_addr.as_deref(),
+        state.key_file.as_deref(),
+    );
+    match launch_result {
+        Ok(()) => (
+            StatusCode::ACCEPTED,
+            Json(json!({
+                "status": "updating",
+                "current_version": check_info.current_version,
+                "latest_version": check_info.latest_version,
+                "auto_restart_supported": check_info.auto_restart_supported,
+                "service_kind": check_info.service_kind,
+            })),
+        ),
+        Err(error_message) => {
+            state.update_in_progress.store(false, Ordering::SeqCst);
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({"error": error_message})),
+            )
+        }
+    }
+}
+
 fn effective_wake_mode(mode: &str, auto_wake_fallback: bool) -> &str {
     let trimmed = mode.trim();
     if trimmed.is_empty() {
@@ -5314,6 +5580,10 @@ mod tests {
             wake_registry,
             auto_wake_debounce_ms: 80,
             http_client: Client::new(),
+            data_dir: None,
+            bind_addr: None,
+            key_file: None,
+            update_in_progress: Arc::new(AtomicBool::new(false)),
         });
         let router = build_router(state.clone());
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -9176,5 +9446,87 @@ mod tests {
             .unwrap();
         assert_eq!(keyword_items.len(), 1);
         assert_eq!(keyword_items[0]["id"].as_i64(), Some(first_id));
+    }
+
+    #[tokio::test]
+    async fn test_http_plugins_list_and_toggle() {
+        let unique_dir = std::env::temp_dir().join(format!(
+            "legion_plugins_http_test_{}",
+            uuid::Uuid::new_v4()
+        ));
+        let plugin_dir = unique_dir.join("plugins").join("hello-plugin");
+        fs::create_dir_all(&plugin_dir).unwrap();
+        fs::write(
+            plugin_dir.join("plugin.json"),
+            r#"{"id":"hello-plugin","name":"Hello Plugin","version":"0.1.0","description":"Test plugin","author":"tester","entry":"index.js"}"#,
+        )
+        .unwrap();
+
+        let store = Store::open_memory().unwrap();
+        let (tx, _) = broadcast::channel(64);
+        let (wake_tx, _) = broadcast::channel(64);
+        let wake_registry = Arc::new(WakeRegistry::new());
+        let state = Arc::new(AppState {
+            store,
+            user_password: Some("plugin-secret".to_string()),
+            tx,
+            wake_tx,
+            wake_registry,
+            auto_wake_debounce_ms: 80,
+            http_client: Client::new(),
+            data_dir: Some(unique_dir.clone()),
+            bind_addr: Some("127.0.0.1:0".to_string()),
+            key_file: None,
+            update_in_progress: Arc::new(AtomicBool::new(false)),
+        });
+        let router = build_router(state);
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            axum::serve(listener, router).await.unwrap();
+        });
+        let base_url = format!("http://{}", address);
+        let client = Client::new();
+
+        let list_payload: Value = client
+            .get(format!("{}/api/user/plugins", base_url))
+            .bearer_auth("plugin-secret")
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let plugins_array = list_payload["plugins"].as_array().unwrap();
+        assert_eq!(plugins_array.len(), 1);
+        assert_eq!(plugins_array[0]["id"], "hello-plugin");
+        assert_eq!(plugins_array[0]["name"], "Hello Plugin");
+        assert_eq!(plugins_array[0]["enabled"], true);
+        assert_eq!(plugins_array[0]["has_manifest"], true);
+
+        let toggle_resp: Value = client
+            .put(format!("{}/api/user/plugins/hello-plugin", base_url))
+            .bearer_auth("plugin-secret")
+            .json(&json!({ "enabled": false }))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(toggle_resp["enabled"], false);
+
+        let list_after: Value = client
+            .get(format!("{}/api/user/plugins", base_url))
+            .bearer_auth("plugin-secret")
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(list_after["plugins"][0]["enabled"], false);
+
+        let _ = fs::remove_dir_all(&unique_dir);
     }
 }

@@ -6365,6 +6365,45 @@ impl Store {
         self.get_user_profile()
     }
 
+    pub fn get_plugin_enabled_map(&self) -> StoreResult<HashMap<String, bool>> {
+        let connection = self.connection.lock().unwrap();
+        let mut statement = connection.prepare(
+            "SELECT key, value FROM settings WHERE key LIKE 'plugin_enabled:%'",
+        )?;
+        let rows = statement.query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })?;
+        let mut result_map: HashMap<String, bool> = HashMap::new();
+        for row_result in rows {
+            let (setting_key, setting_value) = row_result?;
+            if let Some(plugin_id) = setting_key.strip_prefix("plugin_enabled:") {
+                if !plugin_id.is_empty() {
+                    result_map.insert(plugin_id.to_string(), setting_value.trim() != "0");
+                }
+            }
+        }
+        Ok(result_map)
+    }
+
+    pub fn set_plugin_enabled(&self, raw_plugin_id: &str, enabled: bool) -> StoreResult<()> {
+        let plugin_id = raw_plugin_id.trim();
+        let invalid_plugin_id = plugin_id.is_empty()
+            || plugin_id.len() > 128
+            || plugin_id.contains('/')
+            || plugin_id.contains('\\')
+            || plugin_id.contains("..")
+            || plugin_id.chars().any(|character| character.is_control());
+        if invalid_plugin_id {
+            return Err(StoreError::Validation("invalid plugin id".to_string()));
+        }
+        let connection = self.connection.lock().unwrap();
+        let setting_key = format!("plugin_enabled:{}", plugin_id);
+        let setting_value = if enabled { "1" } else { "0" };
+        self.set_setting_locked(&connection, &setting_key, setting_value)?;
+        self.persist_locked(&connection)?;
+        Ok(())
+    }
+
     pub fn get_user_avatar(&self) -> StoreResult<(String, Vec<u8>)> {
         let connection = self.connection.lock().unwrap();
         let avatar_updated_at = self.get_setting_locked(&connection, "user_avatar_updated_at");
@@ -9403,5 +9442,28 @@ pub(crate) mod tests {
             )
             .unwrap_err();
         assert!(matches!(rename_err, StoreError::Validation(_)));
+    }
+
+    #[test]
+    fn test_plugin_enabled_settings_roundtrip_and_validation() {
+        let store = Store::open_memory().unwrap();
+        assert!(store.get_plugin_enabled_map().unwrap().is_empty());
+
+        store.set_plugin_enabled("hello-plugin", false).unwrap();
+        let map_after_disable = store.get_plugin_enabled_map().unwrap();
+        assert_eq!(map_after_disable.get("hello-plugin"), Some(&false));
+
+        store.set_plugin_enabled("hello-plugin", true).unwrap();
+        let map_after_enable = store.get_plugin_enabled_map().unwrap();
+        assert_eq!(map_after_enable.get("hello-plugin"), Some(&true));
+
+        assert!(matches!(
+            store.set_plugin_enabled("../escape", false),
+            Err(StoreError::Validation(_))
+        ));
+        assert!(matches!(
+            store.set_plugin_enabled("", true),
+            Err(StoreError::Validation(_))
+        ));
     }
 }

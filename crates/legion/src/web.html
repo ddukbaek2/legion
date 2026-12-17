@@ -37,6 +37,10 @@ try {
   }
   document.documentElement.setAttribute('data-resolved-mode', resolvedColorMode);
   document.documentElement.setAttribute('data-color-theme', savedColorTheme);
+  var savedCompactMode = localStorage.getItem('legion_compact_mode');
+  if (savedCompactMode === 'compact' || savedCompactMode === 'minimal') {
+    document.documentElement.setAttribute('data-compact', savedCompactMode);
+  }
 }
 catch (ignoredError) {
 }
@@ -289,6 +293,79 @@ catch (ignoredError) {
     --target-size: 26px;
   }
 
+  /* Minimal mode: NotebookLM-inspired calm whitespace and distraction-free focus */
+  html[data-compact="minimal"] {
+    --card-pad: 7px 10px;
+    --card-gap: 2px;
+    --pane-pad: 12px;
+    --msg-pad: 10px 4px;
+    --msg-gap: 10px;
+  }
+  html[data-compact="minimal"] .pane {
+    background: var(--bg);
+  }
+  html[data-compact="minimal"] .pane-header {
+    border-bottom-color: transparent;
+  }
+  html[data-compact="minimal"] .feed-header {
+    border-bottom-color: transparent;
+  }
+  html[data-compact="minimal"] .card {
+    border-color: transparent;
+    background: transparent !important;
+    border-left: none !important;
+    box-shadow: none;
+  }
+  html[data-compact="minimal"] .card:hover {
+    background: var(--hover-bg) !important;
+  }
+  html[data-compact="minimal"] .card.selected {
+    background: var(--selected-bg) !important;
+  }
+  html[data-compact="minimal"] .card-sub,
+  html[data-compact="minimal"] .card-badges {
+    display: none;
+  }
+  html[data-compact="minimal"] .msg-group {
+    border-left: none !important;
+    background: transparent !important;
+    border-radius: 0;
+    width: 100%;
+    max-width: 780px;
+    margin-left: auto;
+    margin-right: auto;
+  }
+  html[data-compact="minimal"] .msg-group:hover {
+    background: var(--hover-bg) !important;
+    border-radius: var(--radius-md);
+  }
+  html[data-compact="minimal"] .msg-system {
+    width: 100%;
+    max-width: 780px;
+    margin-left: auto;
+    margin-right: auto;
+    background: transparent;
+    padding: 4px 4px;
+  }
+  html[data-compact="minimal"] .msg-head .msg-id {
+    opacity: 0.28;
+  }
+  html[data-compact="minimal"] .msg-group:hover .msg-head .msg-id {
+    opacity: 0.85;
+  }
+  html[data-compact="minimal"] form.composer {
+    border-top-color: transparent;
+  }
+  html[data-compact="minimal"] .composer-box {
+    max-width: 780px;
+    width: 100%;
+    margin: 0 auto;
+    border-radius: 18px;
+  }
+  html[data-compact="minimal"] #statusBar {
+    display: none;
+  }
+
   html[data-font="sans"] { --ui-font-family: "Pretendard Variable", "Pretendard", "Apple SD Gothic Neo", "Malgun Gothic", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
   html[data-font="gothic"] { --ui-font-family: "IBM Plex Sans KR", "Malgun Gothic", "Apple SD Gothic Neo", sans-serif; }
   html[data-font="serif"] { --ui-font-family: "Noto Serif KR", "Batang", "AppleMyungjo", Georgia, serif; }
@@ -297,6 +374,7 @@ catch (ignoredError) {
   @media (pointer: coarse) {
     :root { --target-size: 38px; }
     html[data-compact="compact"] { --target-size: 32px; }
+    html[data-compact="minimal"] { --target-size: 38px; }
   }
 
   * { box-sizing: border-box; }
@@ -805,6 +883,26 @@ catch (ignoredError) {
   .about-license-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 7px 10px; border-radius: var(--radius-xs); background: var(--elevated); border: 1px solid var(--border); font-size: 0.88em; }
   .about-license-name { font-weight: 600; color: var(--text-strong); font-family: "JetBrains Mono", ui-monospace, monospace; }
   .about-license-tag { color: var(--muted); white-space: nowrap; }
+  .settings-card.settings-section-highlight { animation: legionSectionHighlight 1.6s ease; }
+  @keyframes legionSectionHighlight {
+    0% { border-color: var(--accent-secondary); box-shadow: 0 0 0 3px var(--accent-soft); }
+    100% { border-color: var(--border); box-shadow: none; }
+  }
+  .settings-nav-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); margin-left: auto; flex-shrink: 0; }
+  .plugin-list { display: flex; flex-direction: column; gap: 10px; }
+  .plugin-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 12px 14px; border-radius: var(--radius-md); background: var(--panel); border: 1px solid var(--border); }
+  .plugin-meta { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+  .plugin-title-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .plugin-name { font-weight: 600; color: var(--text-strong); }
+  .plugin-desc { font-size: 0.9em; color: var(--text); }
+  .plugin-sub { font-size: 0.82em; color: var(--muted); font-family: "JetBrains Mono", ui-monospace, monospace; }
+  .plugin-error { font-size: 0.84em; color: var(--danger); }
+  .update-status-pill { display: inline-flex; align-items: center; padding: 3px 10px; border-radius: var(--radius-pill); font-size: 0.84em; font-weight: 600; background: var(--badge-bg); color: var(--text-strong); }
+  .update-status-pill.is-available { background: var(--accent-soft); color: var(--accent); }
+  .update-status-pill.is-latest { background: var(--ok-bg); color: var(--ok); }
+  .update-status-pill.is-error { background: var(--danger-bg); color: var(--danger); }
+  .update-progress-box { padding: 10px 12px; border-radius: var(--radius-sm); background: var(--accent-soft); color: var(--text-strong); font-size: 0.9em; }
+  .update-notes-pre { margin: 0; padding: 12px; border-radius: var(--radius-sm); background: var(--code-bg); border: 1px solid var(--border); white-space: pre-wrap; word-break: break-word; font-size: 0.88em; line-height: 1.5; max-height: 240px; overflow-y: auto; }
 
   /* Context Menu Popover (#81) & Crop Canvas (#60) */
   #cardContextMenu {
@@ -1029,6 +1127,8 @@ catch (ignoredError) {
     <symbol id="ico-reply" viewBox="0 0 24 24"><polyline points="9 17 4 12 9 7"/><path d="M20 18v-2a4 4 0 0 0-4-4H4"/></symbol>
     <symbol id="ico-clone" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M4 16V6a2 2 0 0 1 2-2h10"/></symbol>
     <symbol id="ico-workspaces" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></symbol>
+    <symbol id="ico-plug" viewBox="0 0 24 24"><path d="M12 22v-5"/><path d="M9 8V2"/><path d="M15 8V2"/><path d="M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8z"/></symbol>
+    <symbol id="ico-upgrade" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><polyline points="16 12 12 8 8 12"/><line x1="12" y1="16" x2="12" y2="8"/></symbol>
     <symbol id="ico-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><line x1="12" y1="16" x2="12" y2="11"/><circle cx="12" cy="7.5" r="0.9" fill="currentColor" stroke="none"/></symbol>
   </defs>
 </svg>
@@ -1099,6 +1199,7 @@ catch (ignoredError) {
           <div class="pane-header-actions">
             <button id="addWorkspaceRailBtn" type="button" class="icon-btn-sm" title="Add workspace"><svg class="ico-sm"><use href="#ico-plus"/></svg></button>
             <button id="collapseWorkspacesPaneBtn" type="button" class="icon-btn-sm"><svg class="ico-sm"><use href="#ico-collapse-left"/></svg></button>
+            <button id="workspacesPaneMenuBtn" type="button" class="icon-btn-sm"><svg class="ico-sm"><use href="#ico-menu"/></svg></button>
           </div>
         </div>
         <div id="workspaceRailList" class="pane-list"></div>
@@ -1118,6 +1219,7 @@ catch (ignoredError) {
             <div class="pane-header-actions">
               <button id="toggleAddChannelBtn" type="button" class="icon-btn-sm"><svg class="ico-sm"><use href="#ico-plus"/></svg></button>
               <button id="collapseChannelsPaneBtn" type="button" class="icon-btn-sm"><svg class="ico-sm"><use href="#ico-collapse-left"/></svg></button>
+              <button id="channelsPaneMenuBtn" type="button" class="icon-btn-sm"><svg class="ico-sm"><use href="#ico-menu"/></svg></button>
             </div>
           </div>
           <form id="addChannelForm" class="add-popover-form hidden">
@@ -1159,6 +1261,7 @@ catch (ignoredError) {
             <div class="pane-header-actions">
               <button id="toggleAddAgentBtn" type="button" class="icon-btn-sm"><svg class="ico-sm"><use href="#ico-plus"/></svg></button>
               <button id="collapseAgentsPaneBtn" type="button" class="icon-btn-sm"><svg class="ico-sm"><use href="#ico-collapse-left"/></svg></button>
+              <button id="agentsPaneMenuBtn" type="button" class="icon-btn-sm"><svg class="ico-sm"><use href="#ico-menu"/></svg></button>
             </div>
           </div>
           <form id="addAgentForm" class="add-popover-form hidden">
@@ -1209,6 +1312,7 @@ catch (ignoredError) {
             <button id="tabChatBtn" type="button" class="tab-btn active"><svg class="ico-sm"><use href="#ico-chat"/></svg><span data-i18n="tab_chat">대화</span></button>
             <button id="tabFilesBtn" type="button" class="tab-btn"><svg class="ico-sm"><use href="#ico-paperclip"/></svg><span id="tabFilesCount">파일</span></button>
           </div>
+          <button id="feedPaneMenuBtn" type="button" class="icon-btn-sm"><svg class="ico-sm"><use href="#ico-menu"/></svg></button>
         </div>
       </div>
 
@@ -1267,6 +1371,8 @@ catch (ignoredError) {
       <button type="button" class="settings-nav-btn" data-settings-tab="notifications"><svg class="ico-sm"><use href="#ico-bell"/></svg><span data-i18n="settings_tab_notifications">알림</span></button>
       <button type="button" class="settings-nav-btn" data-settings-tab="security"><svg class="ico-sm"><use href="#ico-lock"/></svg><span data-i18n="settings_tab_security">보안</span></button>
       <button type="button" class="settings-nav-btn" data-settings-tab="guide"><svg class="ico-sm"><use href="#ico-doc"/></svg><span data-i18n="settings_tab_guide">AI 가이드</span></button>
+      <button type="button" class="settings-nav-btn" data-settings-tab="plugins"><svg class="ico-sm"><use href="#ico-plug"/></svg><span data-i18n="settings_tab_plugins">플러그인</span></button>
+      <button type="button" class="settings-nav-btn" data-settings-tab="updates"><svg class="ico-sm"><use href="#ico-upgrade"/></svg><span data-i18n="settings_tab_updates">업데이트</span><span id="settingsUpdateDot" class="settings-nav-dot hidden"></span></button>
       <button type="button" class="settings-nav-btn" data-settings-tab="about"><svg class="ico-sm"><use href="#ico-info"/></svg><span data-i18n="settings_tab_about">정보</span></button>
     </nav>
     <div class="settings-content">
@@ -1351,6 +1457,7 @@ catch (ignoredError) {
               <div class="segment-group">
                 <button type="button" class="segment-btn active" data-compact-choice="normal" data-i18n="compact_normal">일반 모드</button>
                 <button type="button" class="segment-btn" data-compact-choice="compact" data-i18n="compact_compact">컴팩트 모드</button>
+                <button type="button" class="segment-btn" data-compact-choice="minimal" data-i18n="compact_minimal">미니멀 모드</button>
               </div>
             </div>
           </div>
@@ -1391,7 +1498,7 @@ catch (ignoredError) {
           </div>
         </div>
 
-        <div class="settings-card">
+        <div id="settingsSectionWorkspaces" class="settings-card">
           <div class="settings-card-header">
             <h3 class="settings-card-title" data-i18n="display_section_workspaces">워크스페이스 패널</h3>
           </div>
@@ -1405,7 +1512,7 @@ catch (ignoredError) {
           </div>
         </div>
 
-        <div class="settings-card">
+        <div id="settingsSectionChannels" class="settings-card">
           <div class="settings-card-header">
             <h3 class="settings-card-title" data-i18n="display_section_channels">채널 패널</h3>
           </div>
@@ -1430,7 +1537,7 @@ catch (ignoredError) {
           </div>
         </div>
 
-        <div class="settings-card">
+        <div id="settingsSectionAgents" class="settings-card">
           <div class="settings-card-header">
             <h3 class="settings-card-title" data-i18n="display_section_agents">에이전트 패널</h3>
           </div>
@@ -1457,7 +1564,7 @@ catch (ignoredError) {
           </div>
         </div>
 
-        <div class="settings-card">
+        <div id="settingsSectionChat" class="settings-card">
           <div class="settings-card-header">
             <h3 class="settings-card-title" data-i18n="display_section_chat">대화 패널</h3>
           </div>
@@ -1529,6 +1636,88 @@ catch (ignoredError) {
         <div class="settings-card">
           <pre id="aiGuideContent" class="modal-readonly" style="white-space:pre-wrap;line-height:1.5;max-height:56vh;overflow:auto;margin:0;"></pre>
           <div class="settings-actions"><button id="copyAiGuideBtn" type="button"><svg class="ico-sm"><use href="#ico-copy"/></svg><span data-i18n="btn_copy">복사</span></button></div>
+        </div>
+      </div>
+
+      <div id="settingsPanelPlugins" class="settings-section hidden">
+        <h2 data-i18n="settings_plugins_heading">플러그인</h2>
+        <div class="settings-card">
+          <div class="settings-card-header">
+            <h3 class="settings-card-title" data-i18n="plugins_folder_heading">플러그인 폴더</h3>
+          </div>
+          <p class="settings-card-desc" data-i18n="plugins_folder_desc">서버 데이터 폴더 아래의 plugins 디렉토리에 plugin.json을 포함한 폴더를 두면 자동으로 스캔됩니다.</p>
+          <div class="modal-copy-row">
+            <span id="pluginsDirText">-</span>
+            <button id="copyPluginsDirBtn" type="button" class="secondary"><svg class="ico-sm"><use href="#ico-copy"/></svg><span data-i18n="btn_copy">복사</span></button>
+          </div>
+          <div class="settings-actions">
+            <button id="refreshPluginsBtn" type="button" class="secondary"><svg class="ico-sm"><use href="#ico-refresh"/></svg><span data-i18n="plugins_btn_rescan">다시 스캔</span></button>
+          </div>
+        </div>
+        <div class="settings-card">
+          <div class="settings-card-header">
+            <h3 class="settings-card-title" data-i18n="plugins_list_heading">설치된 플러그인</h3>
+          </div>
+          <div id="pluginsListContainer" class="plugin-list"></div>
+        </div>
+      </div>
+
+      <div id="settingsPanelUpdates" class="settings-section hidden">
+        <h2 data-i18n="settings_updates_heading">업데이트</h2>
+        <div class="settings-card">
+          <div class="settings-card-header" style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
+            <h3 class="settings-card-title" data-i18n="updates_server_heading">서버 버전 및 자동 업데이트</h3>
+            <span id="updateStatusPill" class="update-status-pill" data-i18n="updates_status_idle">확인 전</span>
+          </div>
+          <div class="about-kv-grid">
+            <div class="about-kv-item">
+              <span class="about-kv-label" data-i18n="updates_label_current">현재 서버 버전</span>
+              <span id="updateCurrentVersionText" class="about-kv-value">-</span>
+            </div>
+            <div class="about-kv-item">
+              <span class="about-kv-label" data-i18n="updates_label_latest">최신 릴리즈 버전</span>
+              <span id="updateLatestVersionText" class="about-kv-value">-</span>
+            </div>
+            <div class="about-kv-item">
+              <span class="about-kv-label" data-i18n="updates_label_service">실행 방식</span>
+              <span id="updateServiceKindText" class="about-kv-value">-</span>
+            </div>
+            <div class="about-kv-item">
+              <span class="about-kv-label" data-i18n="updates_label_published">릴리즈 시각</span>
+              <span id="updatePublishedText" class="about-kv-value">-</span>
+            </div>
+          </div>
+          <div id="updateProgressBox" class="update-progress-box hidden">
+            <span id="updateProgressText"></span>
+          </div>
+          <div class="settings-actions" style="flex-wrap:wrap;">
+            <button id="checkUpdateBtn" type="button" class="secondary"><svg class="ico-sm"><use href="#ico-refresh"/></svg><span data-i18n="updates_btn_check">최신 버전 확인</span></button>
+            <button id="applyUpdateBtn" type="button"><svg class="ico-sm"><use href="#ico-upgrade"/></svg><span data-i18n="updates_btn_apply">지금 서버 업데이트</span></button>
+            <a id="updateReleaseLink" class="about-link-btn" href="https://github.com/ddukbaek2/legion/releases" target="_blank" rel="noopener noreferrer"><svg class="ico-sm"><use href="#ico-open"/></svg><span data-i18n="updates_btn_release_page">릴리즈 노트 열기</span></a>
+          </div>
+          <div id="updateReleaseNotesWrap" class="modal-field hidden">
+            <label data-i18n="updates_label_notes">변경 내역</label>
+            <pre id="updateReleaseNotesBox" class="update-notes-pre"></pre>
+          </div>
+        </div>
+        <div class="settings-card">
+          <div class="settings-card-header">
+            <h3 class="settings-card-title" data-i18n="about_updates_heading">업데이트 명령</h3>
+          </div>
+          <div class="modal-field">
+            <label>legion (Server)</label>
+            <div class="modal-copy-row">
+              <span>legion --update</span>
+              <button id="copyUpdateLegionCmdBtn" type="button" class="secondary"><svg class="ico-sm"><use href="#ico-copy"/></svg><span data-i18n="btn_copy">복사</span></button>
+            </div>
+          </div>
+          <div class="modal-field">
+            <label>vexillum (Agent Client)</label>
+            <div class="modal-copy-row">
+              <span>vexillum --update</span>
+              <button id="copyUpdateVexillumCmdBtn" type="button" class="secondary"><svg class="ico-sm"><use href="#ico-copy"/></svg><span data-i18n="btn_copy">복사</span></button>
+            </div>
+          </div>
         </div>
       </div>
 
@@ -1997,6 +2186,8 @@ catch (ignoredError) {
       settings_tab_notifications: '알림',
       settings_tab_security: '보안',
       settings_tab_guide: 'AI 가이드',
+      settings_tab_plugins: '플러그인',
+      settings_tab_updates: '업데이트',
       settings_tab_about: '정보',
       settings_profile_heading: '프로필',
       settings_appearance_heading: '화면',
@@ -2020,6 +2211,7 @@ catch (ignoredError) {
       label_compact_mode: '보기 방식',
       compact_normal: '일반 모드',
       compact_compact: '컴팩트 모드',
+      compact_minimal: '미니멀 모드',
       label_font_family: '글꼴',
       font_sans: '프리텐다드',
       font_gothic: '고딕',
@@ -2228,7 +2420,49 @@ catch (ignoredError) {
       sys_joined: '님이 참여했습니다',
       sys_left: '님이 나갔습니다',
       sys_agent_renamed: '에이전트 이름이 변경되었습니다',
-      sys_channel_renamed: '채널 이름이 변경되었습니다'
+      sys_channel_renamed: '채널 이름이 변경되었습니다',
+      settings_plugins_heading: '플러그인',
+      plugins_folder_heading: '플러그인 폴더',
+      plugins_folder_desc: '서버 데이터 폴더 아래의 plugins 디렉토리에 plugin.json을 포함한 폴더를 두면 자동으로 스캔됩니다.',
+      plugins_btn_rescan: '다시 스캔',
+      plugins_list_heading: '설치된 플러그인',
+      plugins_empty_hint: '설치된 플러그인이 없습니다. 위 plugins 폴더 아래에 plugin.json 파일을 포함한 하위 폴더를 추가하면 여기에 표시됩니다.',
+      plugins_no_manifest: 'plugin.json 매니페스트가 없습니다.',
+      plugins_enabled_label: '활성',
+      plugins_disabled_label: '비활성',
+      settings_updates_heading: '업데이트',
+      updates_server_heading: '서버 버전 및 자동 업데이트',
+      updates_status_idle: '확인 전',
+      updates_status_checking: '확인 중...',
+      updates_status_latest: '최신 버전',
+      updates_status_available: '새 버전 있음',
+      updates_status_error: '확인 실패',
+      updates_status_applying: '업데이트 중...',
+      updates_label_current: '현재 서버 버전',
+      updates_label_latest: '최신 릴리즈 버전',
+      updates_label_service: '실행 방식',
+      updates_label_published: '릴리즈 시각',
+      updates_label_notes: '변경 내역',
+      updates_btn_check: '최신 버전 확인',
+      updates_btn_apply: '지금 서버 업데이트',
+      updates_btn_reinstall: '동일 버전 다시 설치',
+      updates_btn_release_page: '릴리즈 노트 열기',
+      updates_service_manual: '수동 실행 (서비스 미등록)',
+      updates_service_managed: '서비스 자동 재시작 지원',
+      updates_confirm_apply: '서버를 최신 버전으로 업데이트하고 재시작할까요?',
+      updates_confirm_manual_warning: '현재 서버가 OS 서비스로 등록되어 있지 않아 바이너리 교체 후 수동 재시작이 필요할 수 있습니다. 그래도 진행할까요?',
+      updates_waiting_restart: '최신 바이너리를 받아 교체 중입니다. 서버가 재시작되면 자동으로 다시 연결합니다...',
+      updates_done_reload: '서버 업데이트가 완료되었습니다. 페이지를 새로고침합니다.',
+      updates_restart_timeout: '바이너리 교체가 시작되었습니다. 서비스가 수동 실행 중이라면 터미널에서 legion 서버를 다시 실행해 주세요.',
+      updates_not_writable: '현재 실행 파일 폴더에 쓰기 권한이 없어 웹 자동 업데이트를 실행할 수 없습니다.',
+      menu_add_workspace: '워크스페이스 추가',
+      menu_manage_workspaces: '워크스페이스 관리',
+      menu_add_channel: '채널 추가',
+      menu_add_agent: '에이전트 추가',
+      menu_panel_settings: '이 패널 설정',
+      menu_collapse_pane: '패널 접기',
+      menu_export_chat: '대화 내보내기',
+      menu_edit_target: '채널·에이전트 설정'
     },
     en: {
       auth_login_badge: 'Sign In',
@@ -2277,6 +2511,8 @@ catch (ignoredError) {
       settings_tab_notifications: 'Notifications',
       settings_tab_security: 'Security',
       settings_tab_guide: 'AI Guide',
+      settings_tab_plugins: 'Plugins',
+      settings_tab_updates: 'Updates',
       settings_tab_about: 'About',
       settings_profile_heading: 'Profile',
       settings_appearance_heading: 'Display',
@@ -2300,6 +2536,7 @@ catch (ignoredError) {
       label_compact_mode: 'Layout Mode',
       compact_normal: 'Standard',
       compact_compact: 'Compact',
+      compact_minimal: 'Minimal',
       label_font_family: 'Font Family',
       font_sans: 'Pretendard',
       font_gothic: 'Gothic',
@@ -2508,7 +2745,49 @@ catch (ignoredError) {
       sys_joined: 'joined',
       sys_left: 'left',
       sys_agent_renamed: 'agent renamed',
-      sys_channel_renamed: 'channel renamed'
+      sys_channel_renamed: 'channel renamed',
+      settings_plugins_heading: 'Plugins',
+      plugins_folder_heading: 'Plugins Folder',
+      plugins_folder_desc: 'Place plugin folders containing plugin.json inside the plugins directory under the server data folder to auto-discover them.',
+      plugins_btn_rescan: 'Rescan',
+      plugins_list_heading: 'Installed Plugins',
+      plugins_empty_hint: 'No plugins found yet. Add a subfolder with a plugin.json manifest inside the plugins directory above.',
+      plugins_no_manifest: 'Missing plugin.json manifest.',
+      plugins_enabled_label: 'Enabled',
+      plugins_disabled_label: 'Disabled',
+      settings_updates_heading: 'Updates',
+      updates_server_heading: 'Server Version & Auto Update',
+      updates_status_idle: 'Not checked',
+      updates_status_checking: 'Checking...',
+      updates_status_latest: 'Up to date',
+      updates_status_available: 'Update available',
+      updates_status_error: 'Check failed',
+      updates_status_applying: 'Updating...',
+      updates_label_current: 'Current Server Version',
+      updates_label_latest: 'Latest Release Version',
+      updates_label_service: 'Service Mode',
+      updates_label_published: 'Published At',
+      updates_label_notes: 'Release Notes',
+      updates_btn_check: 'Check for Updates',
+      updates_btn_apply: 'Update Server Now',
+      updates_btn_reinstall: 'Reinstall Latest Release',
+      updates_btn_release_page: 'Open Release Page',
+      updates_service_manual: 'Manual run (not registered as OS service)',
+      updates_service_managed: 'OS service auto-restart supported',
+      updates_confirm_apply: 'Update the server to the latest release and restart?',
+      updates_confirm_manual_warning: 'This server is not registered as an OS service, so you may need to restart legion manually after replacement. Continue anyway?',
+      updates_waiting_restart: 'Downloading and replacing binaries. Reconnecting automatically once the server restarts...',
+      updates_done_reload: 'Server update complete. Reloading page...',
+      updates_restart_timeout: 'Update process launched. If running manually, please restart the legion server from your terminal.',
+      updates_not_writable: 'Executable directory is not writable for automatic web updates.',
+      menu_add_workspace: 'Add Workspace',
+      menu_manage_workspaces: 'Manage Workspaces',
+      menu_add_channel: 'Add Channel',
+      menu_add_agent: 'Add Agent',
+      menu_panel_settings: 'Panel Settings',
+      menu_collapse_pane: 'Collapse Panel',
+      menu_export_chat: 'Export Conversation',
+      menu_edit_target: 'Target Settings'
     }
   };
 
@@ -2902,6 +3181,29 @@ catch (ignoredError) {
   const aboutStatsText = document.getElementById('aboutStatsText');
   const copyAboutLegionUpdateBtn = document.getElementById('copyAboutLegionUpdateBtn');
   const copyAboutVexillumUpdateBtn = document.getElementById('copyAboutVexillumUpdateBtn');
+  const workspacesPaneMenuBtn = document.getElementById('workspacesPaneMenuBtn');
+  const channelsPaneMenuBtn = document.getElementById('channelsPaneMenuBtn');
+  const agentsPaneMenuBtn = document.getElementById('agentsPaneMenuBtn');
+  const feedPaneMenuBtn = document.getElementById('feedPaneMenuBtn');
+  const settingsUpdateDot = document.getElementById('settingsUpdateDot');
+  const pluginsDirText = document.getElementById('pluginsDirText');
+  const copyPluginsDirBtn = document.getElementById('copyPluginsDirBtn');
+  const refreshPluginsBtn = document.getElementById('refreshPluginsBtn');
+  const pluginsListContainer = document.getElementById('pluginsListContainer');
+  const updateCurrentVersionText = document.getElementById('updateCurrentVersionText');
+  const updateLatestVersionText = document.getElementById('updateLatestVersionText');
+  const updateStatusPill = document.getElementById('updateStatusPill');
+  const updateServiceKindText = document.getElementById('updateServiceKindText');
+  const updatePublishedText = document.getElementById('updatePublishedText');
+  const checkUpdateBtn = document.getElementById('checkUpdateBtn');
+  const applyUpdateBtn = document.getElementById('applyUpdateBtn');
+  const updateProgressBox = document.getElementById('updateProgressBox');
+  const updateProgressText = document.getElementById('updateProgressText');
+  const updateReleaseNotesWrap = document.getElementById('updateReleaseNotesWrap');
+  const updateReleaseNotesBox = document.getElementById('updateReleaseNotesBox');
+  const updateReleaseLink = document.getElementById('updateReleaseLink');
+  const copyUpdateLegionCmdBtn = document.getElementById('copyUpdateLegionCmdBtn');
+  const copyUpdateVexillumCmdBtn = document.getElementById('copyUpdateVexillumCmdBtn');
   const wakeWebhookUrlInput = document.getElementById('wakeWebhookUrlInput');
   const wakeWebhookTokenInput = document.getElementById('wakeWebhookTokenInput');
   const optionsTestResult = document.getElementById('optionsTestResult');
@@ -6451,6 +6753,7 @@ catch (ignoredError) {
       clearInterval(pollInterval);
     }
     pollInterval = setInterval(refreshAll, 8000);
+    checkServerUpdateStatus(false);
   }
 
   async function refreshAll() {
@@ -6647,6 +6950,8 @@ catch (ignoredError) {
       notifications: 'settingsPanelNotifications',
       security: 'settingsPanelSecurity',
       guide: 'settingsPanelGuide',
+      plugins: 'settingsPanelPlugins',
+      updates: 'settingsPanelUpdates',
       about: 'settingsPanelAbout'
     };
     for (const [key, panelId] of Object.entries(panelMap)) {
@@ -6660,6 +6965,454 @@ catch (ignoredError) {
     }
     if (tabName === 'appearance') {
       syncPaneVisibilityCheckboxes();
+    }
+    if (tabName === 'plugins') {
+      loadPluginsList();
+    }
+    if (tabName === 'updates') {
+      checkServerUpdateStatus(false);
+    }
+  }
+
+  let latestUpdateCheckInfo = null;
+  let updatePollingTimer = null;
+
+  async function openPanelDisplaySettings(sectionElementId) {
+    await openSettingsPage('appearance');
+    requestAnimationFrame(() => {
+      const targetSection = document.getElementById(sectionElementId);
+      if (!targetSection) {
+        return;
+      }
+      targetSection.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      targetSection.classList.remove('settings-section-highlight');
+      void targetSection.offsetWidth;
+      targetSection.classList.add('settings-section-highlight');
+    });
+  }
+
+  function openPaneHeaderMoreMenu(paneKey, anchorElement) {
+    if (!anchorElement) {
+      return;
+    }
+    const anchorRect = anchorElement.getBoundingClientRect();
+    const menuX = anchorRect.right;
+    const menuY = anchorRect.bottom + 6;
+    const menuItems = [];
+
+    if (paneKey === 'workspaces') {
+      menuItems.push({
+        icon: 'ico-plus',
+        label: t('menu_add_workspace'),
+        onClick: () => openWorkspaceDialog(null)
+      });
+      menuItems.push({
+        icon: 'ico-workspaces',
+        label: t('menu_manage_workspaces'),
+        onClick: () => openSettingsPage('workspaces')
+      });
+      menuItems.push({ separator: true });
+      menuItems.push({
+        icon: 'ico-settings',
+        label: t('menu_panel_settings'),
+        onClick: () => openPanelDisplaySettings('settingsSectionWorkspaces')
+      });
+      menuItems.push({
+        icon: 'ico-collapse-left',
+        label: t('menu_collapse_pane'),
+        onClick: () => setSidebarPaneCollapsed(workspacesPane, 'legion_workspaces_pane_collapsed', true, true)
+      });
+    }
+    else if (paneKey === 'channels') {
+      menuItems.push({
+        icon: 'ico-plus',
+        label: t('menu_add_channel'),
+        onClick: () => {
+          addChannelForm.classList.remove('hidden');
+          const channelNameInput = document.getElementById('newChannelName');
+          if (channelNameInput) {
+            channelNameInput.focus();
+          }
+        }
+      });
+      menuItems.push({ separator: true });
+      menuItems.push({
+        icon: 'ico-settings',
+        label: t('menu_panel_settings'),
+        onClick: () => openPanelDisplaySettings('settingsSectionChannels')
+      });
+      menuItems.push({
+        icon: 'ico-collapse-left',
+        label: t('menu_collapse_pane'),
+        onClick: () => setSidebarPaneCollapsed(channelsPane, 'legion_channels_pane_collapsed', true, true)
+      });
+    }
+    else if (paneKey === 'agents') {
+      menuItems.push({
+        icon: 'ico-plus',
+        label: t('menu_add_agent'),
+        onClick: () => {
+          addAgentForm.classList.remove('hidden');
+          const agentNameInput = document.getElementById('newAgentName');
+          if (agentNameInput) {
+            agentNameInput.focus();
+          }
+        }
+      });
+      menuItems.push({ separator: true });
+      menuItems.push({
+        icon: 'ico-settings',
+        label: t('menu_panel_settings'),
+        onClick: () => openPanelDisplaySettings('settingsSectionAgents')
+      });
+      menuItems.push({
+        icon: 'ico-collapse-left',
+        label: t('menu_collapse_pane'),
+        onClick: () => setSidebarPaneCollapsed(agentsPane, 'legion_agents_pane_collapsed', true, true)
+      });
+    }
+    else if (paneKey === 'feed') {
+      if ((activeScope === 'channel' && activeChannel) || (activeScope === 'dm' && activeDmAgent)) {
+        menuItems.push({
+          icon: 'ico-settings',
+          label: t('menu_edit_target'),
+          onClick: () => feedEditTargetBtn.click()
+        });
+      }
+      menuItems.push({
+        icon: 'ico-download',
+        label: t('export_json'),
+        onClick: () => exportCurrentView('json')
+      });
+      menuItems.push({
+        icon: 'ico-download',
+        label: t('export_txt'),
+        onClick: () => exportCurrentView('txt')
+      });
+      menuItems.push({ separator: true });
+      menuItems.push({
+        icon: 'ico-settings',
+        label: t('menu_panel_settings'),
+        onClick: () => openPanelDisplaySettings('settingsSectionChat')
+      });
+    }
+
+    if (menuItems.length > 0) {
+      openCardContextMenu(menuX, menuY, menuItems);
+    }
+  }
+
+  function renderPluginsList(pluginsPayload) {
+    if (pluginsDirText) {
+      pluginsDirText.textContent = (pluginsPayload && pluginsPayload.plugins_dir) ? pluginsPayload.plugins_dir : '-';
+    }
+    if (!pluginsListContainer) {
+      return;
+    }
+    const pluginEntries = (pluginsPayload && Array.isArray(pluginsPayload.plugins)) ? pluginsPayload.plugins : [];
+    pluginsListContainer.replaceChildren();
+    if (!pluginEntries.length) {
+      const emptyBox = document.createElement('div');
+      emptyBox.className = 'settings-card-desc';
+      emptyBox.textContent = t('plugins_empty_hint');
+      pluginsListContainer.appendChild(emptyBox);
+      return;
+    }
+    for (const pluginEntry of pluginEntries) {
+      const rowElement = document.createElement('div');
+      rowElement.className = 'plugin-row';
+
+      const metaColumn = document.createElement('div');
+      metaColumn.className = 'plugin-meta';
+
+      const titleRow = document.createElement('div');
+      titleRow.className = 'plugin-title-row';
+      const nameSpan = document.createElement('span');
+      nameSpan.className = 'plugin-name';
+      nameSpan.textContent = pluginEntry.name || pluginEntry.id;
+      titleRow.appendChild(nameSpan);
+      if (pluginEntry.version) {
+        const versionBadge = document.createElement('span');
+        versionBadge.className = 'pill';
+        versionBadge.textContent = 'v' + pluginEntry.version;
+        titleRow.appendChild(versionBadge);
+      }
+      if (!pluginEntry.has_manifest) {
+        const missingManifestBadge = document.createElement('span');
+        missingManifestBadge.className = 'pill warn';
+        missingManifestBadge.textContent = 'no plugin.json';
+        titleRow.appendChild(missingManifestBadge);
+      }
+      metaColumn.appendChild(titleRow);
+
+      if (pluginEntry.description) {
+        const descDiv = document.createElement('div');
+        descDiv.className = 'plugin-desc';
+        descDiv.textContent = pluginEntry.description;
+        metaColumn.appendChild(descDiv);
+      }
+      const subParts = [pluginEntry.dir_name];
+      if (pluginEntry.author) {
+        subParts.push(pluginEntry.author);
+      }
+      if (pluginEntry.entry) {
+        subParts.push(pluginEntry.entry);
+      }
+      const subDiv = document.createElement('div');
+      subDiv.className = 'plugin-sub';
+      subDiv.textContent = subParts.join(' · ');
+      metaColumn.appendChild(subDiv);
+
+      if (pluginEntry.error) {
+        const errorDiv = document.createElement('div');
+        errorDiv.className = 'plugin-error';
+        errorDiv.textContent = pluginEntry.error;
+        metaColumn.appendChild(errorDiv);
+      }
+      rowElement.appendChild(metaColumn);
+
+      const toggleLabel = document.createElement('label');
+      toggleLabel.className = 'checkbox-row';
+      const toggleCheckbox = document.createElement('input');
+      toggleCheckbox.type = 'checkbox';
+      toggleCheckbox.checked = pluginEntry.enabled !== false;
+      const toggleText = document.createElement('span');
+      toggleText.textContent = toggleCheckbox.checked ? t('plugins_enabled_label') : t('plugins_disabled_label');
+      toggleCheckbox.addEventListener('change', async () => {
+        const nextEnabled = toggleCheckbox.checked;
+        toggleCheckbox.disabled = true;
+        try {
+          const response = await fetch('/api/user/plugins/' + encodeURIComponent(pluginEntry.id), {
+            method: 'PUT',
+            headers: buildHeaders(),
+            body: JSON.stringify({ enabled: nextEnabled })
+          });
+          if (!response.ok) {
+            toggleCheckbox.checked = !nextEnabled;
+            showStatusError('HTTP ' + String(response.status));
+          }
+          else {
+            toggleText.textContent = nextEnabled ? t('plugins_enabled_label') : t('plugins_disabled_label');
+            showInfoToast(t('toast_saved'));
+          }
+        }
+        catch (ignoredError) {
+          toggleCheckbox.checked = !nextEnabled;
+        }
+        finally {
+          toggleCheckbox.disabled = false;
+        }
+      });
+      toggleLabel.appendChild(toggleCheckbox);
+      toggleLabel.appendChild(toggleText);
+      rowElement.appendChild(toggleLabel);
+
+      pluginsListContainer.appendChild(rowElement);
+    }
+  }
+
+  async function loadPluginsList() {
+    try {
+      const response = await fetch('/api/user/plugins', { headers: buildAuthOnlyHeaders() });
+      if (!response.ok) {
+        return;
+      }
+      const payload = await response.json();
+      renderPluginsList(payload);
+    }
+    catch (ignoredError) {
+    }
+  }
+
+  function renderUpdateCheckInfo(info) {
+    latestUpdateCheckInfo = info;
+    if (updateCurrentVersionText) {
+      updateCurrentVersionText.textContent = info && info.current_version ? ('v' + info.current_version) : ('v' + currentServerVersion);
+    }
+    if (updateLatestVersionText) {
+      updateLatestVersionText.textContent = info && info.latest_version ? ('v' + info.latest_version) : '-';
+    }
+    if (updateServiceKindText) {
+      if (info && info.service_managed) {
+        updateServiceKindText.textContent = t('updates_service_managed') + ' (' + info.service_kind + ')';
+      }
+      else {
+        updateServiceKindText.textContent = t('updates_service_manual');
+      }
+    }
+    if (updatePublishedText) {
+      updatePublishedText.textContent = (info && info.published_at) ? formatShortTime(info.published_at) + ' (' + info.published_at.slice(0, 10) + ')' : '-';
+    }
+    if (updateReleaseLink && info && info.release_url) {
+      updateReleaseLink.href = info.release_url;
+    }
+    if (updateReleaseNotesWrap && updateReleaseNotesBox) {
+      const notesText = info && info.release_notes ? info.release_notes : '';
+      updateReleaseNotesWrap.classList.toggle('hidden', !notesText);
+      updateReleaseNotesBox.textContent = notesText;
+    }
+    if (settingsUpdateDot) {
+      settingsUpdateDot.classList.toggle('hidden', !(info && info.update_available));
+    }
+    if (updateStatusPill) {
+      updateStatusPill.classList.remove('is-available', 'is-latest', 'is-error');
+      if (info && info.updating) {
+        updateStatusPill.classList.add('is-available');
+        updateStatusPill.textContent = t('updates_status_applying');
+      }
+      else if (info && info.check_error) {
+        updateStatusPill.classList.add('is-error');
+        updateStatusPill.textContent = t('updates_status_error') + ': ' + info.check_error;
+      }
+      else if (info && info.update_available) {
+        updateStatusPill.classList.add('is-available');
+        updateStatusPill.textContent = t('updates_status_available');
+      }
+      else if (info && info.latest_version) {
+        updateStatusPill.classList.add('is-latest');
+        updateStatusPill.textContent = t('updates_status_latest');
+      }
+      else {
+        updateStatusPill.textContent = t('updates_status_idle');
+      }
+    }
+    if (applyUpdateBtn) {
+      const canWrite = Boolean(info && info.can_auto_update);
+      applyUpdateBtn.disabled = !canWrite || Boolean(info && info.updating);
+      const labelSpan = applyUpdateBtn.querySelector('span');
+      if (labelSpan) {
+        labelSpan.textContent = (info && info.update_available) ? t('updates_btn_apply') : t('updates_btn_reinstall');
+      }
+      applyUpdateBtn.classList.toggle('secondary', !(info && info.update_available));
+      if (info && !canWrite) {
+        applyUpdateBtn.title = t('updates_not_writable');
+      }
+      else {
+        applyUpdateBtn.title = '';
+      }
+    }
+  }
+
+  async function checkServerUpdateStatus(showFeedbackToast) {
+    if (updateStatusPill) {
+      updateStatusPill.classList.remove('is-available', 'is-latest', 'is-error');
+      updateStatusPill.textContent = t('updates_status_checking');
+    }
+    if (checkUpdateBtn) {
+      checkUpdateBtn.disabled = true;
+    }
+    try {
+      const response = await fetch('/api/user/update/check', { headers: buildAuthOnlyHeaders() });
+      if (!response.ok) {
+        throw new Error('HTTP ' + String(response.status));
+      }
+      const info = await response.json();
+      renderUpdateCheckInfo(info);
+      if (showFeedbackToast) {
+        const toastMsg = info.update_available
+          ? (t('updates_status_available') + ' (v' + info.latest_version + ')')
+          : t('updates_status_latest');
+        showInfoToast(toastMsg);
+      }
+    }
+    catch (ignoredError) {
+      if (updateStatusPill) {
+        updateStatusPill.classList.add('is-error');
+        updateStatusPill.textContent = t('updates_status_error');
+      }
+    }
+    finally {
+      if (checkUpdateBtn) {
+        checkUpdateBtn.disabled = false;
+      }
+    }
+  }
+
+  function startServerUpdateReconnectPolling(previousVersion) {
+    if (updatePollingTimer) {
+      clearInterval(updatePollingTimer);
+      updatePollingTimer = null;
+    }
+    let attemptCount = 0;
+    let sawServerDown = false;
+    updatePollingTimer = setInterval(async () => {
+      attemptCount += 1;
+      try {
+        const response = await fetch('/api/auth/status', { cache: 'no-store' });
+        if (response.ok) {
+          const statusData = await response.json();
+          const newVersion = statusData && statusData.version ? String(statusData.version) : '';
+          if (sawServerDown || (newVersion && previousVersion && newVersion !== previousVersion)) {
+            clearInterval(updatePollingTimer);
+            updatePollingTimer = null;
+            if (updateProgressText) {
+              updateProgressText.textContent = t('updates_done_reload');
+            }
+            showInfoToast(t('updates_done_reload'));
+            setTimeout(() => {
+              window.location.reload();
+            }, 900);
+            return;
+          }
+        }
+        else {
+          sawServerDown = true;
+        }
+      }
+      catch (ignoredError) {
+        sawServerDown = true;
+      }
+      if (attemptCount >= 45) {
+        clearInterval(updatePollingTimer);
+        updatePollingTimer = null;
+        if (updateProgressText) {
+          updateProgressText.textContent = t('updates_restart_timeout');
+        }
+      }
+    }, 2000);
+  }
+
+  async function applyServerUpdateNow() {
+    const isManaged = Boolean(latestUpdateCheckInfo && latestUpdateCheckInfo.auto_restart_supported);
+    const confirmPrompt = isManaged ? t('updates_confirm_apply') : t('updates_confirm_manual_warning');
+    if (!window.confirm(confirmPrompt)) {
+      return;
+    }
+    if (applyUpdateBtn) {
+      applyUpdateBtn.disabled = true;
+    }
+    if (updateProgressBox && updateProgressText) {
+      updateProgressBox.classList.remove('hidden');
+      updateProgressText.textContent = t('updates_waiting_restart');
+    }
+    try {
+      const response = await fetch('/api/user/update/apply', {
+        method: 'POST',
+        headers: buildHeaders(),
+        body: JSON.stringify({})
+      });
+      const responseData = await response.json();
+      if (!response.ok) {
+        if (updateProgressBox) {
+          updateProgressBox.classList.add('hidden');
+        }
+        showStatusError(responseData.error || ('HTTP ' + String(response.status)));
+        if (applyUpdateBtn) {
+          applyUpdateBtn.disabled = false;
+        }
+        return;
+      }
+      const previousVersion = responseData.current_version || currentServerVersion;
+      startServerUpdateReconnectPolling(previousVersion);
+    }
+    catch (error) {
+      if (updateProgressBox) {
+        updateProgressBox.classList.add('hidden');
+      }
+      showStatusError(String(error));
+      if (applyUpdateBtn) {
+        applyUpdateBtn.disabled = false;
+      }
     }
   }
 
@@ -7023,7 +7776,7 @@ catch (ignoredError) {
     const validMode = (colorMode === 'light' || colorMode === 'dark') ? colorMode : 'system';
     const validTheme = normalizeColorTheme(colorTheme);
     const validStyle = styleTheme === 'sharp' ? 'sharp' : 'rounded';
-    const validCompact = compactMode === 'compact' ? 'compact' : 'normal';
+    const validCompact = (compactMode === 'compact' || compactMode === 'minimal') ? compactMode : 'normal';
     const validFont = fontFamily || 'sans';
     const parsedSize = Math.max(11, Math.min(20, Number(fontSizePx) || 16));
     const prefersLightScheme = window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches;
@@ -8401,6 +9154,60 @@ catch (ignoredError) {
     if (copyAboutVexillumUpdateBtn) {
       copyAboutVexillumUpdateBtn.addEventListener('click', () => {
         copyText('vexillum --update', copyAboutVexillumUpdateBtn);
+      });
+    }
+    if (workspacesPaneMenuBtn) {
+      workspacesPaneMenuBtn.addEventListener('click', (event) => {
+        event.stopPropagation();
+        openPaneHeaderMoreMenu('workspaces', workspacesPaneMenuBtn);
+      });
+    }
+    if (channelsPaneMenuBtn) {
+      channelsPaneMenuBtn.addEventListener('click', (event) => {
+        event.stopPropagation();
+        openPaneHeaderMoreMenu('channels', channelsPaneMenuBtn);
+      });
+    }
+    if (agentsPaneMenuBtn) {
+      agentsPaneMenuBtn.addEventListener('click', (event) => {
+        event.stopPropagation();
+        openPaneHeaderMoreMenu('agents', agentsPaneMenuBtn);
+      });
+    }
+    if (feedPaneMenuBtn) {
+      feedPaneMenuBtn.addEventListener('click', (event) => {
+        event.stopPropagation();
+        openPaneHeaderMoreMenu('feed', feedPaneMenuBtn);
+      });
+    }
+    if (copyPluginsDirBtn && pluginsDirText) {
+      copyPluginsDirBtn.addEventListener('click', () => {
+        copyText(pluginsDirText.textContent || '', copyPluginsDirBtn);
+      });
+    }
+    if (refreshPluginsBtn) {
+      refreshPluginsBtn.addEventListener('click', () => {
+        loadPluginsList();
+      });
+    }
+    if (checkUpdateBtn) {
+      checkUpdateBtn.addEventListener('click', () => {
+        checkServerUpdateStatus(true);
+      });
+    }
+    if (applyUpdateBtn) {
+      applyUpdateBtn.addEventListener('click', () => {
+        applyServerUpdateNow();
+      });
+    }
+    if (copyUpdateLegionCmdBtn) {
+      copyUpdateLegionCmdBtn.addEventListener('click', () => {
+        copyText('legion --update', copyUpdateLegionCmdBtn);
+      });
+    }
+    if (copyUpdateVexillumCmdBtn) {
+      copyUpdateVexillumCmdBtn.addEventListener('click', () => {
+        copyText('vexillum --update', copyUpdateVexillumCmdBtn);
       });
     }
     document.querySelectorAll('[data-agent-field]').forEach((checkboxElement) => {
