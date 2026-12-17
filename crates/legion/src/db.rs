@@ -1,5 +1,5 @@
 use crate::segment::{SegmentStore, StoredMessage, DEFAULT_SEGMENT_MAX_BYTES};
-use aes_gcm::aead::{Aead, AeadCore, KeyInit, OsRng};
+use aes_gcm::aead::{Aead, AeadCore, KeyInit, OsRng, Payload};
 use aes_gcm::{Aes256Gcm, Key, Nonce};
 use chrono::{DateTime, Local, NaiveDate, NaiveDateTime, TimeZone, Utc};
 use rusqlite::ffi;
@@ -9,16 +9,23 @@ use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::fs;
+use std::io::{Cursor, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::ptr::NonNull;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use uuid::Uuid;
 
 const DB_MAGIC: &[u8; 6] = b"LGNDB1";
 const FILE_MAGIC: &[u8; 6] = b"LGNAT1";
+const FILE_CHUNKED_MAGIC: &[u8; 6] = b"LGNAT2";
 const NONCE_LEN: usize = 12;
 pub const MAX_FILE_BYTES: usize = 25 * 1024 * 1024;
+pub const MAX_UPLOAD_CHUNK_BYTES: usize = 16 * 1024 * 1024;
+pub const DEFAULT_UPLOAD_CHUNK_BYTES: usize = 8 * 1024 * 1024;
+pub const DEFAULT_MAX_CHUNKED_FILE_BYTES: u64 = 1024 * 1024 * 1024;
 pub const MAX_AVATAR_BYTES: usize = 5 * 1024 * 1024;
+const CHUNK_SESSION_TTL_SECS: i64 = 2 * 60 * 60;
 pub const CURRENT_SCHEMA_VERSION: &str = env!("CARGO_PKG_VERSION");
 pub const SYSTEM_SENDER: &str = "system";
 pub const DEFAULT_UNREAD_LIMIT: usize = 50;
@@ -374,6 +381,86 @@ pub struct WakeConfig {
     pub webhook_token: String,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ChunkedUploadInitInfo {
+    pub upload_id: String,
+    pub chunk_size: usize,
+    pub max_file_bytes: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ChunkedUploadPartInfo {
+    pub upload_id: String,
+    pub chunk_index: u32,
+    pub received_bytes: u64,
+}
+
+enum ChunkUploadSink {
+    Disk {
+        part_path: PathBuf,
+        final_path: PathBuf,
+        file: fs::File,
+        key: [u8; 32],
+    },
+    Memory {
+        buffer: Vec<u8>,
+        key: [u8; 32],
+    },
+}
+
+struct ChunkedUploadSession {
+    upload_id: String,
+    file_id: String,
+    workspace_id: String,
+    uploader: String,
+    channel: String,
+    filename: String,
+    mime_type: String,
+    expected_size: Option<u64>,
+    next_chunk_index: u32,
+    received_bytes: u64,
+    created_epoch_secs: i64,
+    sink: ChunkUploadSink,
+}
+
+pub enum FilePayloadReader {
+    Buffered(Option<Vec<u8>>),
+    EncryptedChunks {
+        reader: Box<dyn Read + Send>,
+        key: [u8; 32],
+        next_chunk_index: u32,
+        finished: bool,
+    },
+}
+
+impl FilePayloadReader {
+    pub fn read_next_chunk(&mut self) -> StoreResult<Option<Vec<u8>>> {
+        match self {
+            FilePayloadReader::Buffered(slot) => Ok(slot.take()),
+            FilePayloadReader::EncryptedChunks {
+                reader,
+                key,
+                next_chunk_index,
+                finished,
+            } => {
+                if *finished {
+                    return Ok(None);
+                }
+                let Some(plaintext) =
+                    decrypt_next_chunk_from_reader(reader, key, *next_chunk_index)?
+                else {
+                    *finished = true;
+                    return Ok(None);
+                };
+                *next_chunk_index = next_chunk_index
+                    .checked_add(1)
+                    .ok_or_else(|| StoreError::Crypto("chunk index overflow".to_string()))?;
+                Ok(Some(plaintext))
+            }
+        }
+    }
+}
+
 #[derive(Clone)]
 struct PersistenceConfig {
     db_path: PathBuf,
@@ -389,6 +476,8 @@ pub struct Store {
     persistence: Option<PersistenceConfig>,
     memory_files: Arc<Mutex<HashMap<String, Vec<u8>>>>,
     memory_avatars: Arc<Mutex<HashMap<String, (String, Vec<u8>)>>>,
+    upload_sessions: Arc<Mutex<HashMap<String, Arc<Mutex<ChunkedUploadSession>>>>>,
+    max_chunked_file_bytes: Arc<AtomicU64>,
 }
 
 impl Store {
@@ -403,6 +492,8 @@ impl Store {
             persistence: None,
             memory_files: Arc::new(Mutex::new(HashMap::new())),
             memory_avatars: Arc::new(Mutex::new(HashMap::new())),
+            upload_sessions: Arc::new(Mutex::new(HashMap::new())),
+            max_chunked_file_bytes: Arc::new(AtomicU64::new(DEFAULT_MAX_CHUNKED_FILE_BYTES)),
         })
     }
 
@@ -479,6 +570,17 @@ impl Store {
 
         // Open channel segment logs only after the index DB key and schema version are verified.
         let segments = SegmentStore::open_disk(channels_dir, key, max_segment_bytes)?;
+        let uploads_dir = persistence.files_dir.join("uploads");
+        if uploads_dir.exists() {
+            if let Ok(entries) = fs::read_dir(&uploads_dir) {
+                for entry in entries.flatten() {
+                    let entry_path = entry.path();
+                    if entry_path.extension().and_then(|value| value.to_str()) == Some("part") {
+                        let _ = fs::remove_file(entry_path);
+                    }
+                }
+            }
+        }
 
         Ok(Self {
             connection: Arc::new(Mutex::new(connection)),
@@ -486,7 +588,18 @@ impl Store {
             persistence: Some(persistence),
             memory_files: Arc::new(Mutex::new(HashMap::new())),
             memory_avatars: Arc::new(Mutex::new(HashMap::new())),
+            upload_sessions: Arc::new(Mutex::new(HashMap::new())),
+            max_chunked_file_bytes: Arc::new(AtomicU64::new(DEFAULT_MAX_CHUNKED_FILE_BYTES)),
         })
+    }
+
+    pub fn set_max_chunked_file_bytes(&self, max_bytes: u64) {
+        let clamped = max_bytes.max(MAX_FILE_BYTES as u64);
+        self.max_chunked_file_bytes.store(clamped, Ordering::Relaxed);
+    }
+
+    pub fn max_chunked_file_bytes(&self) -> u64 {
+        self.max_chunked_file_bytes.load(Ordering::Relaxed)
     }
 
     fn verify_existing_schema(connection: &Connection, data_path: &Path) -> StoreResult<bool> {
@@ -5268,12 +5381,409 @@ impl Store {
         }
         else {
             let memory_map = self.memory_files.lock().unwrap();
-            memory_map
+            let raw_bytes = memory_map
                 .get(&info.id)
-                .cloned()
-                .ok_or_else(|| StoreError::NotFound("file payload missing".to_string()))?
+                .ok_or_else(|| StoreError::NotFound("file payload missing".to_string()))?;
+            if raw_bytes.starts_with(FILE_CHUNKED_MAGIC) {
+                let mut cursor = Cursor::new(raw_bytes.clone());
+                let mut magic_buf = [0u8; 6];
+                cursor.read_exact(&mut magic_buf)?;
+                let memory_key = derive_memory_file_key();
+                decrypt_chunked_file_reader(&mut cursor, &memory_key)?
+            }
+            else {
+                raw_bytes.clone()
+            }
         };
         Ok((info, bytes))
+    }
+
+    pub fn open_file_stream(&self, file_id: &str) -> StoreResult<(FileInfo, FilePayloadReader)> {
+        let connection = self.connection.lock().unwrap();
+        let info = match connection.query_row(
+            "SELECT id, message_id, channel, uploader, name, mime_type, size_bytes, created_at
+             FROM files WHERE id = ?1",
+            params![file_id.trim()],
+            map_file_row,
+        ) {
+            Ok(record) => record,
+            Err(rusqlite::Error::QueryReturnedNoRows) => {
+                return Err(StoreError::NotFound("file not found".to_string()));
+            }
+            Err(error) => {
+                return Err(StoreError::Sqlite(error));
+            }
+        };
+        drop(connection);
+
+        if let Some(persistence) = &self.persistence {
+            let reader = open_encrypted_file_reader(&persistence.files_dir, &persistence.key, &info.id)?;
+            return Ok((info, reader));
+        }
+
+        let memory_map = self.memory_files.lock().unwrap();
+        let raw_bytes = memory_map
+            .get(&info.id)
+            .ok_or_else(|| StoreError::NotFound("file payload missing".to_string()))?;
+        if raw_bytes.starts_with(FILE_CHUNKED_MAGIC) {
+            let mut cursor = Cursor::new(raw_bytes.clone());
+            let mut magic_buf = [0u8; 6];
+            cursor.read_exact(&mut magic_buf)?;
+            let memory_key = derive_memory_file_key();
+            return Ok((
+                info,
+                FilePayloadReader::EncryptedChunks {
+                    reader: Box::new(cursor),
+                    key: memory_key,
+                    next_chunk_index: 0,
+                    finished: false,
+                },
+            ));
+        }
+        Ok((info, FilePayloadReader::Buffered(Some(raw_bytes.clone()))))
+    }
+
+    fn cleanup_stale_upload_sessions(&self) {
+        let now_secs = Utc::now().timestamp();
+        let stale_sessions: Vec<Arc<Mutex<ChunkedUploadSession>>> = {
+            let mut sessions = self.upload_sessions.lock().unwrap();
+            let mut stale_keys = Vec::new();
+            let mut removed = Vec::new();
+            for (upload_id, session_arc) in sessions.iter() {
+                if let Ok(session) = session_arc.try_lock() {
+                    if now_secs - session.created_epoch_secs > CHUNK_SESSION_TTL_SECS {
+                        stale_keys.push(upload_id.clone());
+                    }
+                }
+            }
+            for stale_key in stale_keys {
+                if let Some(session_arc) = sessions.remove(&stale_key) {
+                    removed.push(session_arc);
+                }
+            }
+            removed
+        };
+        for session_arc in stale_sessions {
+            if let Ok(session) = session_arc.lock() {
+                if let ChunkUploadSink::Disk { ref part_path, .. } = session.sink {
+                    let _ = fs::remove_file(part_path);
+                }
+            }
+        }
+    }
+
+    pub fn begin_chunked_upload_in_workspace(
+        &self,
+        raw_workspace_id: &str,
+        uploader: &str,
+        raw_channel: &str,
+        raw_filename: &str,
+        header_mime: Option<&str>,
+        expected_size: Option<u64>,
+    ) -> StoreResult<ChunkedUploadInitInfo> {
+        self.cleanup_stale_upload_sessions();
+        let max_file_bytes = self.max_chunked_file_bytes();
+        if let Some(declared_size) = expected_size {
+            if declared_size == 0 {
+                return Err(StoreError::Validation("file cannot be empty".to_string()));
+            }
+            if declared_size > max_file_bytes {
+                return Err(StoreError::Validation(format!(
+                    "file exceeds maximum size limit ({} bytes)",
+                    max_file_bytes
+                )));
+            }
+        }
+
+        let trimmed_raw_channel = raw_channel.trim();
+        if trimmed_raw_channel.is_empty() {
+            return Err(StoreError::Validation(
+                "file channel cannot be empty".to_string(),
+            ));
+        }
+        let filename = sanitize_filename(raw_filename);
+        let mime_type = detect_mime_type(&filename, header_mime);
+
+        let connection = self.connection.lock().unwrap();
+        let workspace_id = self.resolve_workspace_id_locked(&connection, Some(raw_workspace_id))?;
+        let trimmed_channel = if let Some(resolved) =
+            self.resolve_channel_name_in_workspace_locked(&connection, &workspace_id, trimmed_raw_channel)?
+        {
+            resolved
+        }
+        else {
+            let fallback = normalize_channel_or_target(trimmed_raw_channel);
+            if fallback.is_empty() {
+                return Err(StoreError::Validation(
+                    "file channel cannot be empty".to_string(),
+                ));
+            }
+            fallback
+        };
+        drop(connection);
+
+        let upload_id = generate_file_id();
+        let file_id = generate_file_id();
+        let sink = if let Some(persistence) = &self.persistence {
+            let uploads_dir = persistence.files_dir.join("uploads");
+            fs::create_dir_all(&persistence.files_dir)?;
+            fs::create_dir_all(&uploads_dir)?;
+            let part_path = uploads_dir.join(format!("{}.part", upload_id));
+            let final_path = persistence.files_dir.join(&file_id);
+            let mut part_file = fs::File::create(&part_path)?;
+            part_file.write_all(FILE_CHUNKED_MAGIC)?;
+            ChunkUploadSink::Disk {
+                part_path,
+                final_path,
+                file: part_file,
+                key: persistence.key,
+            }
+        }
+        else {
+            let mut buffer = Vec::from(FILE_CHUNKED_MAGIC.as_slice());
+            buffer.reserve(1024);
+            ChunkUploadSink::Memory {
+                buffer,
+                key: derive_memory_file_key(),
+            }
+        };
+
+        let session = ChunkedUploadSession {
+            upload_id: upload_id.clone(),
+            file_id,
+            workspace_id,
+            uploader: uploader.trim().to_string(),
+            channel: trimmed_channel,
+            filename,
+            mime_type,
+            expected_size,
+            next_chunk_index: 0,
+            received_bytes: 0,
+            created_epoch_secs: Utc::now().timestamp(),
+            sink,
+        };
+        {
+            let mut sessions = self.upload_sessions.lock().unwrap();
+            sessions.insert(upload_id.clone(), Arc::new(Mutex::new(session)));
+        }
+
+        Ok(ChunkedUploadInitInfo {
+            upload_id,
+            chunk_size: DEFAULT_UPLOAD_CHUNK_BYTES,
+            max_file_bytes,
+        })
+    }
+
+    pub fn append_chunked_upload_part(
+        &self,
+        upload_id: &str,
+        workspace_id: &str,
+        uploader: &str,
+        chunk_index: u32,
+        chunk_data: &[u8],
+    ) -> StoreResult<ChunkedUploadPartInfo> {
+        if chunk_data.is_empty() {
+            return Err(StoreError::Validation("upload chunk cannot be empty".to_string()));
+        }
+        if chunk_data.len() > MAX_UPLOAD_CHUNK_BYTES {
+            return Err(StoreError::Validation(
+                "upload chunk exceeds maximum chunk size".to_string(),
+            ));
+        }
+
+        let session_arc = {
+            let sessions = self.upload_sessions.lock().unwrap();
+            sessions
+                .get(upload_id.trim())
+                .cloned()
+                .ok_or_else(|| StoreError::NotFound("upload session not found".to_string()))?
+        };
+
+        let max_file_bytes = self.max_chunked_file_bytes();
+        let mut session = session_arc.lock().unwrap();
+        if session.workspace_id != workspace_id || session.uploader != uploader.trim() {
+            return Err(StoreError::Forbidden(
+                "upload session belongs to another owner".to_string(),
+            ));
+        }
+        if chunk_index != session.next_chunk_index {
+            return Err(StoreError::Validation(format!(
+                "unexpected chunk index {} (expected {})",
+                chunk_index, session.next_chunk_index
+            )));
+        }
+        let next_total = session
+            .received_bytes
+            .checked_add(chunk_data.len() as u64)
+            .ok_or_else(|| StoreError::Validation("file size overflow".to_string()))?;
+        if next_total > max_file_bytes {
+            return Err(StoreError::Validation(format!(
+                "file exceeds maximum size limit ({} bytes)",
+                max_file_bytes
+            )));
+        }
+        if let Some(expected_total) = session.expected_size {
+            if next_total > expected_total {
+                return Err(StoreError::Validation(
+                    "uploaded bytes exceed declared total size".to_string(),
+                ));
+            }
+        }
+
+        let frame_bytes = match &session.sink {
+            ChunkUploadSink::Disk { key, .. } | ChunkUploadSink::Memory { key, .. } => {
+                encrypt_chunk_frame(key, chunk_index, chunk_data)?
+            }
+        };
+        match &mut session.sink {
+            ChunkUploadSink::Disk { file, .. } => {
+                file.write_all(&frame_bytes)?;
+            }
+            ChunkUploadSink::Memory { buffer, .. } => {
+                buffer.extend_from_slice(&frame_bytes);
+            }
+        }
+        session.next_chunk_index = session
+            .next_chunk_index
+            .checked_add(1)
+            .ok_or_else(|| StoreError::Validation("too many chunks".to_string()))?;
+        session.received_bytes = next_total;
+
+        Ok(ChunkedUploadPartInfo {
+            upload_id: session.upload_id.clone(),
+            chunk_index,
+            received_bytes: session.received_bytes,
+        })
+    }
+
+    pub fn finish_chunked_upload(
+        &self,
+        upload_id: &str,
+        workspace_id: &str,
+        uploader: &str,
+    ) -> StoreResult<FileInfo> {
+        let trimmed_upload_id = upload_id.trim();
+        let session_arc = {
+            let sessions = self.upload_sessions.lock().unwrap();
+            sessions
+                .get(trimmed_upload_id)
+                .cloned()
+                .ok_or_else(|| StoreError::NotFound("upload session not found".to_string()))?
+        };
+
+        {
+            let session = session_arc.lock().unwrap();
+            if session.workspace_id != workspace_id || session.uploader != uploader.trim() {
+                return Err(StoreError::Forbidden(
+                    "upload session belongs to another owner".to_string(),
+                ));
+            }
+            if session.received_bytes == 0 {
+                return Err(StoreError::Validation("file cannot be empty".to_string()));
+            }
+            if let Some(expected_total) = session.expected_size {
+                if session.received_bytes != expected_total {
+                    return Err(StoreError::Validation(format!(
+                        "incomplete upload: received {} of {} bytes",
+                        session.received_bytes, expected_total
+                    )));
+                }
+            }
+        }
+
+        {
+            let mut sessions = self.upload_sessions.lock().unwrap();
+            sessions.remove(trimmed_upload_id);
+        }
+
+        let session_mutex = Arc::try_unwrap(session_arc).map_err(|_| {
+            StoreError::Validation("upload session is still active".to_string())
+        })?;
+        let mut session = session_mutex.into_inner().unwrap();
+
+        let end_marker = 0u32.to_be_bytes();
+        match &mut session.sink {
+            ChunkUploadSink::Disk {
+                part_path,
+                final_path,
+                file,
+                ..
+            } => {
+                file.write_all(&end_marker)?;
+                file.sync_all()?;
+                fs::rename(part_path, final_path)?;
+            }
+            ChunkUploadSink::Memory { buffer, .. } => {
+                buffer.extend_from_slice(&end_marker);
+                let finished_bytes = std::mem::take(buffer);
+                let mut memory_map = self.memory_files.lock().unwrap();
+                memory_map.insert(session.file_id.clone(), finished_bytes);
+            }
+        }
+
+        let now = Utc::now().to_rfc3339();
+        let size_bytes = session.received_bytes as i64;
+        let connection = self.connection.lock().unwrap();
+        connection.execute(
+            "INSERT INTO files (id, workspace_id, name, mime_type, size_bytes, uploader, channel, message_id, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, NULL, ?8)",
+            params![
+                session.file_id,
+                session.workspace_id,
+                session.filename,
+                session.mime_type,
+                size_bytes,
+                session.uploader,
+                session.channel,
+                now
+            ],
+        )?;
+        self.persist_locked(&connection)?;
+
+        Ok(FileInfo {
+            id: session.file_id,
+            message_id: None,
+            channel: session.channel,
+            uploader: session.uploader,
+            name: session.filename,
+            mime_type: session.mime_type,
+            size_bytes,
+            created_at: now,
+        })
+    }
+
+    pub fn abort_chunked_upload(
+        &self,
+        upload_id: &str,
+        workspace_id: &str,
+        uploader: &str,
+    ) -> StoreResult<()> {
+        let trimmed_upload_id = upload_id.trim();
+        let session_arc = {
+            let sessions = self.upload_sessions.lock().unwrap();
+            sessions
+                .get(trimmed_upload_id)
+                .cloned()
+                .ok_or_else(|| StoreError::NotFound("upload session not found".to_string()))?
+        };
+        {
+            let session = session_arc.lock().unwrap();
+            if session.workspace_id != workspace_id || session.uploader != uploader.trim() {
+                return Err(StoreError::Forbidden(
+                    "upload session belongs to another owner".to_string(),
+                ));
+            }
+        }
+        {
+            let mut sessions = self.upload_sessions.lock().unwrap();
+            sessions.remove(trimmed_upload_id);
+        }
+        if let Ok(session) = session_arc.lock() {
+            if let ChunkUploadSink::Disk { ref part_path, .. } = session.sink {
+                let _ = fs::remove_file(part_path);
+            }
+        }
+        Ok(())
     }
 
     pub fn delete_file(&self, file_id: &str) -> StoreResult<()> {
@@ -5848,6 +6358,143 @@ fn map_file_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<FileInfo> {
     })
 }
 
+fn derive_memory_file_key() -> [u8; 32] {
+    [0x4Cu8; 32]
+}
+
+fn encrypt_chunk_frame(key: &[u8; 32], chunk_index: u32, plaintext: &[u8]) -> StoreResult<Vec<u8>> {
+    let cipher = Aes256Gcm::new(Key::<Aes256Gcm>::from_slice(key));
+    let nonce = Aes256Gcm::generate_nonce(&mut OsRng);
+    let aad = chunk_index.to_be_bytes();
+    let ciphertext = cipher
+        .encrypt(
+            &nonce,
+            Payload {
+                msg: plaintext,
+                aad: &aad,
+            },
+        )
+        .map_err(|_| StoreError::Crypto("failed to encrypt file chunk".to_string()))?;
+    let cipher_len = u32::try_from(ciphertext.len())
+        .map_err(|_| StoreError::Crypto("encrypted chunk exceeds u32 length".to_string()))?;
+    let mut frame = Vec::with_capacity(4 + NONCE_LEN + ciphertext.len());
+    frame.extend_from_slice(&cipher_len.to_be_bytes());
+    frame.extend_from_slice(nonce.as_slice());
+    frame.extend_from_slice(&ciphertext);
+    Ok(frame)
+}
+
+fn decrypt_next_chunk_from_reader<R: Read>(
+    reader: &mut R,
+    key: &[u8; 32],
+    chunk_index: u32,
+) -> StoreResult<Option<Vec<u8>>> {
+    let mut len_buf = [0u8; 4];
+    reader.read_exact(&mut len_buf).map_err(|error| {
+        if error.kind() == std::io::ErrorKind::UnexpectedEof {
+            StoreError::Crypto("truncated chunked encrypted file".to_string())
+        }
+        else {
+            StoreError::Io(error)
+        }
+    })?;
+    let cipher_len = u32::from_be_bytes(len_buf) as usize;
+    if cipher_len == 0 {
+        return Ok(None);
+    }
+    if cipher_len > MAX_UPLOAD_CHUNK_BYTES + 1024 {
+        return Err(StoreError::Crypto(
+            "chunked file frame exceeds safe limit".to_string(),
+        ));
+    }
+    let mut nonce_buf = [0u8; NONCE_LEN];
+    reader.read_exact(&mut nonce_buf).map_err(|error| {
+        if error.kind() == std::io::ErrorKind::UnexpectedEof {
+            StoreError::Crypto("truncated chunk nonce".to_string())
+        }
+        else {
+            StoreError::Io(error)
+        }
+    })?;
+    let mut ciphertext = vec![0u8; cipher_len];
+    reader.read_exact(&mut ciphertext).map_err(|error| {
+        if error.kind() == std::io::ErrorKind::UnexpectedEof {
+            StoreError::Crypto("truncated chunk payload".to_string())
+        }
+        else {
+            StoreError::Io(error)
+        }
+    })?;
+    let cipher = Aes256Gcm::new(Key::<Aes256Gcm>::from_slice(key));
+    let nonce = Nonce::from_slice(&nonce_buf);
+    let aad = chunk_index.to_be_bytes();
+    let plaintext = cipher
+        .decrypt(
+            nonce,
+            Payload {
+                msg: &ciphertext,
+                aad: &aad,
+            },
+        )
+        .map_err(|_| {
+            StoreError::Crypto("failed to decrypt file chunk (wrong key or tampered file)".to_string())
+        })?;
+    Ok(Some(plaintext))
+}
+
+fn decrypt_chunked_file_reader<R: Read>(reader: &mut R, key: &[u8; 32]) -> StoreResult<Vec<u8>> {
+    let mut output = Vec::new();
+    let mut chunk_index: u32 = 0;
+    while let Some(chunk) = decrypt_next_chunk_from_reader(reader, key, chunk_index)? {
+        output.extend_from_slice(&chunk);
+        chunk_index = chunk_index
+            .checked_add(1)
+            .ok_or_else(|| StoreError::Crypto("chunk index overflow".to_string()))?;
+    }
+    Ok(output)
+}
+
+fn open_encrypted_file_reader(
+    files_dir: &Path,
+    key: &[u8; 32],
+    file_id: &str,
+) -> StoreResult<FilePayloadReader> {
+    let target_path = files_dir.join(file_id);
+    if !target_path.exists() {
+        return Err(StoreError::NotFound(
+            "encrypted file not found".to_string(),
+        ));
+    }
+    let mut file = fs::File::open(&target_path)?;
+    let mut magic_buf = [0u8; 6];
+    file.read_exact(&mut magic_buf).map_err(|error| {
+        if error.kind() == std::io::ErrorKind::UnexpectedEof {
+            StoreError::Crypto("encrypted file is too small or corrupted".to_string())
+        }
+        else {
+            StoreError::Io(error)
+        }
+    })?;
+    if &magic_buf == FILE_CHUNKED_MAGIC {
+        return Ok(FilePayloadReader::EncryptedChunks {
+            reader: Box::new(file),
+            key: *key,
+            next_chunk_index: 0,
+            finished: false,
+        });
+    }
+    if &magic_buf == FILE_MAGIC {
+        file.seek(SeekFrom::Start(0))?;
+        let mut encrypted_bytes = Vec::new();
+        file.read_to_end(&mut encrypted_bytes)?;
+        let plaintext = decrypt_bytes_with_magic(key, FILE_MAGIC, &encrypted_bytes)?;
+        return Ok(FilePayloadReader::Buffered(Some(plaintext)));
+    }
+    Err(StoreError::Crypto(
+        "unrecognized encrypted file header".to_string(),
+    ))
+}
+
 fn save_encrypted_file(
     files_dir: &Path,
     key: &[u8; 32],
@@ -5874,8 +6521,22 @@ fn load_encrypted_file(
             "encrypted file not found".to_string(),
         ));
     }
-    let encrypted_bytes = fs::read(&target_path)?;
-    decrypt_bytes_with_magic(key, FILE_MAGIC, &encrypted_bytes)
+    let mut file = fs::File::open(&target_path)?;
+    let mut magic_buf = [0u8; 6];
+    file.read_exact(&mut magic_buf).map_err(|error| {
+        if error.kind() == std::io::ErrorKind::UnexpectedEof {
+            StoreError::Crypto("encrypted file is too small or corrupted".to_string())
+        }
+        else {
+            StoreError::Io(error)
+        }
+    })?;
+    if &magic_buf == FILE_CHUNKED_MAGIC {
+        return decrypt_chunked_file_reader(&mut file, key);
+    }
+    let mut rest_bytes = Vec::from(magic_buf.as_slice());
+    file.read_to_end(&mut rest_bytes)?;
+    decrypt_bytes_with_magic(key, FILE_MAGIC, &rest_bytes)
 }
 
 fn encrypt_bytes_with_magic(key: &[u8; 32], magic: &[u8; 6], plaintext: &[u8]) -> StoreResult<Vec<u8>> {
@@ -8114,6 +8775,100 @@ pub(crate) mod tests {
             .unwrap();
         assert_eq!(all_tail.len(), 5);
         assert_eq!(all_tail.last().unwrap().payload, "@human ping in inbox");
+
+        drop(store);
+        let _ = fs::remove_dir_all(&data_dir);
+    }
+
+    #[test]
+    fn test_chunked_encrypted_file_roundtrip_stream_and_legacy_compat() {
+        let data_dir = std::env::temp_dir().join(format!("legion_chunked_{}", Uuid::new_v4()));
+        let store = Store::open_encrypted(data_dir.to_str().unwrap(), None).unwrap();
+        let default_ws = store.default_workspace_id().unwrap();
+        store.create_agent("builder", "Dev").unwrap();
+
+        let legacy = store
+            .create_file_in_workspace(
+                &default_ws,
+                "builder",
+                "#general",
+                "small.txt",
+                Some("text/plain"),
+                b"legacy-hello",
+            )
+            .unwrap();
+        let (_, legacy_bytes) = store.get_file_with_bytes(&legacy.id).unwrap();
+        assert_eq!(legacy_bytes, b"legacy-hello");
+
+        let chunk_one = vec![0x41u8; 4096];
+        let chunk_two = vec![0x5Au8; 1500];
+        let expected_size = (chunk_one.len() + chunk_two.len()) as u64;
+        let init = store
+            .begin_chunked_upload_in_workspace(
+                &default_ws,
+                "builder",
+                "#general",
+                "game-build.zip",
+                Some("application/zip"),
+                Some(expected_size),
+            )
+            .unwrap();
+
+        let out_of_order =
+            store.append_chunked_upload_part(&init.upload_id, &default_ws, "builder", 1, &chunk_one);
+        assert!(out_of_order.is_err());
+
+        let part0 = store
+            .append_chunked_upload_part(&init.upload_id, &default_ws, "builder", 0, &chunk_one)
+            .unwrap();
+        assert_eq!(part0.received_bytes, chunk_one.len() as u64);
+
+        let part1 = store
+            .append_chunked_upload_part(&init.upload_id, &default_ws, "builder", 1, &chunk_two)
+            .unwrap();
+        assert_eq!(part1.received_bytes, expected_size);
+
+        let saved_info = store
+            .finish_chunked_upload(&init.upload_id, &default_ws, "builder")
+            .unwrap();
+        assert_eq!(saved_info.size_bytes, expected_size as i64);
+        assert_eq!(saved_info.name, "game-build.zip");
+
+        let mut expected_combined = Vec::new();
+        expected_combined.extend_from_slice(&chunk_one);
+        expected_combined.extend_from_slice(&chunk_two);
+
+        let (_, full_bytes) = store.get_file_with_bytes(&saved_info.id).unwrap();
+        assert_eq!(full_bytes, expected_combined);
+
+        let (_, mut reader) = store.open_file_stream(&saved_info.id).unwrap();
+        let mut streamed_bytes = Vec::new();
+        while let Some(part) = reader.read_next_chunk().unwrap() {
+            streamed_bytes.extend_from_slice(&part);
+        }
+        assert_eq!(streamed_bytes, expected_combined);
+
+        let aborted = store
+            .begin_chunked_upload_in_workspace(
+                &default_ws,
+                "builder",
+                "#general",
+                "aborted.zip",
+                None,
+                None,
+            )
+            .unwrap();
+        store
+            .append_chunked_upload_part(&aborted.upload_id, &default_ws, "builder", 0, b"partial")
+            .unwrap();
+        store
+            .abort_chunked_upload(&aborted.upload_id, &default_ws, "builder")
+            .unwrap();
+        assert!(!data_dir
+            .join("files")
+            .join("uploads")
+            .join(format!("{}.part", aborted.upload_id))
+            .exists());
 
         drop(store);
         let _ = fs::remove_dir_all(&data_dir);

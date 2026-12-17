@@ -1,4 +1,4 @@
-use crate::cli::{ClientConfig, HistoryRequest, PublishOptions};
+use crate::cli::{ClientConfig, FetchedFile, HistoryRequest, PublishOptions};
 use serde_json::{json, Value};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -398,62 +398,85 @@ async fn execute_tool_call(
                 .filter(|value| !value.is_empty())
                 .map(PathBuf::from);
 
-            let (filename, mime_type, bytes) = match client_config.fetch_file_bytes(file_id).await {
+            let fetched = match client_config
+                .fetch_file_or_stream_to_disk(
+                    file_id,
+                    save_to.as_deref(),
+                    MAX_MCP_INLINE_IMAGE_BYTES,
+                )
+                .await
+            {
                 Ok(result) => result,
                 Err(error) => {
                     return text_content_blocks(format!("{}", error));
                 }
             };
 
-            let mut saved_notice = String::new();
-            if let Some(ref target_path) = save_to {
-                if let Err(error_text) = write_bytes_to_path(target_path, &bytes) {
-                    return text_content_blocks(error_text);
-                }
-                saved_notice = format!(", saved to {}", target_path.display());
-            }
-
-            if let Some(image_mime) = normalize_inline_image_mime(&mime_type) {
-                if bytes.len() <= MAX_MCP_INLINE_IMAGE_BYTES {
-                    return vec![
-                        json!({
-                            "type": "text",
-                            "text": format!("FILE {} ({}, {} bytes{})", filename, image_mime, bytes.len(), saved_notice)
-                        }),
-                        json!({
-                            "type": "image",
-                            "data": base64_encode(&bytes),
-                            "mimeType": image_mime
-                        }),
-                    ];
-                }
-            }
-
-            if is_inline_text_mime(&mime_type) || !bytes.contains(&0) {
-                if let Ok(text_content) = std::str::from_utf8(&bytes) {
-                    let (prefix, truncated) =
-                        truncate_utf8_prefix(text_content, MAX_MCP_INLINE_TEXT_BYTES);
-                    let suffix = if truncated {
-                        "\n...[truncated]"
-                    }
-                    else {
-                        ""
-                    };
+            match fetched {
+                FetchedFile::Saved {
+                    mime_type,
+                    path,
+                    size_bytes,
+                    ..
+                } => {
                     return text_content_blocks(format!(
-                        "FILE {} ({}, {} bytes{})\n{}{}",
-                        filename,
+                        "SAVED {} ({}, {} bytes)",
+                        path.display(),
                         mime_type,
-                        bytes.len(),
-                        saved_notice,
-                        prefix,
-                        suffix
+                        size_bytes
                     ));
                 }
-            }
+                FetchedFile::Inline {
+                    filename,
+                    mime_type,
+                    bytes,
+                } => {
+                    let mut saved_notice = String::new();
+                    if let Some(ref target_path) = save_to {
+                        if let Err(error_text) = write_bytes_to_path(target_path, &bytes) {
+                            return text_content_blocks(error_text);
+                        }
+                        saved_notice = format!(", saved to {}", target_path.display());
+                    }
 
-            let resolved_save_path = match save_to {
-                Some(explicit_path) => explicit_path,
-                None => {
+                    if let Some(image_mime) = normalize_inline_image_mime(&mime_type) {
+                        if bytes.len() <= MAX_MCP_INLINE_IMAGE_BYTES {
+                            return vec![
+                                json!({
+                                    "type": "text",
+                                    "text": format!("FILE {} ({}, {} bytes{})", filename, image_mime, bytes.len(), saved_notice)
+                                }),
+                                json!({
+                                    "type": "image",
+                                    "data": base64_encode(&bytes),
+                                    "mimeType": image_mime
+                                }),
+                            ];
+                        }
+                    }
+
+                    if is_inline_text_mime(&mime_type) || !bytes.contains(&0) {
+                        if let Ok(text_content) = std::str::from_utf8(&bytes) {
+                            let (prefix, truncated) =
+                                truncate_utf8_prefix(text_content, MAX_MCP_INLINE_TEXT_BYTES);
+                            let suffix = if truncated {
+                                "\n...[truncated]"
+                            }
+                            else {
+                                ""
+                            };
+                            return text_content_blocks(format!(
+                                "FILE {} ({}, {} bytes{})\n{}{}",
+                                filename,
+                                mime_type,
+                                bytes.len(),
+                                saved_notice,
+                                prefix,
+                                suffix
+                            ));
+                        }
+                    }
+
                     let safe_id = sanitize_safe_filename(file_id);
                     let safe_name = sanitize_safe_filename(&filename);
                     let fallback_path = std::env::temp_dir()
@@ -462,16 +485,15 @@ async fn execute_tool_call(
                     if let Err(error_text) = write_bytes_to_path(&fallback_path, &bytes) {
                         return text_content_blocks(error_text);
                     }
-                    fallback_path
-                }
-            };
 
-            return text_content_blocks(format!(
-                "SAVED {} ({}, {} bytes)",
-                resolved_save_path.display(),
-                mime_type,
-                bytes.len()
-            ));
+                    return text_content_blocks(format!(
+                        "SAVED {} ({}, {} bytes)",
+                        fallback_path.display(),
+                        mime_type,
+                        bytes.len()
+                    ));
+                }
+            }
         }
         _ => "ERR unknown tool".to_string(),
     };

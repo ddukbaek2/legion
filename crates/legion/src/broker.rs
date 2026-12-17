@@ -1,17 +1,17 @@
 use crate::db::{
     format_agent_line, format_who_line, format_wire_lines, format_wire_lines_with_prompts,
     normalize_channel, parse_agent_scope, parse_wake_mode_int, AgentInfo, AgentUpdateFields,
-    ChannelInfo, ChannelUpdateFields, FileInfo, HistoryQuery, MessageRecord, MessageSendOptions,
-    Store, StoreError, WakeConfig, WorkspaceUpdateFields, MAX_AVATAR_BYTES,
-    MAX_FILE_BYTES,
+    ChannelInfo, ChannelUpdateFields, FileInfo, FilePayloadReader, HistoryQuery, MessageRecord,
+    MessageSendOptions, Store, StoreError, WakeConfig, WorkspaceUpdateFields, MAX_AVATAR_BYTES,
+    MAX_FILE_BYTES, MAX_UPLOAD_CHUNK_BYTES,
 };
 use axum::{
-    body::Bytes,
+    body::{Body, Bytes},
     extract::{DefaultBodyLimit, Path, Query, Request, State},
     http::{header, HeaderMap, HeaderValue, StatusCode},
     middleware::{self, Next},
     response::{Html, IntoResponse, Response},
-    routing::{get, post, put},
+    routing::{delete, get, post, put},
     Json, Router,
 };
 use chrono::{DateTime, Local};
@@ -19,7 +19,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::fs;
+use std::pin::Pin;
 use std::sync::{Arc, Mutex};
+use std::task::{Context, Poll};
 use std::time::{Duration, Instant};
 use tokio::sync::broadcast;
 use tower_http::cors::CorsLayer;
@@ -581,6 +583,20 @@ pub struct FileUploadQuery {
 }
 
 #[derive(Deserialize)]
+pub struct BeginChunkedUploadReq {
+    #[serde(default)]
+    pub workspace_id: Option<String>,
+    #[serde(default)]
+    pub channel: Option<String>,
+    #[serde(default)]
+    pub filename: Option<String>,
+    #[serde(default)]
+    pub content_type: Option<String>,
+    #[serde(default)]
+    pub total_size: Option<u64>,
+}
+
+#[derive(Deserialize)]
 pub struct FileListQuery {
     #[serde(default)]
     pub workspace_id: Option<String>,
@@ -831,6 +847,16 @@ pub fn build_router(state: Arc<AppState>) -> Router {
             "/api/files",
             post(api_upload_file).layer(DefaultBodyLimit::max(MAX_FILE_BYTES + 4096)),
         )
+        .route("/api/files/uploads", post(api_begin_chunked_upload))
+        .route(
+            "/api/files/uploads/:upload_id/:chunk_index",
+            put(api_upload_chunk).layer(DefaultBodyLimit::max(MAX_UPLOAD_CHUNK_BYTES + 4096)),
+        )
+        .route(
+            "/api/files/uploads/:upload_id/complete",
+            post(api_complete_chunked_upload),
+        )
+        .route("/api/files/uploads/:upload_id", delete(api_abort_chunked_upload))
         .route("/api/files/:id", get(api_get_file))
         .route(
             "/mcp",
@@ -940,6 +966,19 @@ pub fn build_router(state: Arc<AppState>) -> Router {
                 .post(user_upload_file)
                 .layer(DefaultBodyLimit::max(MAX_FILE_BYTES + 4096)),
         )
+        .route("/api/user/files/uploads", post(user_begin_chunked_upload))
+        .route(
+            "/api/user/files/uploads/:upload_id/:chunk_index",
+            put(user_upload_chunk).layer(DefaultBodyLimit::max(MAX_UPLOAD_CHUNK_BYTES + 4096)),
+        )
+        .route(
+            "/api/user/files/uploads/:upload_id/complete",
+            post(user_complete_chunked_upload),
+        )
+        .route(
+            "/api/user/files/uploads/:upload_id",
+            delete(user_abort_chunked_upload),
+        )
         .route(
             "/api/user/files/:id",
             get(user_get_file).delete(user_delete_file),
@@ -1021,16 +1060,18 @@ pub async fn run_server(
     user_password: Option<String>,
     user_name: Option<String>,
     reset_password: bool,
+    max_file_bytes: u64,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let log_path = crate::logging::init_server_logging(data_dir);
     crate::logging::log_info(
         "startup",
         &format!(
-            "legion v{} starting (bind={}, data_dir={}, log_file={})",
+            "legion v{} starting (bind={}, data_dir={}, log_file={}, max_file_mb={})",
             env!("CARGO_PKG_VERSION"),
             bind,
             data_dir,
-            log_path.display()
+            log_path.display(),
+            max_file_bytes / (1024 * 1024)
         ),
     );
 
@@ -1044,6 +1085,7 @@ pub async fn run_server(
             return Err(error.into());
         }
     };
+    store.set_max_chunked_file_bytes(max_file_bytes);
 
     if reset_password {
         let temporary_password = match store.reset_user_password_random() {
@@ -3423,6 +3465,104 @@ fn is_agent_allowed_for_file(store: &Store, agent: &AgentInfo, file_info: &FileI
     false
 }
 
+async fn api_begin_chunked_upload(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Json(request): Json<BeginChunkedUploadReq>,
+) -> impl IntoResponse {
+    let Some(agent) = resolve_agent(&state, &headers, None) else {
+        return (
+            StatusCode::UNAUTHORIZED,
+            Json(json!({"error": "INVALID_TOKEN"})),
+        );
+    };
+    let filename = request.filename.as_deref().unwrap_or("file.bin");
+    let target_channel = request
+        .channel
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .or_else(|| agent.channels.first().map(String::as_str))
+        .unwrap_or("*");
+    let content_type = request
+        .content_type
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty());
+    match state.store.begin_chunked_upload_in_workspace(
+        &agent.workspace_id,
+        &agent.name,
+        target_channel,
+        filename,
+        content_type,
+        request.total_size,
+    ) {
+        Ok(info) => (StatusCode::OK, Json(serde_json::to_value(info).unwrap())),
+        Err(error) => store_error_json(error),
+    }
+}
+
+async fn api_upload_chunk(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path((upload_id, chunk_index)): Path<(String, u32)>,
+    body: Bytes,
+) -> impl IntoResponse {
+    let Some(agent) = resolve_agent(&state, &headers, None) else {
+        return (
+            StatusCode::UNAUTHORIZED,
+            Json(json!({"error": "INVALID_TOKEN"})),
+        );
+    };
+    match state.store.append_chunked_upload_part(
+        &upload_id,
+        &agent.workspace_id,
+        &agent.name,
+        chunk_index,
+        &body,
+    ) {
+        Ok(info) => (StatusCode::OK, Json(serde_json::to_value(info).unwrap())),
+        Err(error) => store_error_json(error),
+    }
+}
+
+async fn api_complete_chunked_upload(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(upload_id): Path<String>,
+) -> impl IntoResponse {
+    let Some(agent) = resolve_agent(&state, &headers, None) else {
+        return (
+            StatusCode::UNAUTHORIZED,
+            Json(json!({"error": "INVALID_TOKEN"})),
+        );
+    };
+    match state
+        .store
+        .finish_chunked_upload(&upload_id, &agent.workspace_id, &agent.name)
+    {
+        Ok(info) => (StatusCode::OK, Json(serde_json::to_value(info).unwrap())),
+        Err(error) => store_error_json(error),
+    }
+}
+
+async fn api_abort_chunked_upload(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(upload_id): Path<String>,
+) -> Response {
+    let Some(agent) = resolve_agent(&state, &headers, None) else {
+        return (StatusCode::UNAUTHORIZED, "INVALID_TOKEN").into_response();
+    };
+    match state
+        .store
+        .abort_chunked_upload(&upload_id, &agent.workspace_id, &agent.name)
+    {
+        Ok(_) => StatusCode::OK.into_response(),
+        Err(error) => store_error_status(error),
+    }
+}
+
 async fn api_get_file(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
@@ -3431,12 +3571,12 @@ async fn api_get_file(
     let Some(agent) = resolve_agent(&state, &headers, None) else {
         return (StatusCode::UNAUTHORIZED, "INVALID_TOKEN").into_response();
     };
-    match state.store.get_file_with_bytes(&id) {
-        Ok((info, bytes)) => {
+    match state.store.open_file_stream(&id) {
+        Ok((info, payload_reader)) => {
             if !is_agent_allowed_for_file(&state.store, &agent, &info) {
                 return (StatusCode::FORBIDDEN, "FORBIDDEN").into_response();
             }
-            build_file_response(info, bytes)
+            build_streaming_file_response(info, payload_reader)
         }
         Err(error) => store_error_status(error),
     }
@@ -3503,6 +3643,143 @@ async fn user_upload_file(
     }
 }
 
+async fn user_begin_chunked_upload(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Query(ws_query): Query<WorkspaceQuery>,
+    Json(request): Json<BeginChunkedUploadReq>,
+) -> impl IntoResponse {
+    if !check_user_auth(&state, &headers) {
+        return (
+            StatusCode::UNAUTHORIZED,
+            Json(json!({"error": "UNAUTHORIZED"})),
+        );
+    }
+    let preferred_ws = request
+        .workspace_id
+        .as_deref()
+        .or(ws_query.workspace_id.as_deref());
+    let workspace_id = match extract_workspace_id(&state, &headers, preferred_ws) {
+        Ok(ws_id) => ws_id,
+        Err(error) => return store_error_json(error),
+    };
+    let uploader = state
+        .store
+        .get_user_name()
+        .unwrap_or_else(|_| "human".to_string());
+    let filename = request.filename.as_deref().unwrap_or("file.bin");
+    let target_channel = request
+        .channel
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .unwrap_or("#general");
+    let content_type = request
+        .content_type
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty());
+    match state.store.begin_chunked_upload_in_workspace(
+        &workspace_id,
+        &uploader,
+        target_channel,
+        filename,
+        content_type,
+        request.total_size,
+    ) {
+        Ok(info) => (StatusCode::OK, Json(serde_json::to_value(info).unwrap())),
+        Err(error) => store_error_json(error),
+    }
+}
+
+async fn user_upload_chunk(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Query(ws_query): Query<WorkspaceQuery>,
+    Path((upload_id, chunk_index)): Path<(String, u32)>,
+    body: Bytes,
+) -> impl IntoResponse {
+    if !check_user_auth(&state, &headers) {
+        return (
+            StatusCode::UNAUTHORIZED,
+            Json(json!({"error": "UNAUTHORIZED"})),
+        );
+    }
+    let workspace_id = match extract_workspace_id(&state, &headers, ws_query.workspace_id.as_deref()) {
+        Ok(ws_id) => ws_id,
+        Err(error) => return store_error_json(error),
+    };
+    let uploader = state
+        .store
+        .get_user_name()
+        .unwrap_or_else(|_| "human".to_string());
+    match state.store.append_chunked_upload_part(
+        &upload_id,
+        &workspace_id,
+        &uploader,
+        chunk_index,
+        &body,
+    ) {
+        Ok(info) => (StatusCode::OK, Json(serde_json::to_value(info).unwrap())),
+        Err(error) => store_error_json(error),
+    }
+}
+
+async fn user_complete_chunked_upload(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Query(ws_query): Query<WorkspaceQuery>,
+    Path(upload_id): Path<String>,
+) -> impl IntoResponse {
+    if !check_user_auth(&state, &headers) {
+        return (
+            StatusCode::UNAUTHORIZED,
+            Json(json!({"error": "UNAUTHORIZED"})),
+        );
+    }
+    let workspace_id = match extract_workspace_id(&state, &headers, ws_query.workspace_id.as_deref()) {
+        Ok(ws_id) => ws_id,
+        Err(error) => return store_error_json(error),
+    };
+    let uploader = state
+        .store
+        .get_user_name()
+        .unwrap_or_else(|_| "human".to_string());
+    match state
+        .store
+        .finish_chunked_upload(&upload_id, &workspace_id, &uploader)
+    {
+        Ok(info) => (StatusCode::OK, Json(serde_json::to_value(info).unwrap())),
+        Err(error) => store_error_json(error),
+    }
+}
+
+async fn user_abort_chunked_upload(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Query(ws_query): Query<WorkspaceQuery>,
+    Path(upload_id): Path<String>,
+) -> Response {
+    if !check_user_auth(&state, &headers) {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    let workspace_id = match extract_workspace_id(&state, &headers, ws_query.workspace_id.as_deref()) {
+        Ok(ws_id) => ws_id,
+        Err(error) => return store_error_status(error),
+    };
+    let uploader = state
+        .store
+        .get_user_name()
+        .unwrap_or_else(|_| "human".to_string());
+    match state
+        .store
+        .abort_chunked_upload(&upload_id, &workspace_id, &uploader)
+    {
+        Ok(_) => StatusCode::OK.into_response(),
+        Err(error) => store_error_status(error),
+    }
+}
+
 async fn user_get_file(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
@@ -3511,8 +3788,8 @@ async fn user_get_file(
     if !check_user_auth(&state, &headers) {
         return StatusCode::UNAUTHORIZED.into_response();
     }
-    match state.store.get_file_with_bytes(&id) {
-        Ok((info, bytes)) => build_file_response(info, bytes),
+    match state.store.open_file_stream(&id) {
+        Ok((info, payload_reader)) => build_streaming_file_response(info, payload_reader),
         Err(error) => store_error_status(error),
     }
 }
@@ -3566,7 +3843,19 @@ fn ascii_fallback_filename(input: &str) -> String {
     ascii
 }
 
-fn build_file_response(info: FileInfo, bytes: Vec<u8>) -> Response {
+struct ChannelByteStream {
+    receiver: tokio::sync::mpsc::Receiver<Result<Bytes, std::io::Error>>,
+}
+
+impl futures_core::Stream for ChannelByteStream {
+    type Item = Result<Bytes, std::io::Error>;
+
+    fn poll_next(mut self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+        self.receiver.poll_recv(context)
+    }
+}
+
+fn attach_file_headers(response: &mut Response, info: &FileInfo) {
     let content_type_header = HeaderValue::from_str(&info.mime_type)
         .unwrap_or_else(|_| HeaderValue::from_static("application/octet-stream"));
     let ascii_name = ascii_fallback_filename(&info.name);
@@ -3578,10 +3867,14 @@ fn build_file_response(info: FileInfo, bytes: Vec<u8>) -> Response {
     let disposition_header = HeaderValue::from_str(&disposition_value)
         .unwrap_or_else(|_| HeaderValue::from_static("inline"));
 
-    let mut response = (StatusCode::OK, bytes).into_response();
     let response_headers = response.headers_mut();
     response_headers.insert(header::CONTENT_TYPE, content_type_header);
     response_headers.insert(header::CONTENT_DISPOSITION, disposition_header);
+    if info.size_bytes >= 0 {
+        if let Ok(len_header) = HeaderValue::from_str(&info.size_bytes.to_string()) {
+            response_headers.insert(header::CONTENT_LENGTH, len_header);
+        }
+    }
     response_headers.insert(
         header::HeaderName::from_static("x-content-type-options"),
         HeaderValue::from_static("nosniff"),
@@ -3590,7 +3883,47 @@ fn build_file_response(info: FileInfo, bytes: Vec<u8>) -> Response {
         header::CACHE_CONTROL,
         HeaderValue::from_static("private, max-age=3600"),
     );
-    response
+}
+
+fn build_streaming_file_response(info: FileInfo, mut payload_reader: FilePayloadReader) -> Response {
+    match &mut payload_reader {
+        FilePayloadReader::Buffered(slot) => {
+            let bytes = slot.take().unwrap_or_default();
+            let mut response = (StatusCode::OK, bytes).into_response();
+            attach_file_headers(&mut response, &info);
+            response
+        }
+        FilePayloadReader::EncryptedChunks { .. } => {
+            let (sender, receiver) = tokio::sync::mpsc::channel(2);
+            tokio::task::spawn_blocking(move || {
+                loop {
+                    match payload_reader.read_next_chunk() {
+                        Ok(Some(chunk)) => {
+                            if sender.blocking_send(Ok(Bytes::from(chunk))).is_err() {
+                                break;
+                            }
+                        }
+                        Ok(None) => {
+                            break;
+                        }
+                        Err(error) => {
+                            let io_error = std::io::Error::new(
+                                std::io::ErrorKind::InvalidData,
+                                error.to_string(),
+                            );
+                            let _ = sender.blocking_send(Err(io_error));
+                            break;
+                        }
+                    }
+                }
+            });
+            let stream = ChannelByteStream { receiver };
+            let mut response = Response::new(Body::from_stream(stream));
+            *response.status_mut() = StatusCode::OK;
+            attach_file_headers(&mut response, &info);
+            response
+        }
+    }
 }
 
 async fn user_get_wake_config(
@@ -8493,5 +8826,159 @@ mod tests {
         assert_eq!(overview_ws2["workspaces"].as_array().unwrap().len(), 2);
         assert_eq!(overview_ws2["agents"][0]["client_version"], "0.3.6");
         assert_eq!(overview_ws2["channels"].as_array().unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn test_http_chunked_file_upload_and_streaming_download() {
+        let (base_url, _state) = spawn_test_server(Some("chunk-secret".to_string()), None).await;
+        let client = reqwest::Client::new();
+
+        let created_agent: Value = client
+            .post(format!("{}/api/user/agents", base_url))
+            .bearer_auth("chunk-secret")
+            .json(&json!({ "name": "packer", "role": "Dev" }))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let agent_token = created_agent["token"].as_str().unwrap().to_string();
+
+        client
+            .post(format!("{}/api/user/channels", base_url))
+            .bearer_auth("chunk-secret")
+            .json(&json!({ "name": "#builds", "description": "Build outputs" }))
+            .send()
+            .await
+            .unwrap();
+        client
+            .post(format!("{}/api/user/agents/packer/channels", base_url))
+            .bearer_auth("chunk-secret")
+            .json(&json!({ "channel": "#builds" }))
+            .send()
+            .await
+            .unwrap();
+
+        let part_a = vec![0x11u8; 65_536];
+        let part_b = vec![0x22u8; 25_000];
+        let total_size = (part_a.len() + part_b.len()) as u64;
+
+        let init_resp = client
+            .post(format!("{}/api/files/uploads", base_url))
+            .bearer_auth(&agent_token)
+            .json(&json!({
+                "channel": "#builds",
+                "filename": "game-release.zip",
+                "content_type": "application/zip",
+                "total_size": total_size
+            }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(init_resp.status(), StatusCode::OK);
+        let init_json: Value = init_resp.json().await.unwrap();
+        let upload_id = init_json["upload_id"].as_str().unwrap();
+
+        let chunk0_resp = client
+            .put(format!("{}/api/files/uploads/{}/0", base_url, upload_id))
+            .bearer_auth(&agent_token)
+            .body(part_a.clone())
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(chunk0_resp.status(), StatusCode::OK);
+
+        let chunk1_resp = client
+            .put(format!("{}/api/files/uploads/{}/1", base_url, upload_id))
+            .bearer_auth(&agent_token)
+            .body(part_b.clone())
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(chunk1_resp.status(), StatusCode::OK);
+
+        let complete_resp = client
+            .post(format!("{}/api/files/uploads/{}/complete", base_url, upload_id))
+            .bearer_auth(&agent_token)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(complete_resp.status(), StatusCode::OK);
+        let complete_json: Value = complete_resp.json().await.unwrap();
+        let file_id = complete_json["id"].as_str().unwrap();
+        assert_eq!(complete_json["size_bytes"], total_size as i64);
+
+        let download_resp = client
+            .get(format!("{}/api/files/{}", base_url, file_id))
+            .bearer_auth(&agent_token)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(download_resp.status(), StatusCode::OK);
+        let downloaded_bytes = download_resp.bytes().await.unwrap();
+        let mut expected_bytes = Vec::new();
+        expected_bytes.extend_from_slice(&part_a);
+        expected_bytes.extend_from_slice(&part_b);
+        assert_eq!(downloaded_bytes.as_ref(), expected_bytes.as_slice());
+
+        let user_init: Value = client
+            .post(format!("{}/api/user/files/uploads", base_url))
+            .bearer_auth("chunk-secret")
+            .json(&json!({
+                "channel": "#builds",
+                "filename": "user-upload.bin",
+                "total_size": 12
+            }))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let user_upload_id = user_init["upload_id"].as_str().unwrap();
+        client
+            .put(format!(
+                "{}/api/user/files/uploads/{}/0",
+                base_url, user_upload_id
+            ))
+            .bearer_auth("chunk-secret")
+            .body(b"hello-".to_vec())
+            .send()
+            .await
+            .unwrap();
+        client
+            .put(format!(
+                "{}/api/user/files/uploads/{}/1",
+                base_url, user_upload_id
+            ))
+            .bearer_auth("chunk-secret")
+            .body(b"world!".to_vec())
+            .send()
+            .await
+            .unwrap();
+        let user_done: Value = client
+            .post(format!(
+                "{}/api/user/files/uploads/{}/complete",
+                base_url, user_upload_id
+            ))
+            .bearer_auth("chunk-secret")
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let user_file_id = user_done["id"].as_str().unwrap();
+        let user_dl = client
+            .get(format!("{}/api/user/files/{}", base_url, user_file_id))
+            .bearer_auth("chunk-secret")
+            .send()
+            .await
+            .unwrap()
+            .bytes()
+            .await
+            .unwrap();
+        assert_eq!(user_dl.as_ref(), b"hello-world!");
     }
 }

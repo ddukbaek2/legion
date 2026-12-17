@@ -432,6 +432,8 @@ catch (ignoredError) {
   .login-error { color: var(--danger); font-size: 0.92em; min-height: 16px; display: none; }
   .login-error.visible { display: block; }
   .hint { font-size: 0.88em; color: var(--muted); line-height: 1.45; }
+  .login-help-box { display: flex; align-items: flex-start; gap: 8px; padding: 10px 12px; border-radius: var(--radius-sm); background: var(--elevated); border: 1px solid var(--border); font-size: 0.86em; color: var(--muted); line-height: 1.5; }
+  .login-help-box svg { flex-shrink: 0; margin-top: 2px; color: var(--accent-secondary); }
 
   .app-shell { flex: 1; display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
   header.topbar { min-block-size: 48px; padding: 6px 16px; background: var(--statusbar); border-bottom: 1px solid var(--border); display: flex; align-items: center; gap: 12px; flex-shrink: 0; }
@@ -1050,7 +1052,10 @@ catch (ignoredError) {
     </div>
     <div id="loginError" class="login-error" role="alert"></div>
     <button id="loginSubmitBtn" type="submit"><svg class="ico-sm"><use href="#ico-lock"/></svg><span data-i18n="btn_login">접속</span></button>
-    <div id="loginHint" class="hint" data-i18n="login_hint"></div>
+    <div id="loginHint" class="login-help-box">
+      <svg class="ico-sm" aria-hidden="true"><use href="#ico-info"/></svg>
+      <span id="loginHintText" data-i18n="login_hint"></span>
+    </div>
   </form>
 </section>
 
@@ -1933,7 +1938,7 @@ catch (ignoredError) {
       auth_setup_badge: '초기 설정',
       btn_login: '접속',
       btn_setup: '관리자 계정 생성',
-      login_hint: '대시보드 비밀번호를 입력해 접속하세요.',
+      login_hint: '이 기기에서는 로그아웃하기 전까지 로그인 상태가 유지됩니다. 공용 기기에서는 사용 후 설정 › 보안에서 로그아웃하세요.',
       setup_hint: '처음 실행입니다. 사용자 이름과 대시보드 비밀번호를 설정하세요.',
       label_user_name: '사용자 이름',
       label_user_title: '직위',
@@ -2206,7 +2211,7 @@ catch (ignoredError) {
       auth_setup_badge: 'Initial Setup',
       btn_login: 'Sign In',
       btn_setup: 'Create Admin Account',
-      login_hint: 'Enter the dashboard password to sign in.',
+      login_hint: 'You stay signed in on this device until you sign out. On shared devices, sign out from Settings › Security when finished.',
       setup_hint: 'First launch setup. Choose a display name and dashboard password.',
       label_user_name: 'User Name',
       label_user_title: 'Title',
@@ -2476,8 +2481,44 @@ catch (ignoredError) {
     }
   };
 
+  function loadSavedUserPassword() {
+    try {
+      const localValue = localStorage.getItem('legion_user_password');
+      if (localValue) {
+        return localValue;
+      }
+      const sessionValue = sessionStorage.getItem('legion_user_password');
+      if (sessionValue) {
+        localStorage.setItem('legion_user_password', sessionValue);
+        sessionStorage.removeItem('legion_user_password');
+        return sessionValue;
+      }
+    }
+    catch (ignoredError) {
+    }
+    return '';
+  }
+
+  function saveUserPassword(passwordValue) {
+    try {
+      localStorage.setItem('legion_user_password', passwordValue);
+      sessionStorage.removeItem('legion_user_password');
+    }
+    catch (ignoredError) {
+    }
+  }
+
+  function clearSavedUserPassword() {
+    try {
+      localStorage.removeItem('legion_user_password');
+      sessionStorage.removeItem('legion_user_password');
+    }
+    catch (ignoredError) {
+    }
+  }
+
   let currentLanguage = detectInitialLanguage();
-  let userPassword = sessionStorage.getItem('legion_user_password') || '';
+  let userPassword = loadSavedUserPassword();
   let authSetupRequired = false;
   let serverVersion = '';
   let currentUserName = 'human';
@@ -2714,6 +2755,7 @@ catch (ignoredError) {
   const loginSubmitBtn = document.getElementById('loginSubmitBtn');
   const loginErrorElement = document.getElementById('loginError');
   const loginHintElement = document.getElementById('loginHint');
+  const loginHintTextElement = document.getElementById('loginHintText');
 
   const topBrandTitle = document.getElementById('topBrandTitle');
   const legionDescInline = document.getElementById('legionDescInline');
@@ -5978,7 +6020,12 @@ catch (ignoredError) {
     setupUserField.classList.toggle('hidden', !isSetupMode);
     setupConfirmField.classList.toggle('hidden', !isSetupMode);
     loginSubmitBtn.innerHTML = svgIconMarkup('ico-lock', true) + '<span>' + escapeHtml(isSetupMode ? t('btn_setup') : t('btn_login')) + '</span>';
-    loginHintElement.textContent = isSetupMode ? t('setup_hint') : t('login_hint');
+    if (loginHintTextElement) {
+      loginHintTextElement.textContent = isSetupMode ? t('setup_hint') : t('login_hint');
+    }
+    else if (loginHintElement) {
+      loginHintElement.textContent = isSetupMode ? t('setup_hint') : t('login_hint');
+    }
     if (serverInfo) {
       const legionTitle = (serverInfo.legion_name || '').trim();
       loginTitle.textContent = legionTitle || 'LEGION';
@@ -5994,7 +6041,7 @@ catch (ignoredError) {
 
   async function lockDashboard(reasonText) {
     userPassword = '';
-    sessionStorage.removeItem('legion_user_password');
+    clearSavedUserPassword();
     if (currentEventSource) {
       currentEventSource.close();
       currentEventSource = null;
@@ -7780,7 +7827,7 @@ catch (ignoredError) {
         }
       }
       userPassword = enteredPassword;
-      sessionStorage.setItem('legion_user_password', userPassword);
+      saveUserPassword(userPassword);
       loginPasswordInput.value = '';
       setupConfirmPasswordInput.value = '';
       enterApp();
@@ -8792,7 +8839,7 @@ catch (ignoredError) {
         return;
       }
       userPassword = newPw;
-      sessionStorage.setItem('legion_user_password', userPassword);
+      saveUserPassword(userPassword);
       document.getElementById('currentPasswordInput').value = '';
       document.getElementById('newPasswordInput').value = '';
       document.getElementById('confirmNewPasswordInput').value = '';
@@ -8941,6 +8988,97 @@ catch (ignoredError) {
       }
     });
 
+  const WEB_CHUNKED_UPLOAD_THRESHOLD_BYTES = 16 * 1024 * 1024;
+  const WEB_DEFAULT_UPLOAD_CHUNK_BYTES = 8 * 1024 * 1024;
+
+  async function uploadUserFile(fileItem, targetChannel) {
+    const contentType = fileItem.type || 'application/octet-stream';
+    if (fileItem.size <= WEB_CHUNKED_UPLOAD_THRESHOLD_BYTES) {
+      const authHeaders = buildAuthOnlyHeaders();
+      authHeaders['Content-Type'] = contentType;
+      const uploadResponse = await fetch(
+        '/api/user/files?filename=' + encodeURIComponent(fileItem.name) + '&channel=' + encodeURIComponent(targetChannel),
+        { method: 'POST', headers: authHeaders, body: fileItem }
+      );
+      const uploadData = await uploadResponse.json();
+      if (!uploadResponse.ok) {
+        throw new Error(uploadData.error || ('HTTP ' + uploadResponse.status));
+      }
+      return uploadData;
+    }
+
+    const initResponse = await fetch('/api/user/files/uploads', {
+      method: 'POST',
+      headers: buildHeaders(),
+      body: JSON.stringify({
+        channel: targetChannel,
+        filename: fileItem.name,
+        content_type: contentType,
+        total_size: fileItem.size
+      })
+    });
+    const initData = await initResponse.json();
+    if (!initResponse.ok) {
+      throw new Error(initData.error || ('HTTP ' + initResponse.status));
+    }
+
+    const uploadId = initData.upload_id;
+    const chunkSize = Math.max(65536, Math.min(16 * 1024 * 1024, Number(initData.chunk_size) || WEB_DEFAULT_UPLOAD_CHUNK_BYTES));
+    const totalChunks = Math.max(1, Math.ceil(fileItem.size / chunkSize));
+
+    try {
+      let chunkIndex = 0;
+      let byteOffset = 0;
+      while (byteOffset < fileItem.size) {
+        const nextOffset = Math.min(fileItem.size, byteOffset + chunkSize);
+        const chunkBlob = fileItem.slice(byteOffset, nextOffset);
+        const chunkHeaders = buildAuthOnlyHeaders();
+        chunkHeaders['Content-Type'] = 'application/octet-stream';
+        const partResponse = await fetch(
+          '/api/user/files/uploads/' + encodeURIComponent(uploadId) + '/' + String(chunkIndex),
+          { method: 'PUT', headers: chunkHeaders, body: chunkBlob }
+        );
+        if (!partResponse.ok) {
+          let partErrorText = 'HTTP ' + partResponse.status;
+          try {
+            const partErrorData = await partResponse.json();
+            if (partErrorData && partErrorData.error) {
+              partErrorText = partErrorData.error;
+            }
+          }
+          catch (ignoredError) {
+          }
+          throw new Error(partErrorText);
+        }
+        chunkIndex += 1;
+        byteOffset = nextOffset;
+        const progressPercent = Math.round((byteOffset * 100) / fileItem.size);
+        showInfoToast(fileItem.name + ' (' + String(chunkIndex) + '/' + String(totalChunks) + ', ' + String(progressPercent) + '%)');
+      }
+
+      const completeResponse = await fetch(
+        '/api/user/files/uploads/' + encodeURIComponent(uploadId) + '/complete',
+        { method: 'POST', headers: buildAuthOnlyHeaders() }
+      );
+      const completeData = await completeResponse.json();
+      if (!completeResponse.ok) {
+        throw new Error(completeData.error || ('HTTP ' + completeResponse.status));
+      }
+      return completeData;
+    }
+    catch (uploadError) {
+      try {
+        await fetch(
+          '/api/user/files/uploads/' + encodeURIComponent(uploadId),
+          { method: 'DELETE', headers: buildAuthOnlyHeaders() }
+        );
+      }
+      catch (ignoredCleanupError) {
+      }
+      throw uploadError;
+    }
+  }
+
     sendForm.addEventListener('submit', async (event) => {
       event.preventDefault();
       pendingImeEnterSubmit = false;
@@ -8961,15 +9099,14 @@ catch (ignoredError) {
       try {
         const uploadedFileIds = [];
         for (const fileItem of pendingFiles) {
-          const authHeaders = buildAuthOnlyHeaders();
-          authHeaders['Content-Type'] = fileItem.type || 'application/octet-stream';
-          const uploadResponse = await fetch('/api/user/files?filename=' + encodeURIComponent(fileItem.name) + '&channel=' + encodeURIComponent(target), { method: 'POST', headers: authHeaders, body: fileItem });
-          const uploadData = await uploadResponse.json();
-          if (!uploadResponse.ok) {
-            showStatusError(uploadData.error || ('HTTP ' + uploadResponse.status));
+          try {
+            const uploadedFile = await uploadUserFile(fileItem, target);
+            uploadedFileIds.push(uploadedFile.id);
+          }
+          catch (uploadFailure) {
+            showStatusError(uploadFailure && uploadFailure.message ? uploadFailure.message : 'File upload failed');
             return;
           }
-          uploadedFileIds.push(uploadData.id);
         }
         const messageBody = {
           target: target,
@@ -9135,7 +9272,7 @@ catch (ignoredError) {
       const checkResponse = await fetch('/api/user/overview', { headers: buildAuthOnlyHeaders() });
       if (checkResponse.status === 401) {
         userPassword = '';
-        sessionStorage.removeItem('legion_user_password');
+        clearSavedUserPassword();
         showLoginScreen(false, statusData);
         return;
       }
