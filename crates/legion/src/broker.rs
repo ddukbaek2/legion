@@ -726,6 +726,8 @@ pub struct MessagesQuery {
     pub id: Option<i64>,
     #[serde(default)]
     pub q: Option<String>,
+    #[serde(default)]
+    pub around: Option<i64>,
     #[serde(default = "default_limit")]
     pub limit: i64,
     #[serde(default)]
@@ -2878,6 +2880,29 @@ async fn user_list_messages(
             &workspace_id,
             search_scope,
             search_query,
+            clamped_limit,
+        ) {
+            Ok(messages) => (StatusCode::OK, Json(serde_json::to_value(messages).unwrap())),
+            Err(error) => store_error_json(error),
+        };
+    }
+    if let Some(around_message_id) = query.around {
+        let context_scope = if query.inbox.unwrap_or(false) {
+            UserMessageSearchScope::Inbox
+        }
+        else if let Some(agent_name) = query.agent.as_deref().map(str::trim).filter(|value| !value.is_empty()) {
+            UserMessageSearchScope::AgentDm(agent_name)
+        }
+        else if let Some(channel_name) = query.channel.as_deref().map(str::trim).filter(|value| !value.is_empty()) {
+            UserMessageSearchScope::Channel(channel_name)
+        }
+        else {
+            UserMessageSearchScope::All
+        };
+        return match state.store.list_messages_around_id_in_workspace(
+            &workspace_id,
+            context_scope,
+            around_message_id,
             clamped_limit,
         ) {
             Ok(messages) => (StatusCode::OK, Json(serde_json::to_value(messages).unwrap())),
@@ -9528,5 +9553,52 @@ mod tests {
         assert_eq!(list_after["plugins"][0]["enabled"], false);
 
         let _ = fs::remove_dir_all(&unique_dir);
+    }
+
+    #[tokio::test]
+    async fn test_http_user_messages_around_id_context_window() {
+        let (base_url, _state) = spawn_test_server(Some("around-secret".to_string()), None).await;
+        let client = Client::new();
+
+        let create_resp = client
+            .post(format!("{}/api/user/channels", base_url))
+            .bearer_auth("around-secret")
+            .json(&json!({ "name": "#archive-jump", "description": "Jump test" }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(create_resp.status(), StatusCode::OK);
+
+        let mut target_id = 0_i64;
+        for index in 0..80 {
+            let msg: Value = client
+                .post(format!("{}/api/user/messages", base_url))
+                .bearer_auth("around-secret")
+                .json(&json!({ "target": "#archive-jump", "payload": format!("row {}", index) }))
+                .send()
+                .await
+                .unwrap()
+                .json()
+                .await
+                .unwrap();
+            if index == 25 {
+                target_id = msg["id"].as_i64().unwrap();
+            }
+        }
+
+        let window_items: Vec<Value> = client
+            .get(format!(
+                "{}/api/user/messages?channel=%23archive-jump&around={}&limit=30",
+                base_url, target_id
+            ))
+            .bearer_auth("around-secret")
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(window_items.len(), 30);
+        assert!(window_items.iter().any(|item| item["id"].as_i64() == Some(target_id)));
     }
 }
