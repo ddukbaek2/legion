@@ -10,6 +10,7 @@ fn main() {
                 "tablet_window_toggle_maximize",
                 "tablet_window_close",
                 "tablet_window_is_maximized",
+                "tablet_window_reload",
                 "tablet_open_server_switcher",
                 "tablet_take_bootstrap_password",
             ]),

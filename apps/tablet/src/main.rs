@@ -212,6 +212,44 @@ fn show_and_focus_main_window(app_handle: &AppHandle) {
     }
 }
 
+fn reload_main_window(app_handle: &AppHandle) {
+    let Some(main_window) = app_handle.get_webview_window(MAIN_WINDOW_LABEL) else {
+        return;
+    };
+    let current_url_option = main_window.url().ok();
+    if let Some(ref current_url) = current_url_option {
+        if is_internal_launcher_url(current_url) {
+            let _ = main_window.reload();
+            show_and_focus_main_window(app_handle);
+            return;
+        }
+        let scheme = current_url.scheme();
+        if (scheme == "http" || scheme == "https") && main_window.reload().is_ok() {
+            show_and_focus_main_window(app_handle);
+            return;
+        }
+    }
+    let state = app_handle.state::<SharedState>();
+    let last_server_url_option = state.config.lock().unwrap().last_server_url.clone();
+    if let Some(last_server_url) = last_server_url_option {
+        if let Ok(parsed_last_url) = Url::parse(&last_server_url) {
+            let parsed_scheme = parsed_last_url.scheme();
+            if parsed_scheme == "http" || parsed_scheme == "https" {
+                let origin_key = extract_origin_key(&parsed_last_url);
+                {
+                    let mut origin_guard = state.active_origin.lock().unwrap();
+                    *origin_guard = Some(origin_key);
+                }
+                let _ = main_window.navigate(parsed_last_url);
+                show_and_focus_main_window(app_handle);
+                return;
+            }
+        }
+    }
+    let _ = main_window.reload();
+    show_and_focus_main_window(app_handle);
+}
+
 fn should_allow_in_app_navigation(
     app_handle: &AppHandle,
     target_url: &Url,
@@ -414,6 +452,11 @@ fn tablet_window_is_maximized(window: WebviewWindow) -> bool {
 }
 
 #[tauri::command]
+fn tablet_window_reload(app_handle: AppHandle) {
+    reload_main_window(&app_handle);
+}
+
+#[tauri::command]
 fn tablet_open_server_switcher(window: WebviewWindow) {
     let _ = window.set_title("Tablet");
     let _ = window.navigate(launcher_url());
@@ -487,9 +530,7 @@ fn setup_system_tray(app_handle: &AppHandle, initial_always_on_top: bool) -> tau
                     }
                 }
                 "reload" => {
-                    if let Some(main_window) = app.get_webview_window(MAIN_WINDOW_LABEL) {
-                        let _ = main_window.eval("window.location.reload()");
-                    }
+                    reload_main_window(app);
                 }
                 "always_on_top" => {
                     let state = app.state::<SharedState>();
@@ -547,6 +588,7 @@ fn main() {
             tablet_window_toggle_maximize,
             tablet_window_close,
             tablet_window_is_maximized,
+            tablet_window_reload,
             tablet_open_server_switcher,
             tablet_take_bootstrap_password
         ])

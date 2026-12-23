@@ -21,6 +21,7 @@
     return "<svg width=\"14\" height=\"14\" viewBox=\"" + (viewBox || "0 0 16 16") + "\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.4\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\">" + pathData + "</svg>";
   }
 
+  const ICON_RELOAD = createSvgMarkup("<path d=\"M13 8a5 5 0 1 1-1.46-3.54\"/><path d=\"M13 3v3.5H9.5\"/>");
   const ICON_SWITCH_SERVER = createSvgMarkup("<path d=\"M2.5 5.5h11\"/><path d=\"M10.5 2.5l3 3-3 3\"/><path d=\"M13.5 10.5h-11\"/><path d=\"M5.5 7.5l-3 3 3 3\"/>");
   const ICON_MINIMIZE = createSvgMarkup("<path d=\"M3 8.5h10\"/>");
   const ICON_MAXIMIZE = createSvgMarkup("<rect x=\"3\" y=\"3\" width=\"10\" height=\"10\" rx=\"1\"/>");
@@ -65,7 +66,10 @@
       ".tablet-login-bar { position: fixed; top: 0; left: 0; right: 0; height: 38px; display: flex; align-items: center; justify-content: space-between; z-index: 2147483000; background: transparent; user-select: none; -webkit-user-select: none; }",
       ".tablet-login-bar.hidden { display: none !important; }",
       ".tablet-login-bar-title { padding-left: 14px; font-size: 12px; font-weight: 600; color: var(--muted, #b4adb9); pointer-events: none; }",
-      ".tablet-login-bar .tablet-win-controls { border-left: none; height: 100%; }"
+      ".tablet-login-bar .tablet-win-controls { border-left: none; height: 100%; }",
+      ".tablet-fallback-bar { position: fixed; top: 0; left: 0; right: 0; height: 38px; display: flex; align-items: center; justify-content: space-between; z-index: 2147483000; background: rgba(23, 10, 14, 0.94); border-bottom: 1px solid rgba(255, 255, 255, 0.12); user-select: none; -webkit-user-select: none; }",
+      ".tablet-fallback-bar.hidden { display: none !important; }",
+      ".tablet-fallback-bar .tablet-win-controls { border-left: none; height: 100%; }"
     ].join("\n");
     const targetParent = document.head || document.documentElement;
     if (targetParent) {
@@ -123,9 +127,30 @@
     }
   }
 
-  function buildWindowControlsElement() {
+  function buildWindowControlsElement(includeReloadButton) {
     const controlsContainer = document.createElement("div");
     controlsContainer.className = "tablet-win-controls";
+
+    if (includeReloadButton === true) {
+      const reloadButton = document.createElement("button");
+      reloadButton.type = "button";
+      reloadButton.className = "tablet-win-btn";
+      reloadButton.title = "새로고침";
+      reloadButton.innerHTML = ICON_RELOAD;
+      reloadButton.addEventListener("click", function handleReloadClick(clickEvent) {
+        clickEvent.stopPropagation();
+        const hasTauriCore = Boolean(window.__TAURI__ && window.__TAURI__.core && typeof window.__TAURI__.core.invoke === "function");
+        const hasTauriInternals = Boolean(window.__TAURI_INTERNALS__ && typeof window.__TAURI_INTERNALS__.invoke === "function");
+        if (!hasTauriCore && !hasTauriInternals) {
+          window.location.reload();
+          return;
+        }
+        invokeShellCommand("tablet_window_reload").catch(function fallbackReload() {
+          window.location.reload();
+        });
+      });
+      controlsContainer.appendChild(reloadButton);
+    }
 
     const switchServerButton = document.createElement("button");
     switchServerButton.type = "button";
@@ -186,7 +211,7 @@
     if (topbarElement) {
       attachWindowDragBehavior(topbarElement);
       if (!topbarElement.querySelector(".tablet-win-controls")) {
-        topbarElement.appendChild(buildWindowControlsElement());
+        topbarElement.appendChild(buildWindowControlsElement(false));
       }
     }
 
@@ -201,7 +226,7 @@
         loginTitleSpan.className = "tablet-login-bar-title";
         loginTitleSpan.textContent = "Tablet";
         loginBarElement.appendChild(loginTitleSpan);
-        loginBarElement.appendChild(buildWindowControlsElement());
+        loginBarElement.appendChild(buildWindowControlsElement(false));
         attachWindowDragBehavior(loginBarElement);
         document.body.appendChild(loginBarElement);
       }
@@ -209,6 +234,26 @@
         const shouldShowLoginBar = !loginScreenElement.classList.contains("hidden");
         loginBarElement.classList.toggle("hidden", !shouldShowLoginBar);
       }
+    }
+
+    let fallbackBarElement = document.getElementById("tabletFallbackTitlebar");
+    if (!topbarElement && !loginScreenElement && document.body) {
+      if (!fallbackBarElement) {
+        fallbackBarElement = document.createElement("div");
+        fallbackBarElement.id = "tabletFallbackTitlebar";
+        fallbackBarElement.className = "tablet-fallback-bar";
+        const fallbackTitleSpan = document.createElement("span");
+        fallbackTitleSpan.className = "tablet-login-bar-title";
+        fallbackTitleSpan.textContent = "Tablet";
+        fallbackBarElement.appendChild(fallbackTitleSpan);
+        fallbackBarElement.appendChild(buildWindowControlsElement(true));
+        attachWindowDragBehavior(fallbackBarElement);
+        document.body.appendChild(fallbackBarElement);
+      }
+      fallbackBarElement.classList.remove("hidden");
+    }
+    else if (fallbackBarElement) {
+      fallbackBarElement.classList.add("hidden");
     }
   }
 
