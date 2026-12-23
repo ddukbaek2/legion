@@ -14,7 +14,7 @@ jobs:
     strategy:
       matrix:
         include:
-          - os: macos-latest
+          - os: macos-15
             artifact: macos
             targets: "aarch64-apple-darwin:macos-arm64 x86_64-apple-darwin:macos-x64"
             ext: ""
