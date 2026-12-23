@@ -539,17 +539,19 @@ catch (ignoredError) {
   .dock-leaf > .pane,
   .dock-leaf > .feed { flex: 1 1 0; width: 100% !important; max-width: none !important; min-width: 0 !important; min-height: 0 !important; border: none; }
   .dock-splitter { flex-shrink: 0; background: var(--border); position: relative; touch-action: none; z-index: 4; }
+  .dock-splitter::before { content: ''; position: absolute; pointer-events: none; background: transparent; }
   .dock-splitter-row { width: 1px; cursor: col-resize; }
+  .dock-splitter-row::before { top: 0; bottom: 0; left: -1px; right: -1px; }
   .dock-splitter-row::after { content: ''; position: absolute; inset: 0 -4px; cursor: col-resize; }
   .dock-splitter-col { height: 1px; cursor: row-resize; }
+  .dock-splitter-col::before { left: 0; right: 0; top: -1px; bottom: -1px; }
   .dock-splitter-col::after { content: ''; position: absolute; inset: -4px 0; cursor: row-resize; }
   .dock-splitter:hover,
   .dock-splitter.dragging { background: var(--accent); }
-  .dock-splitter-row:hover,
-  .dock-splitter-row.dragging { width: 2px; }
-  .dock-splitter-col:hover,
-  .dock-splitter-col.dragging { height: 2px; }
+  .dock-splitter:hover::before,
+  .dock-splitter.dragging::before { background: var(--accent); }
   .dock-splitter.dock-splitter-locked { cursor: default; pointer-events: none; }
+  .dock-splitter.dock-splitter-locked::before,
   .dock-splitter.dock-splitter-locked::after { display: none; }
   #dockDropOverlay {
     position: fixed;
