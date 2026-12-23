@@ -592,6 +592,8 @@ pub struct ExportQuery {
     #[serde(default, deserialize_with = "deserialize_opt_bool")]
     pub inbox: Option<bool>,
     #[serde(default)]
+    pub scope: Option<String>,
+    #[serde(default)]
     pub format: Option<String>,
 }
 
@@ -3005,6 +3007,18 @@ fn format_export_local_time(created_at: &str) -> String {
     created_at.to_string()
 }
 
+fn escape_csv_field(raw_value: &str) -> String {
+    let needs_quotes = raw_value.contains(',')
+        || raw_value.contains('"')
+        || raw_value.contains('\n')
+        || raw_value.contains('\r');
+    if !needs_quotes {
+        return raw_value.to_string();
+    }
+    let escaped = raw_value.replace('"', "\"\"");
+    format!("\"{}\"", escaped)
+}
+
 async fn user_export(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
@@ -3023,6 +3037,11 @@ async fn user_export(
         .unwrap_or("md")
         .trim()
         .to_ascii_lowercase();
+    let trimmed_scope = query
+        .scope
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty());
     let (scope_label, messages_res) = if query.inbox.unwrap_or(false) {
         (
             "inbox".to_string(),
@@ -3051,6 +3070,42 @@ async fn user_export(
                 .store
                 .list_channel_messages_in_workspace(&workspace_id, channel_name, 50_000),
         )
+    }
+    else if let Some(scope_value) = trimmed_scope {
+        if scope_value.eq_ignore_ascii_case("inbox") {
+            (
+                "inbox".to_string(),
+                state
+                    .store
+                    .list_user_inbox_messages_in_workspace(&workspace_id, 50_000),
+            )
+        }
+        else if let Some(agent_name) = scope_value
+            .strip_prefix("dm:")
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+        {
+            (
+                format!("dm_{}", agent_name),
+                state
+                    .store
+                    .list_dm_messages_for_agent_in_workspace(&workspace_id, agent_name, 50_000),
+            )
+        }
+        else if scope_value.starts_with('#') {
+            (
+                scope_value.trim_start_matches('#').to_string(),
+                state
+                    .store
+                    .list_channel_messages_in_workspace(&workspace_id, scope_value, 50_000),
+            )
+        }
+        else {
+            (
+                "all".to_string(),
+                state.store.list_all_messages_in_workspace(&workspace_id, 50_000),
+            )
+        }
     }
     else {
         (
@@ -3113,6 +3168,29 @@ async fn user_export(
                 lines.push(line);
             }
             ("txt", "text/plain; charset=utf-8", lines.join("\n"))
+        }
+        "csv" => {
+            let mut lines = Vec::with_capacity(messages.len() + 1);
+            lines.push("\u{FEFF}id,created_at,sender,target,payload,files".to_string());
+            for message in &messages {
+                let timestamp = format_export_local_time(&message.created_at);
+                let files_text = message
+                    .files
+                    .iter()
+                    .map(|file_record| file_record.name.as_str())
+                    .collect::<Vec<&str>>()
+                    .join("; ");
+                let row_columns = [
+                    escape_csv_field(&message.id.to_string()),
+                    escape_csv_field(&timestamp),
+                    escape_csv_field(&message.sender),
+                    escape_csv_field(&message.target),
+                    escape_csv_field(&message.payload),
+                    escape_csv_field(&files_text),
+                ];
+                lines.push(row_columns.join(","));
+            }
+            ("csv", "text/csv; charset=utf-8", lines.join("\r\n"))
         }
         _ => {
             let mut lines = Vec::with_capacity(messages.len() * 3 + 4);
@@ -10114,5 +10192,96 @@ mod tests {
         assert!(base64_decode("가나다라").is_err());
         assert!(base64_decode("a가나다").is_err());
         assert!(base64_decode("1234가").is_err());
+    }
+
+    #[tokio::test]
+    async fn test_http_user_export_channel_scope_and_csv() {
+        let (base_url, _state) = spawn_test_server(Some("secret-user".to_string()), None).await;
+        let client = Client::new();
+
+        client
+            .post(format!("{}/api/user/channels", base_url))
+            .bearer_auth("secret-user")
+            .json(&json!({"name": "#dev"}))
+            .send()
+            .await
+            .unwrap();
+        client
+            .post(format!("{}/api/user/channels", base_url))
+            .bearer_auth("secret-user")
+            .json(&json!({"name": "#ops"}))
+            .send()
+            .await
+            .unwrap();
+        client
+            .post(format!("{}/api/user/agents", base_url))
+            .bearer_auth("secret-user")
+            .json(&json!({"name": "helper", "role": "assistant"}))
+            .send()
+            .await
+            .unwrap();
+
+        client
+            .post(format!("{}/api/user/messages", base_url))
+            .bearer_auth("secret-user")
+            .json(&json!({"target": "#dev", "payload": "dev, \"quoted\" message"}))
+            .send()
+            .await
+            .unwrap();
+        client
+            .post(format!("{}/api/user/messages", base_url))
+            .bearer_auth("secret-user")
+            .json(&json!({"target": "#ops", "payload": "ops secret message"}))
+            .send()
+            .await
+            .unwrap();
+        client
+            .post(format!("{}/api/user/messages", base_url))
+            .bearer_auth("secret-user")
+            .json(&json!({"target": "helper", "payload": "direct helper message"}))
+            .send()
+            .await
+            .unwrap();
+
+        let csv_response = client
+            .get(format!("{}/api/user/export?channel=%23dev&format=csv", base_url))
+            .bearer_auth("secret-user")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(csv_response.status(), StatusCode::OK);
+        let csv_content_type = csv_response
+            .headers()
+            .get(header::CONTENT_TYPE)
+            .and_then(|value| value.to_str().ok())
+            .unwrap_or("");
+        assert!(csv_content_type.contains("text/csv"));
+        let csv_body = csv_response.text().await.unwrap();
+        assert!(csv_body.starts_with("\u{FEFF}id,created_at,sender,target,payload,files"));
+        assert!(csv_body.contains("\"dev, \"\"quoted\"\" message\""));
+        assert!(!csv_body.contains("ops secret message"));
+
+        let scope_json_response = client
+            .get(format!("{}/api/user/export?scope=%23dev&format=json", base_url))
+            .bearer_auth("secret-user")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(scope_json_response.status(), StatusCode::OK);
+        let scope_json: Value = scope_json_response.json().await.unwrap();
+        let scoped_messages = scope_json["messages"].as_array().unwrap();
+        assert_eq!(scoped_messages.len(), 1);
+        assert_eq!(scoped_messages[0]["target"].as_str(), Some("#dev"));
+
+        let dm_txt_response = client
+            .get(format!("{}/api/user/export?scope=dm%3Ahelper&format=txt", base_url))
+            .bearer_auth("secret-user")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(dm_txt_response.status(), StatusCode::OK);
+        let dm_txt_body = dm_txt_response.text().await.unwrap();
+        assert!(dm_txt_body.contains("direct helper message"));
+        assert!(!dm_txt_body.contains("ops secret message"));
     }
 }

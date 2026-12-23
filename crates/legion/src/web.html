@@ -688,6 +688,8 @@ catch (ignoredError) {
   .feed.file-drag-over::after { content: attr(data-drop-label); position: absolute; inset: 10px; border: 2px dashed var(--accent); border-radius: var(--radius-lg); background: var(--drop-overlay-bg); color: var(--text-strong); display: flex; align-items: center; justify-content: center; font-size: 1.08em; font-weight: 600; pointer-events: none; z-index: 30; }
 
   .feed-header {
+    position: relative;
+    z-index: 12;
     padding: 10px 20px;
     min-block-size: 52px;
     border-bottom: 1px solid var(--border);
@@ -6712,30 +6714,45 @@ catch (ignoredError) {
 
   async function exportCurrentView(format) {
     exportMenu.classList.add('hidden');
-    let scopeParam = 'all';
+    const exportParams = new URLSearchParams();
+    exportParams.set('format', format);
+    let scopeFilenameLabel = 'all';
     if (activeScope === 'inbox') {
-      scopeParam = 'inbox';
+      exportParams.set('inbox', 'true');
+      scopeFilenameLabel = 'inbox';
     }
     else if (activeScope === 'channel' && activeChannel) {
-      scopeParam = activeChannel;
+      exportParams.set('channel', activeChannel);
+      scopeFilenameLabel = activeChannel.replace(/^#/, '');
     }
     else if (activeScope === 'dm' && activeDmAgent) {
-      scopeParam = 'dm:' + activeDmAgent;
+      exportParams.set('agent', activeDmAgent);
+      scopeFilenameLabel = 'dm-' + activeDmAgent;
     }
     try {
-      const response = await fetch('/api/user/export?scope=' + encodeURIComponent(scopeParam) + '&format=' + encodeURIComponent(format), { headers: buildAuthOnlyHeaders() });
+      const requestUrl = '/api/user/export?' + exportParams.toString();
+      const response = await fetch(requestUrl, { headers: buildAuthOnlyHeaders() });
       if (!response.ok) {
         throw new Error('HTTP ' + response.status);
       }
+      const contentDisposition = response.headers.get('content-disposition') || '';
+      const filenameMatch = contentDisposition.match(/filename="([^"]+)"/i);
+      const safeFilenameLabel = scopeFilenameLabel.replace(/[^a-zA-Z0-9_-]+/g, '_') || 'all';
+      const downloadFilename = (filenameMatch && filenameMatch[1])
+        ? filenameMatch[1]
+        : ('legion-' + safeFilenameLabel + '.' + format);
       const blob = await response.blob();
       const objectUrl = URL.createObjectURL(blob);
       const anchor = document.createElement('a');
+      anchor.style.display = 'none';
       anchor.href = objectUrl;
-      anchor.download = 'legion-export.' + format;
+      anchor.download = downloadFilename;
       document.body.appendChild(anchor);
       anchor.click();
-      anchor.remove();
-      URL.revokeObjectURL(objectUrl);
+      setTimeout(() => {
+        anchor.remove();
+        URL.revokeObjectURL(objectUrl);
+      }, 60000);
     }
     catch (error) {
       showStatusError(error.message);
@@ -7967,6 +7984,11 @@ catch (ignoredError) {
         icon: 'ico-download',
         label: t('export_txt'),
         onClick: () => exportCurrentView('txt')
+      });
+      menuItems.push({
+        icon: 'ico-download',
+        label: t('export_csv'),
+        onClick: () => exportCurrentView('csv')
       });
       menuItems.push({ separator: true });
       menuItems.push({
@@ -10687,7 +10709,7 @@ catch (ignoredError) {
       exportMenu.classList.toggle('hidden');
     });
     document.addEventListener('click', (event) => {
-      if (!exportMenu.contains(event.target) && event.target !== exportToggleBtn) {
+      if (!exportMenu.contains(event.target) && !exportToggleBtn.contains(event.target)) {
         exportMenu.classList.add('hidden');
       }
     });
