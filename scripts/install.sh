@@ -437,6 +437,16 @@ register_and_start_service() {
   <string>${service_log_dir}/legion.log</string>
   <key>StandardErrorPath</key>
   <string>${service_log_dir}/legion.err</string>
+  <key>SoftResourceLimits</key>
+  <dict>
+    <key>NumberOfFiles</key>
+    <integer>65536</integer>
+  </dict>
+  <key>HardResourceLimits</key>
+  <dict>
+    <key>NumberOfFiles</key>
+    <integer>65536</integer>
+  </dict>
 </dict>
 </plist>
 EOF
@@ -463,6 +473,7 @@ After=network.target
 ExecStart=${BIN_DIR}/legion --bind ${BIND_ADDR} --data-dir ${DATA_DIR}
 Restart=always
 RestartSec=3
+LimitNOFILE=65536
 
 [Install]
 WantedBy=default.target

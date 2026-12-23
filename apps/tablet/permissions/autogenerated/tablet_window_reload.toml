@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-tablet-window-reload"
+description = "Enables the tablet_window_reload command without any pre-configured scope."
+commands.allow = ["tablet_window_reload"]
+
+[[permission]]
+identifier = "deny-tablet-window-reload"
+description = "Denies the tablet_window_reload command without any pre-configured scope."
+commands.deny = ["tablet_window_reload"]

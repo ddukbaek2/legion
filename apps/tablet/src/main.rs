@@ -80,6 +80,16 @@ struct SharedState {
     is_quitting: AtomicBool,
 }
 
+fn lock_mutex_recover<'a, T>(mutex: &'a Mutex<T>) -> std::sync::MutexGuard<'a, T> {
+    match mutex.lock() {
+        Ok(guard) => guard,
+        Err(poisoned) => {
+            eprintln!("[tablet] WARNING: recovered poisoned mutex");
+            poisoned.into_inner()
+        }
+    }
+}
+
 fn normalize_server_url(raw_url: &str) -> Result<String, String> {
     let trimmed_url = raw_url.trim().trim_end_matches('/');
     if trimmed_url.is_empty() {
@@ -178,7 +188,7 @@ fn save_config_to_disk(config_path: &PathBuf, config: &TabletConfig) -> Result<(
 fn capture_window_geometry_in_memory(window: &WebviewWindow, state: &SharedState) {
     let is_maximized = window.is_maximized().unwrap_or(false);
     let is_minimized = window.is_minimized().unwrap_or(false);
-    let mut config_guard = state.config.lock().unwrap();
+    let mut config_guard = lock_mutex_recover(&state.config);
     config_guard.window_maximized = is_maximized;
     if is_maximized || is_minimized {
         return;
@@ -200,7 +210,7 @@ fn capture_window_geometry_in_memory(window: &WebviewWindow, state: &SharedState
 
 fn persist_window_geometry(window: &WebviewWindow, state: &SharedState) {
     capture_window_geometry_in_memory(window, state);
-    let config_snapshot = state.config.lock().unwrap().clone();
+    let config_snapshot = lock_mutex_recover(&state.config).clone();
     let _ = save_config_to_disk(&state.config_path, &config_snapshot);
 }
 
@@ -230,14 +240,14 @@ fn reload_main_window(app_handle: &AppHandle) {
         }
     }
     let state = app_handle.state::<SharedState>();
-    let last_server_url_option = state.config.lock().unwrap().last_server_url.clone();
+    let last_server_url_option = lock_mutex_recover(&state.config).last_server_url.clone();
     if let Some(last_server_url) = last_server_url_option {
         if let Ok(parsed_last_url) = Url::parse(&last_server_url) {
             let parsed_scheme = parsed_last_url.scheme();
             if parsed_scheme == "http" || parsed_scheme == "https" {
                 let origin_key = extract_origin_key(&parsed_last_url);
                 {
-                    let mut origin_guard = state.active_origin.lock().unwrap();
+                    let mut origin_guard = lock_mutex_recover(&state.active_origin);
                     *origin_guard = Some(origin_key);
                 }
                 let _ = main_window.navigate(parsed_last_url);
@@ -259,7 +269,7 @@ fn should_allow_in_app_navigation(
         return true;
     }
     let state = app_handle.state::<SharedState>();
-    let active_origin_snapshot = state.active_origin.lock().unwrap().clone();
+    let active_origin_snapshot = lock_mutex_recover(&state.active_origin).clone();
     if let Some(expected_origin) = active_origin_snapshot {
         let target_origin = extract_origin_key(target_url);
         if target_origin == expected_origin {
@@ -282,7 +292,7 @@ fn get_app_config(
     if !is_window_on_launcher(&window) {
         return Err("FORBIDDEN".to_string());
     }
-    Ok(state.config.lock().unwrap().clone())
+    Ok(lock_mutex_recover(&state.config).clone())
 }
 
 #[tauri::command]
@@ -355,7 +365,7 @@ async fn connect_server(
     }
 
     let updated_config = {
-        let mut config_guard = state.config.lock().unwrap();
+        let mut config_guard = lock_mutex_recover(&state.config);
         if let Some(existing) = config_guard
             .servers
             .iter_mut()
@@ -376,11 +386,11 @@ async fn connect_server(
     save_config_to_disk(&state.config_path, &updated_config)?;
 
     {
-        let mut origin_guard = state.active_origin.lock().unwrap();
+        let mut origin_guard = lock_mutex_recover(&state.active_origin);
         *origin_guard = Some(origin_key.clone());
     }
     {
-        let mut password_guard = state.pending_bootstrap_password.lock().unwrap();
+        let mut password_guard = lock_mutex_recover(&state.pending_bootstrap_password);
         *password_guard = trimmed_password.map(|secret_value| (origin_key, secret_value));
     }
 
@@ -408,7 +418,7 @@ fn remove_server(
     }
     let trimmed_url = url.trim().trim_end_matches('/');
     let updated_config = {
-        let mut config_guard = state.config.lock().unwrap();
+        let mut config_guard = lock_mutex_recover(&state.config);
         config_guard.servers.retain(|item| item.url != trimmed_url);
         if config_guard.last_server_url.as_deref() == Some(trimmed_url) {
             config_guard.last_server_url = None;
@@ -474,7 +484,7 @@ fn tablet_take_bootstrap_password(
         return None;
     };
     let current_origin = extract_origin_key(&current_url);
-    let mut password_guard = state.pending_bootstrap_password.lock().unwrap();
+    let mut password_guard = lock_mutex_recover(&state.pending_bootstrap_password);
     let matches_origin = password_guard
         .as_ref()
         .map_or(false, |(expected_origin, _)| expected_origin == &current_origin);
@@ -535,7 +545,7 @@ fn setup_system_tray(app_handle: &AppHandle, initial_always_on_top: bool) -> tau
                 "always_on_top" => {
                     let state = app.state::<SharedState>();
                     let next_value = {
-                        let mut config_guard = state.config.lock().unwrap();
+                        let mut config_guard = lock_mutex_recover(&state.config);
                         config_guard.always_on_top = !config_guard.always_on_top;
                         let saved_snapshot = config_guard.clone();
                         let _ = save_config_to_disk(&state.config_path, &saved_snapshot);

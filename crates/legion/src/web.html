@@ -2951,6 +2951,10 @@ catch (ignoredError) {
   let refreshTimer = null;
   let pollInterval = null;
   let relativeTimeInterval = null;
+  let refreshInFlight = false;
+  let refreshQueued = false;
+  let eventStreamConnected = false;
+  let lastOverviewPollAtMs = 0;
   let lastSuccessfulAt = null;
   let settingsOpen = false;
   let cropTargetKind = '';
@@ -7581,6 +7585,8 @@ catch (ignoredError) {
       currentEventSource.close();
       currentEventSource = null;
     }
+    eventStreamConnected = false;
+    refreshQueued = false;
     if (pollInterval) {
       clearInterval(pollInterval);
       pollInterval = null;
@@ -7620,6 +7626,7 @@ catch (ignoredError) {
     const streamUrl = '/api/user/events?password=' + encodeURIComponent(userPassword);
     currentEventSource = new EventSource(streamUrl);
     currentEventSource.onopen = () => {
+      eventStreamConnected = true;
       lastSuccessfulAt = new Date();
       updateStatusBar('connected');
     };
@@ -7627,11 +7634,23 @@ catch (ignoredError) {
       clearTimeout(refreshTimer);
       refreshTimer = setTimeout(refreshAll, 140);
     };
-    currentEventSource.onerror = () => updateStatusBar('connecting');
+    currentEventSource.onerror = () => {
+      eventStreamConnected = false;
+      updateStatusBar('connecting');
+    };
     if (pollInterval) {
       clearInterval(pollInterval);
     }
-    pollInterval = setInterval(refreshAll, 8000);
+    pollInterval = setInterval(() => {
+      if (document.hidden) {
+        return;
+      }
+      const elapsedSincePoll = Date.now() - lastOverviewPollAtMs;
+      if (eventStreamConnected && elapsedSincePoll < 30000) {
+        return;
+      }
+      refreshAll();
+    }, 10000);
     if (relativeTimeInterval) {
       clearInterval(relativeTimeInterval);
     }
@@ -7728,9 +7747,22 @@ catch (ignoredError) {
   }
 
   async function refreshAll() {
+    if (refreshInFlight) {
+      refreshQueued = true;
+      return;
+    }
+    refreshInFlight = true;
+    lastOverviewPollAtMs = Date.now();
     const startedAt = performance.now();
+    const abortController = new AbortController();
+    const timeoutTimer = setTimeout(() => {
+      abortController.abort();
+    }, 12000);
     try {
-      const response = await fetch('/api/user/overview', { headers: buildAuthOnlyHeaders() });
+      const response = await fetch('/api/user/overview', {
+        headers: buildAuthOnlyHeaders(),
+        signal: abortController.signal
+      });
       if (response.status === 401) {
         await lockDashboard('Authentication required.');
         return;
@@ -7743,8 +7775,19 @@ catch (ignoredError) {
       await applyOverviewData(overview, latencyMs);
     }
     catch (error) {
+      const errorMessage = (error && error.name === 'AbortError')
+        ? 'Request timed out'
+        : (error ? error.message : 'Request failed');
       updateStatusBar('error');
-      showStatusError(error.message);
+      showStatusError(errorMessage);
+    }
+    finally {
+      clearTimeout(timeoutTimer);
+      refreshInFlight = false;
+      if (refreshQueued && Boolean(userPassword)) {
+        refreshQueued = false;
+        setTimeout(refreshAll, 120);
+      }
     }
   }
 
@@ -10711,6 +10754,11 @@ catch (ignoredError) {
     document.addEventListener('click', (event) => {
       if (!exportMenu.contains(event.target) && !exportToggleBtn.contains(event.target)) {
         exportMenu.classList.add('hidden');
+      }
+    });
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden && Boolean(userPassword)) {
+        refreshAll();
       }
     });
     exportMenu.querySelectorAll('[data-export-format]').forEach((button) => {

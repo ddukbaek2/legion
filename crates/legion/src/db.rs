@@ -2444,7 +2444,15 @@ impl Store {
             }
         }
 
-        let dm_messages = self.segments.read_stream_all(STREAM_DM)?;
+        if agent_name_by_id.is_empty() {
+            return Ok(HashMap::new());
+        }
+        let min_cursor = agent_name_by_id
+            .keys()
+            .map(|agent_id| cursors.get(agent_id).copied().unwrap_or(0))
+            .min()
+            .unwrap_or(0);
+        let dm_messages = self.segments.read_stream_after(STREAM_DM, min_cursor, None)?;
         let mut counts: HashMap<String, i64> = HashMap::new();
         let allow_name_fallback = workspace_filter.map_or(true, |ws_id| ws_id == default_ws_id);
         for message in dm_messages {

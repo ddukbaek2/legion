@@ -598,6 +598,12 @@ pub struct ExportQuery {
 }
 
 #[derive(Deserialize)]
+pub struct UserEventsQuery {
+    #[serde(default)]
+    pub password: Option<String>,
+}
+
+#[derive(Deserialize)]
 pub struct FileUploadQuery {
     #[serde(default)]
     pub workspace_id: Option<String>,
@@ -895,6 +901,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
                 .layer(DefaultBodyLimit::max(MAX_FILE_BYTES * 2)),
         )
         // User Dashboard endpoints (mandatory password auth)
+        .route("/api/user/events", get(user_events))
         .route("/api/user/overview", get(user_overview))
         .route(
             "/api/user/workspaces",
@@ -1047,7 +1054,7 @@ async fn request_logging_middleware(request: Request, next: Next) -> Response {
         .filter(|value| !value.is_empty())
         .unwrap_or("-")
         .to_string();
-    let is_long_poll = path == "/api/wake/wait" || path == "/api/events";
+    let is_long_poll = path == "/api/wake/wait" || path == "/api/events" || path == "/api/user/events";
     let started_at = Instant::now();
 
     let response = next.run(request).await;
@@ -1943,6 +1950,93 @@ async fn user_delete_workspace_avatar(
     }
 }
 
+async fn user_events(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Query(query): Query<UserEventsQuery>,
+) -> Response {
+    let header_authorized = check_user_auth(&state, &headers);
+    let query_authorized = if header_authorized {
+        true
+    }
+    else {
+        match effective_user_password(&state) {
+            Some(expected_password) => {
+                let candidate_password = query
+                    .password
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|value| !value.is_empty());
+                candidate_password == Some(expected_password.as_str())
+            }
+            None => false,
+        }
+    };
+    if !query_authorized {
+        return (
+            StatusCode::UNAUTHORIZED,
+            Json(json!({"error": "UNAUTHORIZED"})),
+        )
+            .into_response();
+    }
+
+    let (sender, receiver) = tokio::sync::mpsc::channel::<Result<Bytes, std::io::Error>>(32);
+    let mut event_receiver = state.tx.subscribe();
+
+    tokio::spawn(async move {
+        let initial_comment = Bytes::from_static(b": connected\n\n");
+        if sender.send(Ok(initial_comment)).await.is_err() {
+            return;
+        }
+        let mut keepalive_interval = tokio::time::interval(Duration::from_secs(20));
+        keepalive_interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        loop {
+            tokio::select! {
+                _ = keepalive_interval.tick() => {
+                    if sender.send(Ok(Bytes::from_static(b": ping\n\n"))).await.is_err() {
+                        break;
+                    }
+                }
+                event_result = event_receiver.recv() => {
+                    match event_result {
+                        Ok(event_id) => {
+                            let frame = format!("data: {}\n\n", event_id);
+                            if sender.send(Ok(Bytes::from(frame))).await.is_err() {
+                                break;
+                            }
+                        }
+                        Err(broadcast::error::RecvError::Lagged(_)) => {
+                            if sender.send(Ok(Bytes::from_static(b"data: 0\n\n"))).await.is_err() {
+                                break;
+                            }
+                        }
+                        Err(broadcast::error::RecvError::Closed) => {
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+    });
+
+    let stream = ChannelByteStream { receiver };
+    let mut response = Response::new(Body::from_stream(stream));
+    *response.status_mut() = StatusCode::OK;
+    response.headers_mut().insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("text/event-stream; charset=utf-8"),
+    );
+    response.headers_mut().insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static("no-cache"),
+    );
+    response.headers_mut().insert(
+        "x-accel-buffering",
+        HeaderValue::from_static("no"),
+    );
+    response
+}
+
 async fn user_overview(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
@@ -1959,53 +2053,38 @@ async fn user_overview(
             Ok(ws_id) => ws_id,
             Err(error) => return store_error_json(error),
         };
-    let workspaces = match state.store.list_workspaces() {
-        Ok(items) => items,
-        Err(error) => return store_error_json(error),
-    };
-    let active_workspace = workspaces
-        .iter()
-        .find(|ws| ws.id == active_workspace_id)
-        .cloned();
-    let user_name = state
-        .store
-        .get_user_name()
-        .unwrap_or_else(|_| "human".to_string());
-    let mut agents = match state.store.list_agents_in_workspace(&active_workspace_id) {
-        Ok(items) => items,
-        Err(error) => return store_error_json(error),
-    };
-    for agent in &mut agents {
-        populate_wake_status(&state, agent);
-    }
-    let channels = match state.store.list_channels_in_workspace(&active_workspace_id) {
-        Ok(items) => items,
-        Err(error) => return store_error_json(error),
-    };
-    let messages = match state.store.recent_logs_in_workspace(&active_workspace_id, 200, 0) {
-        Ok(items) => items,
-        Err(error) => return store_error_json(error),
-    };
-    let files = match state.store.list_files_in_workspace(&active_workspace_id, None) {
-        Ok(items) => items,
-        Err(error) => return store_error_json(error),
-    };
-    let legion_name = active_workspace
-        .as_ref()
-        .map(|ws| ws.name.clone())
-        .unwrap_or_else(|| "Legion".to_string());
-    let legion_description = active_workspace
-        .as_ref()
-        .map(|ws| ws.description.clone())
-        .unwrap_or_default();
-    let user_profile = state.store.get_user_profile().ok();
-    let inbox_unread_count = state
-        .store
-        .count_user_inbox_unread_in_workspace(&active_workspace_id)
-        .unwrap_or(0);
-    (
-        StatusCode::OK,
-        Json(json!({
+    let state_clone = state.clone();
+    let blocking_result = tokio::task::spawn_blocking(move || -> Result<Value, StoreError> {
+        let workspaces = state_clone.store.list_workspaces()?;
+        let active_workspace = workspaces
+            .iter()
+            .find(|ws| ws.id == active_workspace_id)
+            .cloned();
+        let user_name = state_clone
+            .store
+            .get_user_name()
+            .unwrap_or_else(|_| "human".to_string());
+        let mut agents = state_clone.store.list_agents_in_workspace(&active_workspace_id)?;
+        for agent in &mut agents {
+            populate_wake_status(&state_clone, agent);
+        }
+        let channels = state_clone.store.list_channels_in_workspace(&active_workspace_id)?;
+        let messages = state_clone.store.recent_logs_in_workspace(&active_workspace_id, 200, 0)?;
+        let files = state_clone.store.list_files_in_workspace(&active_workspace_id, None)?;
+        let legion_name = active_workspace
+            .as_ref()
+            .map(|ws| ws.name.clone())
+            .unwrap_or_else(|| "Legion".to_string());
+        let legion_description = active_workspace
+            .as_ref()
+            .map(|ws| ws.description.clone())
+            .unwrap_or_default();
+        let user_profile = state_clone.store.get_user_profile().ok();
+        let inbox_unread_count = state_clone
+            .store
+            .count_user_inbox_unread_in_workspace(&active_workspace_id)
+            .unwrap_or(0);
+        Ok(json!({
             "user_name": user_name,
             "user_title": user_profile.as_ref().map(|p| p.title.as_str()).unwrap_or(""),
             "user_description": user_profile.as_ref().map(|p| p.description.as_str()).unwrap_or(""),
@@ -2021,8 +2100,18 @@ async fn user_overview(
             "channels": channels,
             "messages": messages,
             "files": files
-        })),
-    )
+        }))
+    })
+    .await;
+
+    match blocking_result {
+        Ok(Ok(overview_json)) => (StatusCode::OK, Json(overview_json)),
+        Ok(Err(store_error)) => store_error_json(store_error),
+        Err(join_error) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({"error": format!("overview task failed: {}", join_error)})),
+        ),
+    }
 }
 
 async fn user_list_agents(
@@ -10283,5 +10372,31 @@ mod tests {
         let dm_txt_body = dm_txt_response.text().await.unwrap();
         assert!(dm_txt_body.contains("direct helper message"));
         assert!(!dm_txt_body.contains("ops secret message"));
+    }
+
+    #[tokio::test]
+    async fn test_http_user_events_sse_auth_and_stream() {
+        let (base_url, _state) = spawn_test_server(Some("secret-user".to_string()), None).await;
+        let client = Client::new();
+
+        let unauthorized_response = client
+            .get(format!("{}/api/user/events", base_url))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(unauthorized_response.status(), StatusCode::UNAUTHORIZED);
+
+        let authorized_response = client
+            .get(format!("{}/api/user/events?password=secret-user", base_url))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(authorized_response.status(), StatusCode::OK);
+        let content_type = authorized_response
+            .headers()
+            .get(header::CONTENT_TYPE)
+            .and_then(|value| value.to_str().ok())
+            .unwrap_or("");
+        assert!(content_type.contains("text/event-stream"));
     }
 }
