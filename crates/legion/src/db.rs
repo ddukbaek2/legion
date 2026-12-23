@@ -493,7 +493,38 @@ pub struct Store {
     max_chunked_file_bytes: Arc<AtomicU64>,
 }
 
+fn lock_mutex_recover<'a, T>(
+    mutex: &'a Mutex<T>,
+    label: &str,
+) -> std::sync::MutexGuard<'a, T> {
+    match mutex.lock() {
+        Ok(guard) => guard,
+        Err(poisoned) => {
+            eprintln!("[legion] WARNING: recovered poisoned mutex ({})", label);
+            poisoned.into_inner()
+        }
+    }
+}
+
 impl Store {
+    fn lock_connection(&self) -> std::sync::MutexGuard<'_, Connection> {
+        lock_mutex_recover(&self.connection, "db.connection")
+    }
+
+    fn lock_memory_files(&self) -> std::sync::MutexGuard<'_, HashMap<String, Vec<u8>>> {
+        lock_mutex_recover(&self.memory_files, "db.memory_files")
+    }
+
+    fn lock_memory_avatars(&self) -> std::sync::MutexGuard<'_, HashMap<String, (String, Vec<u8>)>> {
+        lock_mutex_recover(&self.memory_avatars, "db.memory_avatars")
+    }
+
+    fn lock_upload_sessions(
+        &self,
+    ) -> std::sync::MutexGuard<'_, HashMap<String, Arc<Mutex<ChunkedUploadSession>>>> {
+        lock_mutex_recover(&self.upload_sessions, "db.upload_sessions")
+    }
+
     #[cfg(test)]
     pub fn open_memory() -> StoreResult<Self> {
         let connection = Connection::open_in_memory()?;
@@ -517,7 +548,7 @@ impl Store {
     fn is_supported_gen7_schema_version(version: &str) -> bool {
         matches!(
             version.trim(),
-            "0.3.6" | "0.3.7" | "0.3.8" | "0.3.9" | "0.3.10" | CURRENT_SCHEMA_VERSION
+            "0.3.6" | "0.3.7" | "0.3.8" | "0.3.9" | "0.3.10" | "0.3.11" | CURRENT_SCHEMA_VERSION
         )
     }
 
@@ -897,12 +928,12 @@ impl Store {
     }
 
     pub fn default_workspace_id(&self) -> StoreResult<String> {
-        let connection = self.connection.lock().unwrap();
+        let connection = self.lock_connection();
         self.default_workspace_id_locked(&connection)
     }
 
     pub fn resolve_workspace_id(&self, workspace_id: Option<&str>) -> StoreResult<String> {
-        let connection = self.connection.lock().unwrap();
+        let connection = self.lock_connection();
         self.resolve_workspace_id_locked(&connection, workspace_id)
     }
 
@@ -966,7 +997,7 @@ impl Store {
     }
 
     pub fn list_workspaces(&self) -> StoreResult<Vec<WorkspaceInfo>> {
-        let connection = self.connection.lock().unwrap();
+        let connection = self.lock_connection();
         let mut statement = connection.prepare(
             "SELECT id FROM workspaces ORDER BY sort_order ASC, created_at ASC",
         )?;
@@ -979,7 +1010,7 @@ impl Store {
     }
 
     pub fn get_workspace(&self, workspace_id: &str) -> StoreResult<WorkspaceInfo> {
-        let connection = self.connection.lock().unwrap();
+        let connection = self.lock_connection();
         self.get_workspace_locked(&connection, workspace_id.trim())
     }
 
@@ -1007,7 +1038,7 @@ impl Store {
             }
             None => String::new(),
         };
-        let connection = self.connection.lock().unwrap();
+        let connection = self.lock_connection();
         let duplicate = connection
             .query_row(
                 "SELECT 1 FROM workspaces WHERE name = ?1",
@@ -1050,7 +1081,7 @@ impl Store {
         workspace_id: &str,
         fields: WorkspaceUpdateFields<'_>,
     ) -> StoreResult<WorkspaceInfo> {
-        let connection = self.connection.lock().unwrap();
+        let connection = self.lock_connection();
         let existing = self.get_workspace_locked(&connection, workspace_id.trim())?;
         let resolved_name = match fields.name {
             Some(raw_name) => {
@@ -1118,7 +1149,7 @@ impl Store {
     }
 
     pub fn reorder_workspaces(&self, ordered_ids: &[String]) -> StoreResult<Vec<WorkspaceInfo>> {
-        let connection = self.connection.lock().unwrap();
+        let connection = self.lock_connection();
         let mut all_ids: Vec<String> = {
             let mut stmt = connection.prepare(
                 "SELECT id FROM workspaces ORDER BY sort_order ASC, created_at ASC",
@@ -1147,7 +1178,7 @@ impl Store {
 
     pub fn delete_workspace(&self, workspace_id: &str) -> StoreResult<()> {
         let trimmed_id = workspace_id.trim();
-        let connection = self.connection.lock().unwrap();
+        let connection = self.lock_connection();
         let _existing = self.get_workspace_locked(&connection, trimmed_id)?;
         let total_workspaces: i64 = connection.query_row(
             "SELECT COUNT(*) FROM workspaces",
@@ -1238,7 +1269,7 @@ impl Store {
             }
         }
         else {
-            let mut memory_map = self.memory_files.lock().unwrap();
+            let mut memory_map = self.lock_memory_files();
             for file_id in &file_ids {
                 memory_map.remove(file_id);
             }
@@ -1257,7 +1288,7 @@ impl Store {
         bytes: &[u8],
     ) -> StoreResult<WorkspaceInfo> {
         let resolved_mime = Self::validate_avatar_upload(mime_type, bytes)?;
-        let connection = self.connection.lock().unwrap();
+        let connection = self.lock_connection();
         let existing = self.get_workspace_locked(&connection, workspace_id.trim())?;
         let storage_key = format!("ws_{}", existing.id);
         let mime_key = format!("avatar_mime:ws:{}", existing.id);
@@ -1272,7 +1303,7 @@ impl Store {
     }
 
     pub fn get_workspace_avatar(&self, workspace_id: &str) -> StoreResult<(String, Vec<u8>)> {
-        let connection = self.connection.lock().unwrap();
+        let connection = self.lock_connection();
         let existing = self.get_workspace_locked(&connection, workspace_id.trim())?;
         if !existing.has_avatar {
             return Err(StoreError::NotFound("workspace avatar not found".to_string()));
@@ -1288,7 +1319,7 @@ impl Store {
     }
 
     pub fn delete_workspace_avatar(&self, workspace_id: &str) -> StoreResult<WorkspaceInfo> {
-        let connection = self.connection.lock().unwrap();
+        let connection = self.lock_connection();
         let existing = self.get_workspace_locked(&connection, workspace_id.trim())?;
         let storage_key = format!("ws_{}", existing.id);
         let mime_key = format!("avatar_mime:ws:{}", existing.id);
@@ -1307,7 +1338,7 @@ impl Store {
         if trimmed.is_empty() || trimmed.len() > 64 {
             return Ok(());
         }
-        let connection = self.connection.lock().unwrap();
+        let connection = self.lock_connection();
         let current: Option<String> = connection
             .query_row(
                 "SELECT client_version FROM agents WHERE id = ?1",
@@ -1454,7 +1485,7 @@ impl Store {
             0
         };
 
-        let connection = self.connection.lock().unwrap();
+        let connection = self.lock_connection();
         let workspace_id = self.resolve_workspace_id_locked(&connection, Some(raw_workspace_id))?;
         let now = Utc::now().to_rfc3339();
         let agent_id = generate_agent_id();
@@ -1565,7 +1596,7 @@ impl Store {
         fields: AgentUpdateFields<'_>,
     ) -> StoreResult<AgentInfo> {
         let trimmed_current_name = current_name.trim();
-        let mut connection = self.connection.lock().unwrap();
+        let mut connection = self.lock_connection();
         let workspace_id = self.resolve_workspace_id_locked(&connection, Some(raw_workspace_id))?;
         let existing = match self.get_agent_in_workspace_locked(&connection, &workspace_id, trimmed_current_name) {
             Ok(agent) => agent,
@@ -1800,7 +1831,7 @@ impl Store {
         requested_new_name: Option<&str>,
     ) -> StoreResult<AgentInfo> {
         let trimmed_source = source_name.trim();
-        let connection = self.connection.lock().unwrap();
+        let connection = self.lock_connection();
         let workspace_id = self.resolve_workspace_id_locked(&connection, Some(raw_workspace_id))?;
         let source = match self.get_agent_in_workspace_locked(&connection, &workspace_id, trimmed_source) {
             Ok(agent) => agent,
@@ -2010,7 +2041,7 @@ impl Store {
             save_encrypted_file(&persistence.avatars_dir, &persistence.key, storage_key, bytes)?;
         }
         else {
-            let mut memory_map = self.memory_avatars.lock().unwrap();
+            let mut memory_map = self.lock_memory_avatars();
             memory_map.insert(
                 storage_key.to_string(),
                 (resolved_mime.to_string(), bytes.to_vec()),
@@ -2043,7 +2074,7 @@ impl Store {
             load_encrypted_file(&persistence.avatars_dir, &persistence.key, storage_key)?
         }
         else {
-            let memory_map = self.memory_avatars.lock().unwrap();
+            let memory_map = self.lock_memory_avatars();
             memory_map
                 .get(storage_key)
                 .map(|(_, data)| data.clone())
@@ -2060,7 +2091,7 @@ impl Store {
             }
         }
         else {
-            let mut memory_map = self.memory_avatars.lock().unwrap();
+            let mut memory_map = self.lock_memory_avatars();
             memory_map.remove(storage_key);
         }
     }
@@ -2083,7 +2114,7 @@ impl Store {
         bytes: &[u8],
     ) -> StoreResult<AgentInfo> {
         let resolved_mime = Self::validate_avatar_upload(mime_type, bytes)?;
-        let connection = self.connection.lock().unwrap();
+        let connection = self.lock_connection();
         let workspace_id = self.resolve_workspace_id_locked(&connection, Some(raw_workspace_id))?;
         let existing = match self.get_agent_in_workspace_locked(&connection, &workspace_id, agent_name.trim()) {
             Ok(agent) => agent,
@@ -2115,7 +2146,7 @@ impl Store {
         raw_workspace_id: &str,
         agent_name: &str,
     ) -> StoreResult<(String, Vec<u8>)> {
-        let connection = self.connection.lock().unwrap();
+        let connection = self.lock_connection();
         let workspace_id = self.resolve_workspace_id_locked(&connection, Some(raw_workspace_id))?;
         let existing = match self.get_agent_in_workspace_locked(&connection, &workspace_id, agent_name.trim()) {
             Ok(agent) => agent,
@@ -2141,7 +2172,7 @@ impl Store {
         raw_workspace_id: &str,
         agent_name: &str,
     ) -> StoreResult<AgentInfo> {
-        let connection = self.connection.lock().unwrap();
+        let connection = self.lock_connection();
         let workspace_id = self.resolve_workspace_id_locked(&connection, Some(raw_workspace_id))?;
         let existing = match self.get_agent_in_workspace_locked(&connection, &workspace_id, agent_name.trim()) {
             Ok(agent) => agent,
@@ -2172,7 +2203,7 @@ impl Store {
         agent_name: &str,
     ) -> StoreResult<AgentInfo> {
         let trimmed_name = agent_name.trim();
-        let connection = self.connection.lock().unwrap();
+        let connection = self.lock_connection();
         let workspace_id = self.resolve_workspace_id_locked(&connection, Some(raw_workspace_id))?;
         let existing = match self.get_agent_in_workspace_locked(&connection, &workspace_id, trimmed_name) {
             Ok(agent) => agent,
@@ -2202,7 +2233,7 @@ impl Store {
         raw_workspace_id: &str,
         agent_name: &str,
     ) -> StoreResult<()> {
-        let connection = self.connection.lock().unwrap();
+        let connection = self.lock_connection();
         let workspace_id = self.resolve_workspace_id_locked(&connection, Some(raw_workspace_id))?;
         let removed_id = self.agent_id_in_workspace_locked(&connection, &workspace_id, agent_name.trim())?;
         let Some(ref agent_id) = removed_id else {
@@ -2278,7 +2309,7 @@ impl Store {
                 }
             }
             else {
-                let mut memory_map = self.memory_avatars.lock().unwrap();
+                let mut memory_map = self.lock_memory_avatars();
                 memory_map.remove(&agent_id);
             }
         }
@@ -2290,7 +2321,7 @@ impl Store {
         if trimmed_token.is_empty() {
             return Ok(None);
         }
-        let connection = self.connection.lock().unwrap();
+        let connection = self.lock_connection();
         let found_id: Option<String> = connection
             .query_row(
                 "SELECT id FROM agents WHERE token = ?1",
@@ -2320,7 +2351,7 @@ impl Store {
         raw_workspace_id: &str,
         agent_name: &str,
     ) -> StoreResult<AgentInfo> {
-        let connection = self.connection.lock().unwrap();
+        let connection = self.lock_connection();
         let workspace_id = self.resolve_workspace_id_locked(&connection, Some(raw_workspace_id))?;
         match self.get_agent_in_workspace_locked(&connection, &workspace_id, agent_name.trim()) {
             Ok(agent) => Ok(agent),
@@ -2413,7 +2444,15 @@ impl Store {
             }
         }
 
-        let dm_messages = self.segments.read_stream_all(STREAM_DM)?;
+        if agent_name_by_id.is_empty() {
+            return Ok(HashMap::new());
+        }
+        let min_cursor = agent_name_by_id
+            .keys()
+            .map(|agent_id| cursors.get(agent_id).copied().unwrap_or(0))
+            .min()
+            .unwrap_or(0);
+        let dm_messages = self.segments.read_stream_after(STREAM_DM, min_cursor, None)?;
         let mut counts: HashMap<String, i64> = HashMap::new();
         let allow_name_fallback = workspace_filter.map_or(true, |ws_id| ws_id == default_ws_id);
         for message in dm_messages {
@@ -2681,7 +2720,7 @@ impl Store {
     }
 
     pub fn list_agents_in_workspace(&self, raw_workspace_id: &str) -> StoreResult<Vec<AgentInfo>> {
-        let connection = self.connection.lock().unwrap();
+        let connection = self.lock_connection();
         let workspace_id = self.resolve_workspace_id_locked(&connection, Some(raw_workspace_id))?;
         self.list_agents_in_workspace_locked(&connection, &workspace_id)
     }
@@ -2744,7 +2783,7 @@ impl Store {
         raw_workspace_id: &str,
         agent_name: &str,
     ) -> StoreResult<Vec<AgentInfo>> {
-        let connection = self.connection.lock().unwrap();
+        let connection = self.lock_connection();
         let workspace_id = self.resolve_workspace_id_locked(&connection, Some(raw_workspace_id))?;
         let me = match self.get_agent_in_workspace_locked(&connection, &workspace_id, agent_name.trim()) {
             Ok(agent) => agent,
@@ -2878,7 +2917,7 @@ impl Store {
         };
         let resolved_topic = topic.unwrap_or("").trim().to_string();
         let resolved_memo = memo.unwrap_or("").trim().to_string();
-        let connection = self.connection.lock().unwrap();
+        let connection = self.lock_connection();
         let workspace_id = self.resolve_workspace_id_locked(&connection, Some(raw_workspace_id))?;
         let channel_id = generate_channel_id();
         let now = Utc::now().to_rfc3339();
@@ -2985,7 +3024,7 @@ impl Store {
         id_or_name: &str,
         fields: ChannelUpdateFields<'_>,
     ) -> StoreResult<ChannelInfo> {
-        let mut connection = self.connection.lock().unwrap();
+        let mut connection = self.lock_connection();
         let workspace_id = self.resolve_workspace_id_locked(&connection, Some(raw_workspace_id))?;
         let Some((existing_id, current_name)) =
             self.resolve_channel_in_workspace_locked(&connection, &workspace_id, id_or_name)?
@@ -3207,7 +3246,7 @@ impl Store {
         channel_id_or_name: &str,
         speaker_names: &[String],
     ) -> StoreResult<ChannelInfo> {
-        let connection = self.connection.lock().unwrap();
+        let connection = self.lock_connection();
         let workspace_id = self.resolve_workspace_id_locked(&connection, Some(raw_workspace_id))?;
         let Some((channel_id, _channel_name)) =
             self.resolve_channel_in_workspace_locked(&connection, &workspace_id, channel_id_or_name)?
@@ -3236,7 +3275,7 @@ impl Store {
         agent_name: &str,
         can_wake: bool,
     ) -> StoreResult<ChannelInfo> {
-        let connection = self.connection.lock().unwrap();
+        let connection = self.lock_connection();
         let workspace_id = self.resolve_workspace_id_locked(&connection, Some(raw_workspace_id))?;
         let Some((channel_id, _channel_name)) =
             self.resolve_channel_in_workspace_locked(&connection, &workspace_id, channel_id_or_name)?
@@ -3309,7 +3348,7 @@ impl Store {
                 ));
             }
         };
-        let connection = self.connection.lock().unwrap();
+        let connection = self.lock_connection();
         let workspace_id = self.resolve_workspace_id_locked(&connection, Some(raw_workspace_id))?;
         let Some((channel_id, _channel_name)) =
             self.resolve_channel_in_workspace_locked(&connection, &workspace_id, channel_id_or_name)?
@@ -3350,7 +3389,7 @@ impl Store {
         bytes: &[u8],
     ) -> StoreResult<ChannelInfo> {
         let resolved_mime = Self::validate_avatar_upload(mime_type, bytes)?;
-        let connection = self.connection.lock().unwrap();
+        let connection = self.lock_connection();
         let workspace_id = self.resolve_workspace_id_locked(&connection, Some(raw_workspace_id))?;
         let Some((channel_id, _channel_name)) =
             self.resolve_channel_in_workspace_locked(&connection, &workspace_id, channel_id_or_name)?
@@ -3379,7 +3418,7 @@ impl Store {
         raw_workspace_id: &str,
         channel_id_or_name: &str,
     ) -> StoreResult<(String, Vec<u8>)> {
-        let connection = self.connection.lock().unwrap();
+        let connection = self.lock_connection();
         let workspace_id = self.resolve_workspace_id_locked(&connection, Some(raw_workspace_id))?;
         let Some((channel_id, _)) =
             self.resolve_channel_in_workspace_locked(&connection, &workspace_id, channel_id_or_name)?
@@ -3410,7 +3449,7 @@ impl Store {
         raw_workspace_id: &str,
         channel_id_or_name: &str,
     ) -> StoreResult<ChannelInfo> {
-        let connection = self.connection.lock().unwrap();
+        let connection = self.lock_connection();
         let workspace_id = self.resolve_workspace_id_locked(&connection, Some(raw_workspace_id))?;
         let Some((channel_id, _channel_name)) =
             self.resolve_channel_in_workspace_locked(&connection, &workspace_id, channel_id_or_name)?
@@ -3442,7 +3481,7 @@ impl Store {
         raw_workspace_id: &str,
         target: &str,
     ) -> StoreResult<Option<(String, i64, i64)>> {
-        let connection = self.connection.lock().unwrap();
+        let connection = self.lock_connection();
         let workspace_id = self.resolve_workspace_id_locked(&connection, Some(raw_workspace_id))?;
         let Some((channel_id, channel_name)) =
             self.resolve_channel_in_workspace_locked(&connection, &workspace_id, target.trim())?
@@ -3489,7 +3528,7 @@ impl Store {
         raw_workspace_id: &str,
         id_or_name: &str,
     ) -> StoreResult<()> {
-        let connection = self.connection.lock().unwrap();
+        let connection = self.lock_connection();
         let workspace_id = self.resolve_workspace_id_locked(&connection, Some(raw_workspace_id))?;
         let resolved = self.resolve_channel_in_workspace_locked(&connection, &workspace_id, id_or_name)?;
         let Some((channel_id, channel_name)) = resolved else {
@@ -3528,7 +3567,7 @@ impl Store {
             }
         }
         else {
-            let mut memory_map = self.memory_files.lock().unwrap();
+            let mut memory_map = self.lock_memory_files();
             for file_id in &file_ids {
                 memory_map.remove(file_id);
             }
@@ -3680,7 +3719,7 @@ impl Store {
     }
 
     pub fn list_channels_in_workspace(&self, raw_workspace_id: &str) -> StoreResult<Vec<ChannelInfo>> {
-        let connection = self.connection.lock().unwrap();
+        let connection = self.lock_connection();
         let workspace_id = self.resolve_workspace_id_locked(&connection, Some(raw_workspace_id))?;
         let mut statement =
             connection.prepare("SELECT id FROM channels WHERE workspace_id = ?1 ORDER BY name ASC")?;
@@ -3702,7 +3741,7 @@ impl Store {
         &self,
         raw_workspace_id: &str,
     ) -> StoreResult<HashMap<String, String>> {
-        let connection = self.connection.lock().unwrap();
+        let connection = self.lock_connection();
         let workspace_id = self.resolve_workspace_id_locked(&connection, Some(raw_workspace_id))?;
         let mut statement = connection.prepare(
             "SELECT name, system_prompt FROM channels WHERE workspace_id = ?1 AND system_prompt != ''",
@@ -3738,7 +3777,7 @@ impl Store {
                 "agent name cannot be empty".to_string(),
             ));
         }
-        let connection = self.connection.lock().unwrap();
+        let connection = self.lock_connection();
         let workspace_id = self.resolve_workspace_id_locked(&connection, Some(raw_workspace_id))?;
         let Some((channel_id, channel_name)) =
             self.resolve_channel_in_workspace_locked(&connection, &workspace_id, raw_channel)?
@@ -3798,7 +3837,7 @@ impl Store {
         raw_channel: &str,
         agent_name: &str,
     ) -> StoreResult<Option<i64>> {
-        let connection = self.connection.lock().unwrap();
+        let connection = self.lock_connection();
         let workspace_id = self.resolve_workspace_id_locked(&connection, Some(raw_workspace_id))?;
         let resolved =
             self.resolve_channel_in_workspace_locked(&connection, &workspace_id, raw_channel)?;
@@ -3930,7 +3969,7 @@ impl Store {
         let (prefix_reply_id, _) = strip_leading_reply_directive(payload);
         let effective_reply_to = options.reply_to.or(prefix_reply_id);
 
-        let connection = self.connection.lock().unwrap();
+        let connection = self.lock_connection();
         let workspace_id = self.resolve_workspace_id_locked(&connection, Some(raw_workspace_id))?;
         let reply_parent: Option<(String, StoredMessage)> = match effective_reply_to {
             Some(reply_id) => {
@@ -4429,7 +4468,7 @@ impl Store {
         limit: Option<usize>,
         advance_cursor: bool,
     ) -> StoreResult<Vec<MessageRecord>> {
-        let connection = self.connection.lock().unwrap();
+        let connection = self.lock_connection();
         let workspace_id = self.resolve_workspace_id_locked(&connection, Some(raw_workspace_id))?;
         let default_ws_id = self.default_workspace_id_locked(&connection).unwrap_or_default();
         let agent = self.get_agent_in_workspace_locked(&connection, &workspace_id, agent_name.trim())?;
@@ -4594,7 +4633,7 @@ impl Store {
         agent_name: &str,
         history_query: &HistoryQuery,
     ) -> StoreResult<Vec<MessageRecord>> {
-        let connection = self.connection.lock().unwrap();
+        let connection = self.lock_connection();
         let workspace_id = self.resolve_workspace_id_locked(&connection, Some(raw_workspace_id))?;
         let default_ws_id = self.default_workspace_id_locked(&connection).unwrap_or_default();
         let agent = self.get_agent_in_workspace_locked(&connection, &workspace_id, agent_name.trim())?;
@@ -4780,7 +4819,7 @@ impl Store {
         after_id: i64,
     ) -> StoreResult<Vec<MessageRecord>> {
         let clamped_limit = limit.clamp(0, 50_000) as usize;
-        let connection = self.connection.lock().unwrap();
+        let connection = self.lock_connection();
         let workspace_id = self.resolve_workspace_id_locked(&connection, Some(raw_workspace_id))?;
         let mut combined = self.collect_workspace_messages_locked(&connection, &workspace_id)?;
         if after_id > 0 {
@@ -4808,7 +4847,7 @@ impl Store {
         agent_name: &str,
         limit: usize,
     ) -> StoreResult<Vec<MessageRecord>> {
-        let connection = self.connection.lock().unwrap();
+        let connection = self.lock_connection();
         let workspace_id = self.resolve_workspace_id_locked(&connection, Some(raw_workspace_id))?;
         let agent = match self.get_agent_in_workspace_locked(&connection, &workspace_id, agent_name.trim()) {
             Ok(found) => found,
@@ -4850,7 +4889,7 @@ impl Store {
         channel_id_or_name: &str,
         limit: usize,
     ) -> StoreResult<Vec<MessageRecord>> {
-        let connection = self.connection.lock().unwrap();
+        let connection = self.lock_connection();
         let workspace_id = self.resolve_workspace_id_locked(&connection, Some(raw_workspace_id))?;
         let Some((channel_id, _channel_name)) =
             self.resolve_channel_in_workspace_locked(&connection, &workspace_id, channel_id_or_name)?
@@ -4988,7 +5027,7 @@ impl Store {
         limit: usize,
     ) -> StoreResult<Vec<MessageRecord>> {
         let clamped_limit = limit.clamp(1, 50_000);
-        let connection = self.connection.lock().unwrap();
+        let connection = self.lock_connection();
         let workspace_id = self.resolve_workspace_id_locked(&connection, Some(raw_workspace_id))?;
         let combined =
             self.collect_workspace_messages_tail_locked(&connection, &workspace_id, clamped_limit)?;
@@ -5053,7 +5092,7 @@ impl Store {
         raw_workspace_id: &str,
         limit: usize,
     ) -> StoreResult<Vec<MessageRecord>> {
-        let connection = self.connection.lock().unwrap();
+        let connection = self.lock_connection();
         let workspace_id = self.resolve_workspace_id_locked(&connection, Some(raw_workspace_id))?;
         let user_name = self.get_user_name_locked(&connection);
         let mut matched =
@@ -5119,7 +5158,7 @@ impl Store {
         if message_id <= 0 {
             return Ok(None);
         }
-        let connection = self.connection.lock().unwrap();
+        let connection = self.lock_connection();
         let workspace_id = self.resolve_workspace_id_locked(&connection, Some(raw_workspace_id))?;
         let Some(stored_message) =
             self.find_stored_message_by_id_in_workspace_locked(&connection, &workspace_id, message_id)?
@@ -5142,7 +5181,7 @@ impl Store {
             return Ok(Vec::new());
         }
         let clamped_limit = limit.clamp(1, 500);
-        let connection = self.connection.lock().unwrap();
+        let connection = self.lock_connection();
         let workspace_id = self.resolve_workspace_id_locked(&connection, Some(raw_workspace_id))?;
 
         if let Some(exact_message_id) = parse_exact_message_id_query(trimmed_query) {
@@ -5320,7 +5359,7 @@ impl Store {
             return Ok(Vec::new());
         }
         let clamped_limit = limit.clamp(20, 500);
-        let connection = self.connection.lock().unwrap();
+        let connection = self.lock_connection();
         let workspace_id = self.resolve_workspace_id_locked(&connection, Some(raw_workspace_id))?;
 
         let mut candidates: Vec<StoredMessage> = match scope {
@@ -5463,7 +5502,7 @@ impl Store {
     }
 
     pub fn count_user_inbox_unread_in_workspace(&self, raw_workspace_id: &str) -> StoreResult<i64> {
-        let connection = self.connection.lock().unwrap();
+        let connection = self.lock_connection();
         let workspace_id = self.resolve_workspace_id_locked(&connection, Some(raw_workspace_id))?;
         self.count_user_inbox_unread_in_workspace_locked(&connection, &workspace_id)
     }
@@ -5474,7 +5513,7 @@ impl Store {
     }
 
     pub fn ack_user_inbox_in_workspace(&self, raw_workspace_id: &str) -> StoreResult<i64> {
-        let connection = self.connection.lock().unwrap();
+        let connection = self.lock_connection();
         let workspace_id = self.resolve_workspace_id_locked(&connection, Some(raw_workspace_id))?;
         let default_ws_id = self.default_workspace_id_locked(&connection).unwrap_or_default();
         let user_name = self.get_user_name_locked(&connection);
@@ -5513,7 +5552,7 @@ impl Store {
         raw_workspace_id: &str,
         agent_name: &str,
     ) -> StoreResult<i64> {
-        let connection = self.connection.lock().unwrap();
+        let connection = self.lock_connection();
         let workspace_id = self.resolve_workspace_id_locked(&connection, Some(raw_workspace_id))?;
         let agent = match self.get_agent_in_workspace_locked(&connection, &workspace_id, agent_name.trim()) {
             Ok(found) => found,
@@ -5547,7 +5586,7 @@ impl Store {
     }
 
     pub fn get_legion_info(&self) -> StoreResult<(String, String)> {
-        let connection = self.connection.lock().unwrap();
+        let connection = self.lock_connection();
         if let Ok(default_ws_id) = self.default_workspace_id_locked(&connection) {
             if let Ok(ws) = self.get_workspace_locked(&connection, &default_ws_id) {
                 return Ok((ws.name, ws.description));
@@ -5575,7 +5614,7 @@ impl Store {
         legion_name: Option<&str>,
         legion_description: Option<&str>,
     ) -> StoreResult<(String, String)> {
-        let connection = self.connection.lock().unwrap();
+        let connection = self.lock_connection();
         if let Some(name) = legion_name {
             connection.execute(
                 "INSERT INTO settings (key, value) VALUES ('legion_name', ?1)
@@ -5664,7 +5703,7 @@ impl Store {
         let now = Utc::now().to_rfc3339();
         let size_bytes = data.len() as i64;
 
-        let connection = self.connection.lock().unwrap();
+        let connection = self.lock_connection();
         let workspace_id = self.resolve_workspace_id_locked(&connection, Some(raw_workspace_id))?;
         let trimmed_channel = if let Some(resolved) =
             self.resolve_channel_name_in_workspace_locked(&connection, &workspace_id, trimmed_raw_channel)?
@@ -5685,7 +5724,7 @@ impl Store {
             save_encrypted_file(&persistence.files_dir, &persistence.key, &file_id, data)?;
         }
         else {
-            let mut memory_map = self.memory_files.lock().unwrap();
+            let mut memory_map = self.lock_memory_files();
             memory_map.insert(file_id.clone(), data.to_vec());
         }
 
@@ -5727,7 +5766,7 @@ impl Store {
         raw_workspace_id: &str,
         channel_filter: Option<&str>,
     ) -> StoreResult<Vec<FileInfo>> {
-        let connection = self.connection.lock().unwrap();
+        let connection = self.lock_connection();
         let workspace_id = self.resolve_workspace_id_locked(&connection, Some(raw_workspace_id))?;
         if let Some(raw_channel) = channel_filter {
             let normalized = self
@@ -5757,7 +5796,7 @@ impl Store {
     }
 
     pub fn is_file_in_workspace(&self, file_id: &str, workspace_id: &str) -> bool {
-        let connection = self.connection.lock().unwrap();
+        let connection = self.lock_connection();
         let found: Option<String> = connection
             .query_row(
                 "SELECT workspace_id FROM files WHERE id = ?1",
@@ -5772,7 +5811,7 @@ impl Store {
     }
 
     pub fn get_file_with_bytes(&self, file_id: &str) -> StoreResult<(FileInfo, Vec<u8>)> {
-        let connection = self.connection.lock().unwrap();
+        let connection = self.lock_connection();
         let info = match connection.query_row(
             "SELECT id, message_id, channel, uploader, name, mime_type, size_bytes, created_at
              FROM files WHERE id = ?1",
@@ -5792,7 +5831,7 @@ impl Store {
             load_encrypted_file(&persistence.files_dir, &persistence.key, &info.id)?
         }
         else {
-            let memory_map = self.memory_files.lock().unwrap();
+            let memory_map = self.lock_memory_files();
             let raw_bytes = memory_map
                 .get(&info.id)
                 .ok_or_else(|| StoreError::NotFound("file payload missing".to_string()))?;
@@ -5811,7 +5850,7 @@ impl Store {
     }
 
     pub fn open_file_stream(&self, file_id: &str) -> StoreResult<(FileInfo, FilePayloadReader)> {
-        let connection = self.connection.lock().unwrap();
+        let connection = self.lock_connection();
         let info = match connection.query_row(
             "SELECT id, message_id, channel, uploader, name, mime_type, size_bytes, created_at
              FROM files WHERE id = ?1",
@@ -5833,7 +5872,7 @@ impl Store {
             return Ok((info, reader));
         }
 
-        let memory_map = self.memory_files.lock().unwrap();
+        let memory_map = self.lock_memory_files();
         let raw_bytes = memory_map
             .get(&info.id)
             .ok_or_else(|| StoreError::NotFound("file payload missing".to_string()))?;
@@ -5858,7 +5897,7 @@ impl Store {
     fn cleanup_stale_upload_sessions(&self) {
         let now_secs = Utc::now().timestamp();
         let stale_sessions: Vec<Arc<Mutex<ChunkedUploadSession>>> = {
-            let mut sessions = self.upload_sessions.lock().unwrap();
+            let mut sessions = self.lock_upload_sessions();
             let mut stale_keys = Vec::new();
             let mut removed = Vec::new();
             for (upload_id, session_arc) in sessions.iter() {
@@ -5916,7 +5955,7 @@ impl Store {
         let filename = sanitize_filename(raw_filename);
         let mime_type = detect_mime_type(&filename, header_mime);
 
-        let connection = self.connection.lock().unwrap();
+        let connection = self.lock_connection();
         let workspace_id = self.resolve_workspace_id_locked(&connection, Some(raw_workspace_id))?;
         let trimmed_channel = if let Some(resolved) =
             self.resolve_channel_name_in_workspace_locked(&connection, &workspace_id, trimmed_raw_channel)?
@@ -5975,7 +6014,7 @@ impl Store {
             sink,
         };
         {
-            let mut sessions = self.upload_sessions.lock().unwrap();
+            let mut sessions = self.lock_upload_sessions();
             sessions.insert(upload_id.clone(), Arc::new(Mutex::new(session)));
         }
 
@@ -6004,7 +6043,7 @@ impl Store {
         }
 
         let session_arc = {
-            let sessions = self.upload_sessions.lock().unwrap();
+            let sessions = self.lock_upload_sessions();
             sessions
                 .get(upload_id.trim())
                 .cloned()
@@ -6012,7 +6051,7 @@ impl Store {
         };
 
         let max_file_bytes = self.max_chunked_file_bytes();
-        let mut session = session_arc.lock().unwrap();
+        let mut session = lock_mutex_recover(&session_arc, "db.upload_session");
         if session.workspace_id != workspace_id || session.uploader != uploader.trim() {
             return Err(StoreError::Forbidden(
                 "upload session belongs to another owner".to_string(),
@@ -6076,7 +6115,7 @@ impl Store {
     ) -> StoreResult<FileInfo> {
         let trimmed_upload_id = upload_id.trim();
         let session_arc = {
-            let sessions = self.upload_sessions.lock().unwrap();
+            let sessions = self.lock_upload_sessions();
             sessions
                 .get(trimmed_upload_id)
                 .cloned()
@@ -6084,7 +6123,7 @@ impl Store {
         };
 
         {
-            let session = session_arc.lock().unwrap();
+            let session = lock_mutex_recover(&session_arc, "db.upload_session");
             if session.workspace_id != workspace_id || session.uploader != uploader.trim() {
                 return Err(StoreError::Forbidden(
                     "upload session belongs to another owner".to_string(),
@@ -6104,14 +6143,17 @@ impl Store {
         }
 
         {
-            let mut sessions = self.upload_sessions.lock().unwrap();
+            let mut sessions = self.lock_upload_sessions();
             sessions.remove(trimmed_upload_id);
         }
 
         let session_mutex = Arc::try_unwrap(session_arc).map_err(|_| {
             StoreError::Validation("upload session is still active".to_string())
         })?;
-        let mut session = session_mutex.into_inner().unwrap();
+        let mut session = session_mutex.into_inner().unwrap_or_else(|poisoned| {
+            eprintln!("[legion] WARNING: recovered poisoned upload session mutex");
+            poisoned.into_inner()
+        });
 
         let end_marker = 0u32.to_be_bytes();
         match &mut session.sink {
@@ -6128,14 +6170,14 @@ impl Store {
             ChunkUploadSink::Memory { buffer, .. } => {
                 buffer.extend_from_slice(&end_marker);
                 let finished_bytes = std::mem::take(buffer);
-                let mut memory_map = self.memory_files.lock().unwrap();
+                let mut memory_map = self.lock_memory_files();
                 memory_map.insert(session.file_id.clone(), finished_bytes);
             }
         }
 
         let now = Utc::now().to_rfc3339();
         let size_bytes = session.received_bytes as i64;
-        let connection = self.connection.lock().unwrap();
+        let connection = self.lock_connection();
         connection.execute(
             "INSERT INTO files (id, workspace_id, name, mime_type, size_bytes, uploader, channel, message_id, created_at)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, NULL, ?8)",
@@ -6172,14 +6214,14 @@ impl Store {
     ) -> StoreResult<()> {
         let trimmed_upload_id = upload_id.trim();
         let session_arc = {
-            let sessions = self.upload_sessions.lock().unwrap();
+            let sessions = self.lock_upload_sessions();
             sessions
                 .get(trimmed_upload_id)
                 .cloned()
                 .ok_or_else(|| StoreError::NotFound("upload session not found".to_string()))?
         };
         {
-            let session = session_arc.lock().unwrap();
+            let session = lock_mutex_recover(&session_arc, "db.upload_session");
             if session.workspace_id != workspace_id || session.uploader != uploader.trim() {
                 return Err(StoreError::Forbidden(
                     "upload session belongs to another owner".to_string(),
@@ -6187,7 +6229,7 @@ impl Store {
             }
         }
         {
-            let mut sessions = self.upload_sessions.lock().unwrap();
+            let mut sessions = self.lock_upload_sessions();
             sessions.remove(trimmed_upload_id);
         }
         if let Ok(session) = session_arc.lock() {
@@ -6200,7 +6242,7 @@ impl Store {
 
     pub fn delete_file(&self, file_id: &str) -> StoreResult<()> {
         let trimmed_id = file_id.trim();
-        let connection = self.connection.lock().unwrap();
+        let connection = self.lock_connection();
         let affected = connection.execute("DELETE FROM files WHERE id = ?1", params![trimmed_id])?;
         if affected == 0 {
             return Err(StoreError::NotFound("file not found".to_string()));
@@ -6215,14 +6257,14 @@ impl Store {
             }
         }
         else {
-            let mut memory_map = self.memory_files.lock().unwrap();
+            let mut memory_map = self.lock_memory_files();
             memory_map.remove(trimmed_id);
         }
         Ok(())
     }
 
     pub fn get_wake_config(&self) -> StoreResult<WakeConfig> {
-        let connection = self.connection.lock().unwrap();
+        let connection = self.lock_connection();
         let url_raw: Option<String> = connection
             .query_row(
                 "SELECT value FROM settings WHERE key = 'wake_webhook_url'",
@@ -6248,7 +6290,7 @@ impl Store {
         let trimmed_url = config.webhook_url.trim().to_string();
         let trimmed_token = config.webhook_token.trim().to_string();
 
-        let connection = self.connection.lock().unwrap();
+        let connection = self.lock_connection();
         connection.execute(
             "INSERT INTO settings (key, value) VALUES ('wake_webhook_url', ?1)
              ON CONFLICT(key) DO UPDATE SET value = excluded.value",
@@ -6277,7 +6319,7 @@ impl Store {
         raw_workspace_id: &str,
         agent_name: &str,
     ) -> StoreResult<i64> {
-        let connection = self.connection.lock().unwrap();
+        let connection = self.lock_connection();
         let workspace_id = self.resolve_workspace_id_locked(&connection, Some(raw_workspace_id))?;
         let default_ws_id = self.default_workspace_id_locked(&connection).unwrap_or_default();
         let agent = self.get_agent_in_workspace_locked(&connection, &workspace_id, agent_name.trim())?;
@@ -6326,7 +6368,7 @@ impl Store {
         agent_name: &str,
         channel_id_or_name: &str,
     ) -> StoreResult<i64> {
-        let connection = self.connection.lock().unwrap();
+        let connection = self.lock_connection();
         let workspace_id = self.resolve_workspace_id_locked(&connection, Some(raw_workspace_id))?;
         let Some((channel_id, _channel_name)) =
             self.resolve_channel_in_workspace_locked(&connection, &workspace_id, channel_id_or_name)?
@@ -6358,7 +6400,7 @@ impl Store {
     }
 
     pub fn get_user_name(&self) -> StoreResult<String> {
-        let connection = self.connection.lock().unwrap();
+        let connection = self.lock_connection();
         let stored: Option<String> = connection
             .query_row(
                 "SELECT value FROM settings WHERE key = 'user_name'",
@@ -6379,7 +6421,7 @@ impl Store {
                 "user name cannot be empty".to_string(),
             ));
         }
-        let connection = self.connection.lock().unwrap();
+        let connection = self.lock_connection();
         connection.execute(
             "INSERT INTO settings (key, value) VALUES ('user_name', ?1)
              ON CONFLICT(key) DO UPDATE SET value = excluded.value",
@@ -6414,7 +6456,7 @@ impl Store {
     }
 
     pub fn get_user_profile(&self) -> StoreResult<UserProfile> {
-        let connection = self.connection.lock().unwrap();
+        let connection = self.lock_connection();
         let stored_name = self.get_setting_locked(&connection, "user_name");
         let name = if stored_name.trim().is_empty() {
             "human".to_string()
@@ -6440,7 +6482,7 @@ impl Store {
         title: Option<&str>,
         description: Option<&str>,
     ) -> StoreResult<UserProfile> {
-        let connection = self.connection.lock().unwrap();
+        let connection = self.lock_connection();
         if let Some(title_value) = title {
             self.set_setting_locked(&connection, "user_title", title_value.trim())?;
         }
@@ -6458,7 +6500,7 @@ impl Store {
         bytes: &[u8],
     ) -> StoreResult<UserProfile> {
         let resolved_mime = Self::validate_avatar_upload(mime_type, bytes)?;
-        let connection = self.connection.lock().unwrap();
+        let connection = self.lock_connection();
         self.store_avatar_blob_locked(
             &connection,
             "__user__",
@@ -6474,7 +6516,7 @@ impl Store {
     }
 
     pub fn get_plugin_enabled_map(&self) -> StoreResult<HashMap<String, bool>> {
-        let connection = self.connection.lock().unwrap();
+        let connection = self.lock_connection();
         let mut statement = connection.prepare(
             "SELECT key, value FROM settings WHERE key LIKE 'plugin_enabled:%'",
         )?;
@@ -6504,7 +6546,7 @@ impl Store {
         if invalid_plugin_id {
             return Err(StoreError::Validation("invalid plugin id".to_string()));
         }
-        let connection = self.connection.lock().unwrap();
+        let connection = self.lock_connection();
         let setting_key = format!("plugin_enabled:{}", plugin_id);
         let setting_value = if enabled { "1" } else { "0" };
         self.set_setting_locked(&connection, &setting_key, setting_value)?;
@@ -6513,7 +6555,7 @@ impl Store {
     }
 
     pub fn get_user_avatar(&self) -> StoreResult<(String, Vec<u8>)> {
-        let connection = self.connection.lock().unwrap();
+        let connection = self.lock_connection();
         let avatar_updated_at = self.get_setting_locked(&connection, "user_avatar_updated_at");
         if avatar_updated_at.trim().is_empty() {
             return Err(StoreError::NotFound("user avatar not found".to_string()));
@@ -6527,7 +6569,7 @@ impl Store {
     }
 
     pub fn delete_user_avatar(&self) -> StoreResult<UserProfile> {
-        let connection = self.connection.lock().unwrap();
+        let connection = self.lock_connection();
         connection.execute(
             "DELETE FROM settings WHERE key IN ('avatar_mime:__user__', 'user_avatar_updated_at')",
             [],
@@ -6539,7 +6581,7 @@ impl Store {
     }
 
     pub fn get_user_password(&self) -> StoreResult<Option<String>> {
-        let connection = self.connection.lock().unwrap();
+        let connection = self.lock_connection();
         let stored: Option<String> = connection
             .query_row(
                 "SELECT value FROM settings WHERE key = 'user_password'",
@@ -6559,7 +6601,7 @@ impl Store {
                 "user password cannot be empty".to_string(),
             ));
         }
-        let connection = self.connection.lock().unwrap();
+        let connection = self.lock_connection();
         connection.execute(
             "INSERT INTO settings (key, value) VALUES ('user_password', ?1)
              ON CONFLICT(key) DO UPDATE SET value = excluded.value",
@@ -6635,7 +6677,7 @@ impl Store {
         let random_nonce = Aes256Gcm::generate_nonce(&mut OsRng);
         let hex_suffix = bytes_to_hex(random_nonce.as_slice());
         let temporary_password = hex_suffix[..16].to_string();
-        let connection = self.connection.lock().unwrap();
+        let connection = self.lock_connection();
         connection.execute(
             "INSERT INTO settings (key, value) VALUES ('user_password', ?1)
              ON CONFLICT(key) DO UPDATE SET value = excluded.value",
@@ -6804,8 +6846,13 @@ fn parse_exact_message_id_query(raw_query: &str) -> Option<i64> {
     let digits = if let Some(after_hash) = trimmed.strip_prefix('#') {
         after_hash.trim()
     }
-    else if trimmed.len() >= 3 && trimmed[..3].eq_ignore_ascii_case("id:") {
-        trimmed[3..].trim()
+    else if let Some(prefix) = trimmed.get(..3) {
+        if prefix.eq_ignore_ascii_case("id:") {
+            trimmed[3..].trim()
+        }
+        else {
+            return None;
+        }
     }
     else {
         return None;
@@ -9621,5 +9668,65 @@ pub(crate) mod tests {
         assert_eq!(middle_window.len(), 40);
         assert!(middle_window.iter().any(|message| message.id == middle_id));
         assert_eq!(middle_window.first().map(|message| message.id), Some(inserted_ids[100]));
+    }
+
+    #[test]
+    fn test_parse_exact_message_id_query_multibyte_utf8_no_panic() {
+        assert_eq!(parse_exact_message_id_query("1번"), None);
+        assert_eq!(parse_exact_message_id_query("@제미나이"), None);
+        assert_eq!(parse_exact_message_id_query("[공지]"), None);
+        assert_eq!(parse_exact_message_id_query("a가"), None);
+        assert_eq!(parse_exact_message_id_query("AI에이전트"), None);
+        assert_eq!(parse_exact_message_id_query("가나다"), None);
+        assert_eq!(parse_exact_message_id_query("#42"), Some(42));
+        assert_eq!(parse_exact_message_id_query("id:42"), Some(42));
+        assert_eq!(parse_exact_message_id_query("ID: 42"), Some(42));
+    }
+
+    #[test]
+    fn test_search_multibyte_utf8_query_does_not_poison_store() {
+        let store = Store::open_memory().unwrap();
+        let default_workspace_id = store.default_workspace_id().unwrap();
+        store.create_channel("#general", "General room").unwrap();
+        store
+            .insert_message_in_workspace(
+                &default_workspace_id,
+                "user",
+                "#general",
+                "테스트 메시지 @제미나이 1번",
+                &MessageSendOptions::default(),
+            )
+            .unwrap();
+
+        let gemini_search_result = store.search_user_messages_in_workspace(
+            &default_workspace_id,
+            UserMessageSearchScope::All,
+            "@제미나이",
+            20,
+        );
+        assert!(gemini_search_result.is_ok());
+        assert_eq!(gemini_search_result.unwrap().len(), 1);
+
+        let number_search_result = store.search_user_messages_in_workspace(
+            &default_workspace_id,
+            UserMessageSearchScope::All,
+            "1번",
+            20,
+        );
+        assert!(number_search_result.is_ok());
+        assert_eq!(number_search_result.unwrap().len(), 1);
+
+        assert!(store.get_legion_info().is_ok());
+    }
+
+    #[test]
+    fn test_poisoned_connection_mutex_recovers() {
+        let store = Store::open_memory().unwrap();
+        let panic_result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _connection_guard = store.connection.lock().unwrap();
+            panic!("simulated panic while holding connection lock");
+        }));
+        assert!(panic_result.is_err());
+        assert!(store.get_legion_info().is_ok());
     }
 }

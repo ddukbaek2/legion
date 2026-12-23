@@ -52,11 +52,21 @@ const SEND_BUTTON_TIMEOUT_MILLISECONDS = 6000;
 const IMAGE_LOAD_TIMEOUT_MILLISECONDS = 4000;
 const ASSET_SCAN_DEBOUNCE_MILLISECONDS = 800;
 const ASSET_GENERATION_RETRY_MILLISECONDS = 1000;
+const INITIAL_HYDRATION_GUARD_MILLISECONDS = 5000;
+const ROUTE_SWITCH_HYDRATION_GUARD_MILLISECONDS = 4000;
+const FRESH_CHAT_WAIT_TIMEOUT_MILLISECONDS = 4500;
+const PENDING_WAKE_TTL_MILLISECONDS = 30000;
 const INLINE_BLOB_LIMIT_BYTES = 10 * 1024 * 1024;
 const BLOB_RELAY_CHUNK_BYTES = 4 * 1024 * 1024;
 const MIN_MEDIA_DIMENSION_PIXELS = 128;
 
+const FRESH_CHAT_STORAGE_KEYS = {
+  needsFreshChatNext: "legionNeedsFreshChatNext",
+  pendingWakeAfterNav: "legionPendingWakeAfterNav"
+};
+
 const LEGION_ASSET_DIRECTIVE_PATTERN = /\[LEGION_ASSET\s+([^\]]+)\]/g;
+const LEGION_SEND_DIRECTIVE_PATTERN = /\[LEGION_SEND\s+([^\]]+)\]/g;
 const DIRECTIVE_ATTRIBUTE_PATTERN = /([a-zA-Z_][a-zA-Z0-9_-]*)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s\]]+))/g;
 
 let keepalivePort = null;
@@ -70,6 +80,8 @@ const seenDirectiveFingerprints = new Set();
 const inFlightFingerprints = new Set();
 let assetScanDebounceTimerIdentifier = null;
 let isAssetScanRunning = false;
+let hydrationGuardUntilTimestamp = Date.now() + INITIAL_HYDRATION_GUARD_MILLISECONDS;
+let lastObservedPathname = window.location.pathname;
 
 /**
  * Sleeps for the specified duration in milliseconds.
@@ -386,6 +398,169 @@ async function waitForSendButtonAndSubmit(composerElement, timeoutMilliseconds) 
 }
 
 /**
+ * Locates a notebook/folder item in the AI sidebar by visible name or URL.
+ * @param {string} targetNameOrUrl
+ * @returns {Promise<HTMLElement|null>}
+ */
+async function findNotebookSidebarItem(targetNameOrUrl) {
+  const normalizedTarget = String(targetNameOrUrl || "").trim().toLowerCase();
+  if (!normalizedTarget) {
+    return null;
+  }
+
+  function searchVisibleCandidates() {
+    const sidebarContainers = document.querySelectorAll("nav, aside, bard-sidenav, side-navigation-content, [class*='sidenav' i]");
+    const searchRoots = sidebarContainers.length > 0 ? Array.from(sidebarContainers) : [document];
+    const clickableSelector = "a, button, [role='button'], [role='listitem'], [role='link'], [role='treeitem']";
+    let partialMatch = null;
+    for (let rootIndex = 0; rootIndex < searchRoots.length; rootIndex += 1) {
+      const candidates = searchRoots[rootIndex].querySelectorAll(clickableSelector);
+      for (let candidateIndex = 0; candidateIndex < candidates.length; candidateIndex += 1) {
+        const candidate = candidates[candidateIndex];
+        if (!(candidate instanceof HTMLElement) || !isElementVisible(candidate)) {
+          continue;
+        }
+        if (candidate instanceof HTMLAnchorElement && candidate.href) {
+          if (candidate.href.toLowerCase() === normalizedTarget || (normalizedTarget.startsWith("http") && candidate.href.toLowerCase().includes(normalizedTarget))) {
+            return candidate;
+          }
+        }
+        const labelText = (candidate.textContent || "").replace(/\s+/g, " ").trim().toLowerCase();
+        if (!labelText || labelText.length > 120) {
+          continue;
+        }
+        if (labelText === normalizedTarget) {
+          return candidate;
+        }
+        if (!partialMatch && labelText.includes(normalizedTarget)) {
+          partialMatch = candidate;
+        }
+      }
+    }
+    return partialMatch;
+  }
+
+  let matchedItem = searchVisibleCandidates();
+  if (matchedItem) {
+    return matchedItem;
+  }
+
+  const sidebarToggleSelectors = [
+    "button[aria-label*='메뉴']",
+    "button[aria-label*='Main menu' i]",
+    "button[aria-label*='sidebar' i]",
+    "button[data-test-id='side-nav-menu-button']"
+  ];
+  for (let index = 0; index < sidebarToggleSelectors.length; index += 1) {
+    const toggleButton = document.querySelector(sidebarToggleSelectors[index]);
+    if (toggleButton instanceof HTMLElement && isElementVisible(toggleButton)) {
+      toggleButton.click();
+      await sleepMilliseconds(350);
+      matchedItem = searchVisibleCandidates();
+      if (matchedItem) {
+        return matchedItem;
+      }
+      break;
+    }
+  }
+  return null;
+}
+
+/**
+ * Locates the standard "New Chat" button when no notebook target is specified.
+ * @returns {HTMLElement|null}
+ */
+function findStandardNewChatButton() {
+  const newChatSelectors = [
+    "a[href='/app']",
+    "a[aria-label*='새 채팅']",
+    "button[aria-label*='새 채팅']",
+    "a[aria-label*='New chat' i]",
+    "button[aria-label*='New chat' i]",
+    "button[data-testid='create-new-chat-button']"
+  ];
+  for (let index = 0; index < newChatSelectors.length; index += 1) {
+    const candidate = document.querySelector(newChatSelectors[index]);
+    if (candidate instanceof HTMLElement && isElementVisible(candidate)) {
+      return candidate;
+    }
+  }
+  return null;
+}
+
+/**
+ * Waits briefly until the current view transitions to an empty chat composer.
+ * @param {number} timeoutMilliseconds
+ * @returns {Promise<boolean>}
+ */
+async function waitForCleanComposer(timeoutMilliseconds) {
+  const startTime = Date.now();
+  while (Date.now() - startTime < timeoutMilliseconds) {
+    if (findAssistantTurnElements().length === 0 && findComposerElement()) {
+      return true;
+    }
+    await sleepMilliseconds(150);
+  }
+  return false;
+}
+
+/**
+ * Navigates to a fresh chat (preferring the configured notebook/folder) when requested by mode.
+ * @param {object} wakeTask
+ * @returns {Promise<{ navigatedAway: boolean }>}
+ */
+async function prepareFreshChatIfNeeded(wakeTask) {
+  const storedState = await chrome.storage.local.get({
+    [FRESH_CHAT_STORAGE_KEYS.needsFreshChatNext]: false
+  });
+  const freshChatMode = typeof wakeTask.freshChatMode === "string" ? wakeTask.freshChatMode : "off";
+  const needsFreshAfterAsset = Boolean(storedState[FRESH_CHAT_STORAGE_KEYS.needsFreshChatNext]);
+  const shouldStartFresh = (freshChatMode === "always") || (freshChatMode === "after_asset" && needsFreshAfterAsset);
+  if (!shouldStartFresh) {
+    return { navigatedAway: false };
+  }
+
+  await chrome.storage.local.set({
+    [FRESH_CHAT_STORAGE_KEYS.needsFreshChatNext]: false
+  });
+
+  if (findAssistantTurnElements().length === 0) {
+    return { navigatedAway: false };
+  }
+
+  const freshChatTarget = typeof wakeTask.freshChatTarget === "string" ? wakeTask.freshChatTarget.trim() : "";
+  if (freshChatTarget) {
+    const notebookElement = await findNotebookSidebarItem(freshChatTarget);
+    if (notebookElement) {
+      notebookElement.click();
+      await waitForCleanComposer(FRESH_CHAT_WAIT_TIMEOUT_MILLISECONDS);
+      hydrationGuardUntilTimestamp = 0;
+      return { navigatedAway: false };
+    }
+    if (freshChatTarget.startsWith("https://") || freshChatTarget.startsWith("http://")) {
+      await chrome.storage.local.set({
+        [FRESH_CHAT_STORAGE_KEYS.pendingWakeAfterNav]: {
+          promptText: wakeTask.promptText,
+          autoFill: Boolean(wakeTask.autoFill),
+          autoSubmit: Boolean(wakeTask.autoSubmit),
+          expiresAt: Date.now() + PENDING_WAKE_TTL_MILLISECONDS
+        }
+      });
+      window.location.href = freshChatTarget;
+      return { navigatedAway: true };
+    }
+  }
+
+  const newChatButton = findStandardNewChatButton();
+  if (newChatButton) {
+    newChatButton.click();
+    await waitForCleanComposer(FRESH_CHAT_WAIT_TIMEOUT_MILLISECONDS);
+    hydrationGuardUntilTimestamp = 0;
+  }
+  return { navigatedAway: false };
+}
+
+/**
  * Processes queued wake prompts sequentially so concurrent wakes never collide.
  * @returns {Promise<void>}
  */
@@ -399,6 +574,14 @@ async function processPendingWakeQueue() {
       const wakeTask = pendingWakeQueue.shift();
       if (!wakeTask || !wakeTask.promptText || !wakeTask.autoFill) {
         continue;
+      }
+      const readyComposer = await waitForReadyToSubmit(READY_TO_SUBMIT_TIMEOUT_MILLISECONDS);
+      if (!readyComposer) {
+        continue;
+      }
+      const freshOutcome = await prepareFreshChatIfNeeded(wakeTask);
+      if (freshOutcome.navigatedAway) {
+        break;
       }
       const composerElement = await waitForReadyToSubmit(READY_TO_SUBMIT_TIMEOUT_MILLISECONDS);
       if (!composerElement) {
@@ -435,6 +618,41 @@ function parseDirectiveAttributes(rawAttributesText) {
     match = DIRECTIVE_ATTRIBUTE_PATTERN.exec(rawAttributesText);
   }
   return attributes;
+}
+
+/**
+ * Parses all [LEGION_SEND ...] directives inside a text block.
+ * @param {string} rawText
+ * @returns {Array<object>}
+ */
+function parseLegionSendDirectives(rawText) {
+  const directives = [];
+  LEGION_SEND_DIRECTIVE_PATTERN.lastIndex = 0;
+  let match = LEGION_SEND_DIRECTIVE_PATTERN.exec(rawText);
+  while (match !== null) {
+    const attributes = parseDirectiveAttributes(match[1]);
+    const rawCallTargets = attributes.call || "";
+    const callTargets = rawCallTargets
+      .split(",")
+      .map(function trimTarget(entry) {
+        return entry.trim();
+      })
+      .filter(function keepNonEmpty(entry) {
+        return entry.length > 0;
+      });
+    const parsedReplyTo = attributes.reply_to ? Number.parseInt(attributes.reply_to, 10) : NaN;
+    directives.push({
+      rawDirective: match[0],
+      target: attributes.to || attributes.target || "",
+      messageText: attributes.msg || attributes.message || "",
+      callTargets: callTargets,
+      callAll: String(attributes.call_all || "").toLowerCase() === "true",
+      noReply: String(attributes.no_reply || "").toLowerCase() === "true",
+      replyTo: Number.isFinite(parsedReplyTo) ? parsedReplyTo : null
+    });
+    match = LEGION_SEND_DIRECTIVE_PATTERN.exec(rawText);
+  }
+  return directives;
 }
 
 /**
@@ -513,6 +731,38 @@ function findAssistantTurnElements() {
 }
 
 /**
+ * Queries matching elements across the light DOM and any open shadow roots.
+ * @param {Element|Document|ShadowRoot} rootElement
+ * @param {string} selector
+ * @returns {Array<Element>}
+ */
+function querySelectorAllDeep(rootElement, selector) {
+  const results = [];
+  const seenElements = new Set();
+
+  function walkNode(currentRoot) {
+    const matchedNodes = currentRoot.querySelectorAll(selector);
+    for (let matchIndex = 0; matchIndex < matchedNodes.length; matchIndex += 1) {
+      const matchedNode = matchedNodes[matchIndex];
+      if (!seenElements.has(matchedNode)) {
+        seenElements.add(matchedNode);
+        results.push(matchedNode);
+      }
+    }
+    const descendantElements = currentRoot.querySelectorAll("*");
+    for (let elementIndex = 0; elementIndex < descendantElements.length; elementIndex += 1) {
+      const descendantElement = descendantElements[elementIndex];
+      if (descendantElement.shadowRoot) {
+        walkNode(descendantElement.shadowRoot);
+      }
+    }
+  }
+
+  walkNode(rootElement);
+  return results;
+}
+
+/**
  * Returns true if an image element looks like an icon or user avatar rather than generated media.
  * @param {HTMLImageElement} imageElement
  * @returns {boolean}
@@ -522,18 +772,20 @@ function isIgnoredImageElement(imageElement) {
   if (!sourceUrl) {
     return true;
   }
-  if (imageElement.closest("button, header, nav")) {
+  if (imageElement.closest("header, nav")) {
+    return true;
+  }
+  if (sourceUrl.startsWith("data:image/svg+xml") || /\.svg(?:[?#]|$)/i.test(sourceUrl)) {
+    return true;
+  }
+  if (!imageElement.complete || imageElement.naturalWidth < MIN_MEDIA_DIMENSION_PIXELS || imageElement.naturalHeight < MIN_MEDIA_DIMENSION_PIXELS) {
     return true;
   }
   const classNameText = String(imageElement.className || "").toLowerCase();
   const altText = String(imageElement.alt || "").toLowerCase();
-  if (classNameText.includes("avatar") || classNameText.includes("icon") || altText.includes("avatar")) {
+  const looksLikeIconOrAvatar = classNameText.includes("avatar") || classNameText.includes("icon") || altText.includes("avatar");
+  if (looksLikeIconOrAvatar && (imageElement.naturalWidth < 256 || imageElement.naturalHeight < 256)) {
     return true;
-  }
-  if (imageElement.complete) {
-    if (imageElement.naturalWidth < MIN_MEDIA_DIMENSION_PIXELS && imageElement.naturalHeight < MIN_MEDIA_DIMENSION_PIXELS) {
-      return true;
-    }
   }
   return false;
 }
@@ -660,15 +912,73 @@ async function relayLargeBlobToBackground(targetChannel, filename, blobObject) {
 }
 
 /**
+ * Checks whether a canvas buffer contains non-blank pixels with more than one color bucket.
+ * @param {HTMLCanvasElement} canvasElement
+ * @returns {boolean}
+ */
+function canvasBufferHasVisiblePixels(canvasElement) {
+  try {
+    const sampleSize = 16;
+    const sampleCanvas = document.createElement("canvas");
+    sampleCanvas.width = sampleSize;
+    sampleCanvas.height = sampleSize;
+    const sampleContext = sampleCanvas.getContext("2d");
+    if (!sampleContext) {
+      return false;
+    }
+    sampleContext.drawImage(canvasElement, 0, 0, sampleSize, sampleSize);
+    const imageData = sampleContext.getImageData(0, 0, sampleSize, sampleSize);
+    const pixelData = imageData.data;
+    let opaquePixelCount = 0;
+    const distinctColorBuckets = new Set();
+    for (let pixelOffset = 0; pixelOffset < pixelData.length; pixelOffset += 4) {
+      const redValue = pixelData[pixelOffset];
+      const greenValue = pixelData[pixelOffset + 1];
+      const blueValue = pixelData[pixelOffset + 2];
+      const alphaValue = pixelData[pixelOffset + 3];
+      if (alphaValue > 10) {
+        opaquePixelCount += 1;
+        const colorBucket = ((redValue >> 4) << 8) | ((greenValue >> 4) << 4) | (blueValue >> 4);
+        distinctColorBuckets.add(colorBucket);
+      }
+    }
+    return opaquePixelCount > 0 && distinctColorBuckets.size > 1;
+  }
+  catch (inspectError) {
+    return false;
+  }
+}
+
+/**
+ * Checks whether an on-screen canvas element is visible and contains meaningful non-solid image data.
+ * @param {HTMLCanvasElement} canvasElement
+ * @returns {boolean}
+ */
+function canvasHasVisibleContent(canvasElement) {
+  if (!isElementVisible(canvasElement)) {
+    return false;
+  }
+  const computedStyle = window.getComputedStyle(canvasElement);
+  const opacityValue = Number.parseFloat(computedStyle.opacity || "1");
+  if (!Number.isFinite(opacityValue) || opacityValue <= 0.05) {
+    return false;
+  }
+  return canvasBufferHasVisiblePixels(canvasElement);
+}
+
+/**
  * Attempts to draw an <img> element onto a canvas to recover its pixels as a PNG data URI.
  * @param {HTMLImageElement} imageElement
  * @returns {string}
  */
 function snapshotImageElementToDataUrl(imageElement) {
   try {
-    const width = imageElement.naturalWidth || imageElement.width;
-    const height = imageElement.naturalHeight || imageElement.height;
-    if (width < MIN_MEDIA_DIMENSION_PIXELS && height < MIN_MEDIA_DIMENSION_PIXELS) {
+    if (!imageElement.complete || imageElement.naturalWidth <= 0 || imageElement.naturalHeight <= 0) {
+      return "";
+    }
+    const width = imageElement.naturalWidth;
+    const height = imageElement.naturalHeight;
+    if (width < MIN_MEDIA_DIMENSION_PIXELS || height < MIN_MEDIA_DIMENSION_PIXELS) {
       return "";
     }
     const offscreenCanvas = document.createElement("canvas");
@@ -679,6 +989,9 @@ function snapshotImageElementToDataUrl(imageElement) {
       return "";
     }
     canvasRenderingContext.drawImage(imageElement, 0, 0, width, height);
+    if (!canvasBufferHasVisiblePixels(offscreenCanvas)) {
+      return "";
+    }
     return offscreenCanvas.toDataURL("image/png");
   }
   catch (taintedCanvasError) {
@@ -687,13 +1000,14 @@ function snapshotImageElementToDataUrl(imageElement) {
 }
 
 /**
- * Collects all generated media elements (images, canvases, videos, audio, downloads) inside a turn root.
+ * Collects all generated media elements (images, videos, audio, downloads, and fallback canvases) inside a turn root.
  * @param {Element} turnRootElement
  * @returns {Promise<Array<object>>}
  */
 async function collectMediaFromTurn(turnRootElement) {
   const discoveredMedia = [];
   const seenSourceKeys = new Set();
+  let hasImageOrVideo = false;
 
   function addDiscoveredItem(item) {
     if (!item || !item.sourceKey || seenSourceKeys.has(item.sourceKey)) {
@@ -703,7 +1017,7 @@ async function collectMediaFromTurn(turnRootElement) {
     discoveredMedia.push(item);
   }
 
-  const imageElements = turnRootElement.querySelectorAll("img");
+  const imageElements = querySelectorAllDeep(turnRootElement, "img");
   for (let imageIndex = 0; imageIndex < imageElements.length; imageIndex += 1) {
     const imageElement = imageElements[imageIndex];
     if (!(imageElement instanceof HTMLImageElement)) {
@@ -724,36 +1038,10 @@ async function collectMediaFromTurn(turnRootElement) {
       prefix: "image",
       element: imageElement
     });
+    hasImageOrVideo = true;
   }
 
-  const canvasElements = turnRootElement.querySelectorAll("canvas");
-  for (let canvasIndex = 0; canvasIndex < canvasElements.length; canvasIndex += 1) {
-    const canvasElement = canvasElements[canvasIndex];
-    if (!(canvasElement instanceof HTMLCanvasElement)) {
-      continue;
-    }
-    if (canvasElement.width < MIN_MEDIA_DIMENSION_PIXELS && canvasElement.height < MIN_MEDIA_DIMENSION_PIXELS) {
-      continue;
-    }
-    try {
-      const dataUrl = canvasElement.toDataURL("image/png");
-      if (dataUrl && dataUrl.startsWith("data:")) {
-        addDiscoveredItem({
-          kind: "canvas",
-          url: dataUrl,
-          sourceKey: `canvas:${computeStableHash(dataUrl)}`,
-          mimeType: "image/png",
-          prefix: "canvas",
-          element: canvasElement
-        });
-      }
-    }
-    catch (canvasReadError) {
-      // Ignore tainted canvas
-    }
-  }
-
-  const videoElements = turnRootElement.querySelectorAll("video");
+  const videoElements = querySelectorAllDeep(turnRootElement, "video");
   for (let videoIndex = 0; videoIndex < videoElements.length; videoIndex += 1) {
     const videoElement = videoElements[videoIndex];
     if (!(videoElement instanceof HTMLVideoElement)) {
@@ -770,10 +1058,43 @@ async function collectMediaFromTurn(turnRootElement) {
         prefix: "video",
         element: videoElement
       });
+      hasImageOrVideo = true;
     }
   }
 
-  const audioElements = turnRootElement.querySelectorAll("audio");
+  if (!hasImageOrVideo) {
+    const canvasElements = querySelectorAllDeep(turnRootElement, "canvas");
+    for (let canvasIndex = 0; canvasIndex < canvasElements.length; canvasIndex += 1) {
+      const canvasElement = canvasElements[canvasIndex];
+      if (!(canvasElement instanceof HTMLCanvasElement)) {
+        continue;
+      }
+      if (canvasElement.width < MIN_MEDIA_DIMENSION_PIXELS || canvasElement.height < MIN_MEDIA_DIMENSION_PIXELS) {
+        continue;
+      }
+      if (!canvasHasVisibleContent(canvasElement)) {
+        continue;
+      }
+      try {
+        const dataUrl = canvasElement.toDataURL("image/png");
+        if (dataUrl && dataUrl.startsWith("data:")) {
+          addDiscoveredItem({
+            kind: "canvas",
+            url: dataUrl,
+            sourceKey: `canvas:${computeStableHash(dataUrl)}`,
+            mimeType: "image/png",
+            prefix: "canvas",
+            element: canvasElement
+          });
+        }
+      }
+      catch (canvasReadError) {
+        // Ignore tainted canvas
+      }
+    }
+  }
+
+  const audioElements = querySelectorAllDeep(turnRootElement, "audio");
   for (let audioIndex = 0; audioIndex < audioElements.length; audioIndex += 1) {
     const audioElement = audioElements[audioIndex];
     if (!(audioElement instanceof HTMLAudioElement)) {
@@ -793,7 +1114,7 @@ async function collectMediaFromTurn(turnRootElement) {
     }
   }
 
-  const linkElements = turnRootElement.querySelectorAll("a[download], a[href^='blob:'], a[href^='data:']");
+  const linkElements = querySelectorAllDeep(turnRootElement, "a[download], a[href^='blob:'], a[href^='data:']");
   for (let linkIndex = 0; linkIndex < linkElements.length; linkIndex += 1) {
     const linkElement = linkElements[linkIndex];
     if (!(linkElement instanceof HTMLAnchorElement)) {
@@ -818,18 +1139,77 @@ async function collectMediaFromTurn(turnRootElement) {
 }
 
 /**
- * Computes a stable fingerprint for a turn directive plus its discovered media keys.
+ * Computes a stable, URL-independent fingerprint for a conversation turn directive.
  * @param {object} directive
- * @param {Array<object>} discoveredMedia
+ * @param {number} turnIndex
+ * @param {string} turnText
  * @returns {string}
  */
-function buildTurnFingerprint(directive, discoveredMedia) {
-  const sourceKeysText = discoveredMedia
-    .map(function pickKey(item) {
-      return item.sourceKey;
-    })
-    .join("|");
-  return computeStableHash(`${directive.rawDirective}::${sourceKeysText}`);
+function buildTurnFingerprint(directive, turnIndex, turnText) {
+  const conversationPath = `${window.location.origin}${window.location.pathname}`;
+  const normalizedTurnText = String(turnText || "").replace(/\s+/g, " ").trim().slice(0, 320);
+  return computeStableHash(`${conversationPath}::turn:${turnIndex}::${directive.rawDirective}::${normalizedTurnText}`);
+}
+
+/**
+ * Returns true if the pathname represents a root or new-chat screen.
+ * @param {string} pathname
+ * @returns {boolean}
+ */
+function isRootNewChatPath(pathname) {
+  const normalizedPath = String(pathname || "").replace(/\/+$/, "");
+  switch (normalizedPath) {
+    case "":
+    case "/":
+    case "/app":
+    case "/new":
+    case "/chat": {
+      return true;
+    }
+    default: {
+      return false;
+    }
+  }
+}
+
+/**
+ * Arms a temporary hydration guard when switching between existing SPA conversations.
+ */
+function syncRouteHydrationGuard() {
+  const currentPathname = window.location.pathname;
+  if (currentPathname === lastObservedPathname) {
+    return;
+  }
+  const switchedBetweenExistingChats = !isRootNewChatPath(lastObservedPathname) && !isAiCurrentlyGenerating();
+  lastObservedPathname = currentPathname;
+  if (switchedBetweenExistingChats) {
+    hydrationGuardUntilTimestamp = Date.now() + ROUTE_SWITCH_HYDRATION_GUARD_MILLISECONDS;
+  }
+}
+
+/**
+ * Marks all currently rendered [LEGION_ASSET ...] and [LEGION_SEND ...] directives as seen without uploading.
+ */
+function seedVisibleTurnsIntoSeenSet() {
+  const assistantTurns = findAssistantTurnElements();
+  for (let turnIndex = 0; turnIndex < assistantTurns.length; turnIndex += 1) {
+    const turnRootElement = assistantTurns[turnIndex];
+    const turnText = turnRootElement.textContent || "";
+    if (turnText.includes("[LEGION_ASSET")) {
+      const assetDirectives = parseLegionAssetDirectives(turnText);
+      for (let directiveIndex = 0; directiveIndex < assetDirectives.length; directiveIndex += 1) {
+        const fingerprint = buildTurnFingerprint(assetDirectives[directiveIndex], turnIndex, turnText);
+        seenDirectiveFingerprints.add(fingerprint);
+      }
+    }
+    if (turnText.includes("[LEGION_SEND")) {
+      const sendDirectives = parseLegionSendDirectives(turnText);
+      for (let directiveIndex = 0; directiveIndex < sendDirectives.length; directiveIndex += 1) {
+        const fingerprint = buildTurnFingerprint(sendDirectives[directiveIndex], turnIndex, turnText);
+        seenDirectiveFingerprints.add(fingerprint);
+      }
+    }
+  }
 }
 
 /**
@@ -968,23 +1348,7 @@ async function uploadTurnAssetsForDirective(directive, discoveredMedia, fingerpr
  * @returns {Promise<void>}
  */
 async function seedInitialDirectiveFingerprints() {
-  const assistantTurns = findAssistantTurnElements();
-  for (let turnIndex = 0; turnIndex < assistantTurns.length; turnIndex += 1) {
-    const turnRootElement = assistantTurns[turnIndex];
-    const turnText = turnRootElement.textContent || "";
-    if (!turnText.includes("[LEGION_ASSET")) {
-      continue;
-    }
-    const directives = parseLegionAssetDirectives(turnText);
-    if (directives.length === 0) {
-      continue;
-    }
-    const discoveredMedia = await collectMediaFromTurn(turnRootElement);
-    for (let directiveIndex = 0; directiveIndex < directives.length; directiveIndex += 1) {
-      const fingerprint = buildTurnFingerprint(directives[directiveIndex], discoveredMedia);
-      seenDirectiveFingerprints.add(fingerprint);
-    }
-  }
+  seedVisibleTurnsIntoSeenSet();
 }
 
 /**
@@ -995,8 +1359,14 @@ async function scanForNewAssetDirectives() {
   if (isAssetScanRunning) {
     return;
   }
+  syncRouteHydrationGuard();
   if (isAiCurrentlyGenerating()) {
+    hydrationGuardUntilTimestamp = 0;
     scheduleAssetScan(ASSET_GENERATION_RETRY_MILLISECONDS);
+    return;
+  }
+  if (Date.now() < hydrationGuardUntilTimestamp) {
+    seedVisibleTurnsIntoSeenSet();
     return;
   }
   isAssetScanRunning = true;
@@ -1005,20 +1375,53 @@ async function scanForNewAssetDirectives() {
     for (let turnIndex = 0; turnIndex < assistantTurns.length; turnIndex += 1) {
       const turnRootElement = assistantTurns[turnIndex];
       const turnText = turnRootElement.textContent || "";
-      if (!turnText.includes("[LEGION_ASSET")) {
+      const hasAssetDirective = turnText.includes("[LEGION_ASSET");
+      const hasSendDirective = turnText.includes("[LEGION_SEND");
+      if (!hasAssetDirective && !hasSendDirective) {
         continue;
       }
-      const directives = parseLegionAssetDirectives(turnText);
-      if (directives.length === 0) {
-        continue;
+      if (hasAssetDirective) {
+        const directives = parseLegionAssetDirectives(turnText);
+        if (directives.length > 0) {
+          const directive = directives[directives.length - 1];
+          const fingerprint = buildTurnFingerprint(directive, turnIndex, turnText);
+          if (!seenDirectiveFingerprints.has(fingerprint) && !inFlightFingerprints.has(fingerprint)) {
+            const discoveredMedia = await collectMediaFromTurn(turnRootElement);
+            if (discoveredMedia.length > 0) {
+              await uploadTurnAssetsForDirective(directive, discoveredMedia, fingerprint);
+            }
+          }
+          continue;
+        }
       }
-      const discoveredMedia = await collectMediaFromTurn(turnRootElement);
-      if (discoveredMedia.length === 0) {
-        continue;
+      if (hasSendDirective) {
+        const sendDirectives = parseLegionSendDirectives(turnText);
+        if (sendDirectives.length > 0) {
+          const sendDirective = sendDirectives[sendDirectives.length - 1];
+          const sendFingerprint = buildTurnFingerprint(sendDirective, turnIndex, turnText);
+          if (!seenDirectiveFingerprints.has(sendFingerprint) && !inFlightFingerprints.has(sendFingerprint) && sendDirective.messageText) {
+            inFlightFingerprints.add(sendFingerprint);
+            try {
+              const sendResponse = await chrome.runtime.sendMessage({
+                type: "LEGION_PUBLISH_TEXT_MESSAGE",
+                target: sendDirective.target,
+                msg: sendDirective.messageText,
+                callTargets: sendDirective.callTargets,
+                callAll: sendDirective.callAll,
+                noReply: sendDirective.noReply,
+                replyTo: sendDirective.replyTo,
+                fingerprint: sendFingerprint
+              });
+              if (sendResponse && sendResponse.ok) {
+                seenDirectiveFingerprints.add(sendFingerprint);
+              }
+            }
+            finally {
+              inFlightFingerprints.delete(sendFingerprint);
+            }
+          }
+        }
       }
-      const directive = directives[directives.length - 1];
-      const fingerprint = buildTurnFingerprint(directive, discoveredMedia);
-      await uploadTurnAssetsForDirective(directive, discoveredMedia, fingerprint);
     }
   }
   finally {
@@ -1068,11 +1471,14 @@ chrome.runtime.onMessage.addListener(function handleContentMessage(message, send
       return false;
     }
     case "LEGION_WAKE": {
+      hydrationGuardUntilTimestamp = 0;
       const promptText = typeof message.promptText === "string" ? message.promptText : "";
       pendingWakeQueue.push({
         promptText: promptText,
         autoFill: Boolean(message.autoFill),
-        autoSubmit: Boolean(message.autoSubmit)
+        autoSubmit: Boolean(message.autoSubmit),
+        freshChatMode: typeof message.freshChatMode === "string" ? message.freshChatMode : "off",
+        freshChatTarget: typeof message.freshChatTarget === "string" ? message.freshChatTarget : ""
       });
       processPendingWakeQueue();
       sendResponse({
@@ -1091,4 +1497,27 @@ connectKeepalivePort();
 (async function initializeAssetObserver() {
   await seedInitialDirectiveFingerprints();
   startAssetDirectiveObserver();
+  const storedPending = await chrome.storage.local.get({
+    [FRESH_CHAT_STORAGE_KEYS.pendingWakeAfterNav]: null
+  });
+  const pendingWake = storedPending[FRESH_CHAT_STORAGE_KEYS.pendingWakeAfterNav];
+  if (pendingWake && typeof pendingWake === "object" && Number(pendingWake.expiresAt || 0) > Date.now() && pendingWake.promptText) {
+    await chrome.storage.local.set({
+      [FRESH_CHAT_STORAGE_KEYS.pendingWakeAfterNav]: null
+    });
+    hydrationGuardUntilTimestamp = 0;
+    pendingWakeQueue.push({
+      promptText: pendingWake.promptText,
+      autoFill: Boolean(pendingWake.autoFill),
+      autoSubmit: Boolean(pendingWake.autoSubmit),
+      freshChatMode: "off",
+      freshChatTarget: ""
+    });
+    processPendingWakeQueue();
+  }
+  else if (pendingWake) {
+    await chrome.storage.local.set({
+      [FRESH_CHAT_STORAGE_KEYS.pendingWakeAfterNav]: null
+    });
+  }
 })();

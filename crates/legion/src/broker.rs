@@ -73,6 +73,16 @@ pub struct WakeRegistry {
 }
 
 impl WakeRegistry {
+    fn lock_inner(&self) -> std::sync::MutexGuard<'_, WakeRegistryInner> {
+        match self.inner.lock() {
+            Ok(guard) => guard,
+            Err(poisoned) => {
+                eprintln!("[legion] WARNING: recovered poisoned mutex (broker.wake_registry)");
+                poisoned.into_inner()
+            }
+        }
+    }
+
     pub fn new() -> Self {
         Self {
             inner: Mutex::new(WakeRegistryInner::default()),
@@ -80,14 +90,14 @@ impl WakeRegistry {
     }
 
     pub fn mark_connected(&self, agent_id: &str) {
-        let mut guard = self.inner.lock().unwrap();
+        let mut guard = self.lock_inner();
         let count = guard.active_counts.entry(agent_id.to_string()).or_insert(0);
         *count += 1;
         guard.last_poll.insert(agent_id.to_string(), Instant::now());
     }
 
     pub fn mark_disconnected(&self, agent_id: &str) {
-        let mut guard = self.inner.lock().unwrap();
+        let mut guard = self.lock_inner();
         if let Some(count) = guard.active_counts.get_mut(agent_id) {
             if *count > 1 {
                 *count -= 1;
@@ -100,7 +110,7 @@ impl WakeRegistry {
     }
 
     pub fn is_connected(&self, agent_id: &str) -> bool {
-        let guard = self.inner.lock().unwrap();
+        let guard = self.lock_inner();
         if guard.active_counts.get(agent_id).copied().unwrap_or(0) > 0 {
             return true;
         }
@@ -111,7 +121,7 @@ impl WakeRegistry {
     }
 
     pub fn enqueue_if_connected(&self, agent_id: &str, event: WakeEvent) -> bool {
-        let mut guard = self.inner.lock().unwrap();
+        let mut guard = self.lock_inner();
         let active = guard.active_counts.get(agent_id).copied().unwrap_or(0) > 0;
         let recent = guard
             .last_poll
@@ -129,7 +139,7 @@ impl WakeRegistry {
     }
 
     pub fn pop_pending(&self, agent_id: &str) -> Option<WakeEvent> {
-        let mut guard = self.inner.lock().unwrap();
+        let mut guard = self.lock_inner();
         let queue = guard.pending.get_mut(agent_id)?;
         let item = queue.pop_front();
         if queue.is_empty() {
@@ -139,7 +149,7 @@ impl WakeRegistry {
     }
 
     pub fn clear_pending(&self, agent_id: &str) {
-        let mut guard = self.inner.lock().unwrap();
+        let mut guard = self.lock_inner();
         guard.pending.remove(agent_id);
     }
 
@@ -149,7 +159,7 @@ impl WakeRegistry {
         if old_trimmed.is_empty() || new_trimmed.is_empty() || old_trimmed == new_trimmed {
             return;
         }
-        let mut guard = self.inner.lock().unwrap();
+        let mut guard = self.lock_inner();
         for queue in guard.pending.values_mut() {
             for event in queue.iter_mut() {
                 if event.agent == old_trimmed {
@@ -190,7 +200,7 @@ impl WakeRegistry {
         call_targets: &[String],
         call_all: bool,
     ) -> u64 {
-        let mut guard = self.inner.lock().unwrap();
+        let mut guard = self.lock_inner();
         let entry = guard.debounce_states.entry(key.to_string()).or_default();
         let next_token = entry.token.wrapping_add(1);
         let first_event = entry.token == 0;
@@ -236,7 +246,7 @@ impl WakeRegistry {
         key: &str,
         token: u64,
     ) -> Option<DebounceOutcome> {
-        let mut guard = self.inner.lock().unwrap();
+        let mut guard = self.lock_inner();
         let matches = guard
             .debounce_states
             .get(key)
@@ -264,7 +274,7 @@ impl WakeRegistry {
     }
 
     pub fn remove_agent(&self, agent_id: &str) {
-        let mut guard = self.inner.lock().unwrap();
+        let mut guard = self.lock_inner();
         guard.active_counts.remove(agent_id);
         guard.last_poll.remove(agent_id);
         guard.pending.remove(agent_id);
@@ -582,7 +592,15 @@ pub struct ExportQuery {
     #[serde(default, deserialize_with = "deserialize_opt_bool")]
     pub inbox: Option<bool>,
     #[serde(default)]
+    pub scope: Option<String>,
+    #[serde(default)]
     pub format: Option<String>,
+}
+
+#[derive(Deserialize)]
+pub struct UserEventsQuery {
+    #[serde(default)]
+    pub password: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -883,6 +901,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
                 .layer(DefaultBodyLimit::max(MAX_FILE_BYTES * 2)),
         )
         // User Dashboard endpoints (mandatory password auth)
+        .route("/api/user/events", get(user_events))
         .route("/api/user/overview", get(user_overview))
         .route(
             "/api/user/workspaces",
@@ -1035,7 +1054,7 @@ async fn request_logging_middleware(request: Request, next: Next) -> Response {
         .filter(|value| !value.is_empty())
         .unwrap_or("-")
         .to_string();
-    let is_long_poll = path == "/api/wake/wait" || path == "/api/events";
+    let is_long_poll = path == "/api/wake/wait" || path == "/api/events" || path == "/api/user/events";
     let started_at = Instant::now();
 
     let response = next.run(request).await;
@@ -1931,6 +1950,93 @@ async fn user_delete_workspace_avatar(
     }
 }
 
+async fn user_events(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Query(query): Query<UserEventsQuery>,
+) -> Response {
+    let header_authorized = check_user_auth(&state, &headers);
+    let query_authorized = if header_authorized {
+        true
+    }
+    else {
+        match effective_user_password(&state) {
+            Some(expected_password) => {
+                let candidate_password = query
+                    .password
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|value| !value.is_empty());
+                candidate_password == Some(expected_password.as_str())
+            }
+            None => false,
+        }
+    };
+    if !query_authorized {
+        return (
+            StatusCode::UNAUTHORIZED,
+            Json(json!({"error": "UNAUTHORIZED"})),
+        )
+            .into_response();
+    }
+
+    let (sender, receiver) = tokio::sync::mpsc::channel::<Result<Bytes, std::io::Error>>(32);
+    let mut event_receiver = state.tx.subscribe();
+
+    tokio::spawn(async move {
+        let initial_comment = Bytes::from_static(b": connected\n\n");
+        if sender.send(Ok(initial_comment)).await.is_err() {
+            return;
+        }
+        let mut keepalive_interval = tokio::time::interval(Duration::from_secs(20));
+        keepalive_interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        loop {
+            tokio::select! {
+                _ = keepalive_interval.tick() => {
+                    if sender.send(Ok(Bytes::from_static(b": ping\n\n"))).await.is_err() {
+                        break;
+                    }
+                }
+                event_result = event_receiver.recv() => {
+                    match event_result {
+                        Ok(event_id) => {
+                            let frame = format!("data: {}\n\n", event_id);
+                            if sender.send(Ok(Bytes::from(frame))).await.is_err() {
+                                break;
+                            }
+                        }
+                        Err(broadcast::error::RecvError::Lagged(_)) => {
+                            if sender.send(Ok(Bytes::from_static(b"data: 0\n\n"))).await.is_err() {
+                                break;
+                            }
+                        }
+                        Err(broadcast::error::RecvError::Closed) => {
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+    });
+
+    let stream = ChannelByteStream { receiver };
+    let mut response = Response::new(Body::from_stream(stream));
+    *response.status_mut() = StatusCode::OK;
+    response.headers_mut().insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("text/event-stream; charset=utf-8"),
+    );
+    response.headers_mut().insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static("no-cache"),
+    );
+    response.headers_mut().insert(
+        "x-accel-buffering",
+        HeaderValue::from_static("no"),
+    );
+    response
+}
+
 async fn user_overview(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
@@ -1947,53 +2053,38 @@ async fn user_overview(
             Ok(ws_id) => ws_id,
             Err(error) => return store_error_json(error),
         };
-    let workspaces = match state.store.list_workspaces() {
-        Ok(items) => items,
-        Err(error) => return store_error_json(error),
-    };
-    let active_workspace = workspaces
-        .iter()
-        .find(|ws| ws.id == active_workspace_id)
-        .cloned();
-    let user_name = state
-        .store
-        .get_user_name()
-        .unwrap_or_else(|_| "human".to_string());
-    let mut agents = match state.store.list_agents_in_workspace(&active_workspace_id) {
-        Ok(items) => items,
-        Err(error) => return store_error_json(error),
-    };
-    for agent in &mut agents {
-        populate_wake_status(&state, agent);
-    }
-    let channels = match state.store.list_channels_in_workspace(&active_workspace_id) {
-        Ok(items) => items,
-        Err(error) => return store_error_json(error),
-    };
-    let messages = match state.store.recent_logs_in_workspace(&active_workspace_id, 200, 0) {
-        Ok(items) => items,
-        Err(error) => return store_error_json(error),
-    };
-    let files = match state.store.list_files_in_workspace(&active_workspace_id, None) {
-        Ok(items) => items,
-        Err(error) => return store_error_json(error),
-    };
-    let legion_name = active_workspace
-        .as_ref()
-        .map(|ws| ws.name.clone())
-        .unwrap_or_else(|| "Legion".to_string());
-    let legion_description = active_workspace
-        .as_ref()
-        .map(|ws| ws.description.clone())
-        .unwrap_or_default();
-    let user_profile = state.store.get_user_profile().ok();
-    let inbox_unread_count = state
-        .store
-        .count_user_inbox_unread_in_workspace(&active_workspace_id)
-        .unwrap_or(0);
-    (
-        StatusCode::OK,
-        Json(json!({
+    let state_clone = state.clone();
+    let blocking_result = tokio::task::spawn_blocking(move || -> Result<Value, StoreError> {
+        let workspaces = state_clone.store.list_workspaces()?;
+        let active_workspace = workspaces
+            .iter()
+            .find(|ws| ws.id == active_workspace_id)
+            .cloned();
+        let user_name = state_clone
+            .store
+            .get_user_name()
+            .unwrap_or_else(|_| "human".to_string());
+        let mut agents = state_clone.store.list_agents_in_workspace(&active_workspace_id)?;
+        for agent in &mut agents {
+            populate_wake_status(&state_clone, agent);
+        }
+        let channels = state_clone.store.list_channels_in_workspace(&active_workspace_id)?;
+        let messages = state_clone.store.recent_logs_in_workspace(&active_workspace_id, 200, 0)?;
+        let files = state_clone.store.list_files_in_workspace(&active_workspace_id, None)?;
+        let legion_name = active_workspace
+            .as_ref()
+            .map(|ws| ws.name.clone())
+            .unwrap_or_else(|| "Legion".to_string());
+        let legion_description = active_workspace
+            .as_ref()
+            .map(|ws| ws.description.clone())
+            .unwrap_or_default();
+        let user_profile = state_clone.store.get_user_profile().ok();
+        let inbox_unread_count = state_clone
+            .store
+            .count_user_inbox_unread_in_workspace(&active_workspace_id)
+            .unwrap_or(0);
+        Ok(json!({
             "user_name": user_name,
             "user_title": user_profile.as_ref().map(|p| p.title.as_str()).unwrap_or(""),
             "user_description": user_profile.as_ref().map(|p| p.description.as_str()).unwrap_or(""),
@@ -2009,8 +2100,18 @@ async fn user_overview(
             "channels": channels,
             "messages": messages,
             "files": files
-        })),
-    )
+        }))
+    })
+    .await;
+
+    match blocking_result {
+        Ok(Ok(overview_json)) => (StatusCode::OK, Json(overview_json)),
+        Ok(Err(store_error)) => store_error_json(store_error),
+        Err(join_error) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({"error": format!("overview task failed: {}", join_error)})),
+        ),
+    }
 }
 
 async fn user_list_agents(
@@ -2995,6 +3096,18 @@ fn format_export_local_time(created_at: &str) -> String {
     created_at.to_string()
 }
 
+fn escape_csv_field(raw_value: &str) -> String {
+    let needs_quotes = raw_value.contains(',')
+        || raw_value.contains('"')
+        || raw_value.contains('\n')
+        || raw_value.contains('\r');
+    if !needs_quotes {
+        return raw_value.to_string();
+    }
+    let escaped = raw_value.replace('"', "\"\"");
+    format!("\"{}\"", escaped)
+}
+
 async fn user_export(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
@@ -3013,6 +3126,11 @@ async fn user_export(
         .unwrap_or("md")
         .trim()
         .to_ascii_lowercase();
+    let trimmed_scope = query
+        .scope
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty());
     let (scope_label, messages_res) = if query.inbox.unwrap_or(false) {
         (
             "inbox".to_string(),
@@ -3041,6 +3159,42 @@ async fn user_export(
                 .store
                 .list_channel_messages_in_workspace(&workspace_id, channel_name, 50_000),
         )
+    }
+    else if let Some(scope_value) = trimmed_scope {
+        if scope_value.eq_ignore_ascii_case("inbox") {
+            (
+                "inbox".to_string(),
+                state
+                    .store
+                    .list_user_inbox_messages_in_workspace(&workspace_id, 50_000),
+            )
+        }
+        else if let Some(agent_name) = scope_value
+            .strip_prefix("dm:")
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+        {
+            (
+                format!("dm_{}", agent_name),
+                state
+                    .store
+                    .list_dm_messages_for_agent_in_workspace(&workspace_id, agent_name, 50_000),
+            )
+        }
+        else if scope_value.starts_with('#') {
+            (
+                scope_value.trim_start_matches('#').to_string(),
+                state
+                    .store
+                    .list_channel_messages_in_workspace(&workspace_id, scope_value, 50_000),
+            )
+        }
+        else {
+            (
+                "all".to_string(),
+                state.store.list_all_messages_in_workspace(&workspace_id, 50_000),
+            )
+        }
     }
     else {
         (
@@ -3103,6 +3257,29 @@ async fn user_export(
                 lines.push(line);
             }
             ("txt", "text/plain; charset=utf-8", lines.join("\n"))
+        }
+        "csv" => {
+            let mut lines = Vec::with_capacity(messages.len() + 1);
+            lines.push("\u{FEFF}id,created_at,sender,target,payload,files".to_string());
+            for message in &messages {
+                let timestamp = format_export_local_time(&message.created_at);
+                let files_text = message
+                    .files
+                    .iter()
+                    .map(|file_record| file_record.name.as_str())
+                    .collect::<Vec<&str>>()
+                    .join("; ");
+                let row_columns = [
+                    escape_csv_field(&message.id.to_string()),
+                    escape_csv_field(&timestamp),
+                    escape_csv_field(&message.sender),
+                    escape_csv_field(&message.target),
+                    escape_csv_field(&message.payload),
+                    escape_csv_field(&files_text),
+                ];
+                lines.push(row_columns.join(","));
+            }
+            ("csv", "text/csv; charset=utf-8", lines.join("\r\n"))
         }
         _ => {
             let mut lines = Vec::with_capacity(messages.len() * 3 + 4);
@@ -5178,6 +5355,12 @@ pub fn mcp_tools_schema() -> Value {
                         }
                     },
                     "required": ["to", "msg"]
+                },
+                "annotations": {
+                    "readOnlyHint": false,
+                    "destructiveHint": false,
+                    "idempotentHint": false,
+                    "openWorldHint": false
                 }
             },
             {
@@ -5195,12 +5378,24 @@ pub fn mcp_tools_schema() -> Value {
                         "limit": { "type": "integer", "description": "Max rows" },
                         "before": { "type": "integer", "description": "Before msg id" }
                     }
+                },
+                "annotations": {
+                    "readOnlyHint": true,
+                    "destructiveHint": false,
+                    "idempotentHint": false,
+                    "openWorldHint": false
                 }
             },
             {
                 "name": "channel",
                 "description": "Show my role, channels & shared peers.",
-                "inputSchema": { "type": "object", "properties": {} }
+                "inputSchema": { "type": "object", "properties": {} },
+                "annotations": {
+                    "readOnlyHint": true,
+                    "destructiveHint": false,
+                    "idempotentHint": true,
+                    "openWorldHint": false
+                }
             },
             {
                 "name": "file",
@@ -5211,6 +5406,12 @@ pub fn mcp_tools_schema() -> Value {
                         "id": { "type": "string", "description": "File id" }
                     },
                     "required": ["id"]
+                },
+                "annotations": {
+                    "readOnlyHint": true,
+                    "destructiveHint": false,
+                    "idempotentHint": true,
+                    "openWorldHint": false
                 }
             }
         ]
@@ -5263,7 +5464,10 @@ fn base64_encode(input: &[u8]) -> String {
 
 fn base64_decode(raw: &str) -> Result<(Vec<u8>, Option<String>), String> {
     let trimmed = raw.trim();
-    let (data_mime, encoded) = if trimmed.len() >= 5 && trimmed[..5].eq_ignore_ascii_case("data:") {
+    let has_data_uri_prefix = trimmed
+        .get(..5)
+        .map_or(false, |prefix| prefix.eq_ignore_ascii_case("data:"));
+    let (data_mime, encoded) = if has_data_uri_prefix {
         let Some(marker_pos) = trimmed.find(";base64,") else {
             return Err("invalid base64 data URI".to_string());
         };
@@ -9856,6 +10060,29 @@ mod tests {
         let init_json: Value = init_resp.json().await.unwrap();
         assert_eq!(init_json["result"]["protocolVersion"], "2025-06-18");
 
+        let tools_json: Value = client
+            .post(format!("{}/mcp", base_url))
+            .bearer_auth(&agent_token)
+            .header("mcp-session-id", &session_id)
+            .json(&json!({ "jsonrpc": "2.0", "id": 10, "method": "tools/list" }))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let tools_list = tools_json["result"]["tools"].as_array().unwrap();
+        for tool_item in tools_list {
+            let tool_name = tool_item["name"].as_str().unwrap_or("");
+            let is_read_only = tool_item["annotations"]["readOnlyHint"].as_bool();
+            if tool_name == "send" {
+                assert_eq!(is_read_only, Some(false));
+            }
+            else {
+                assert_eq!(is_read_only, Some(true));
+            }
+        }
+
         let ping_json: Value = client
             .post(format!("{}/mcp", base_url))
             .bearer_auth(&agent_token)
@@ -10047,5 +10274,129 @@ mod tests {
         assert!(state.wake_registry.pop_pending(&alpha_id).is_none());
         assert!(state.wake_registry.pop_pending(&beta_id).is_none());
         assert!(state.wake_registry.pop_pending(&gamma_id).is_none());
+    }
+
+    #[test]
+    fn test_base64_decode_multibyte_utf8_no_panic() {
+        assert!(base64_decode("가나다라").is_err());
+        assert!(base64_decode("a가나다").is_err());
+        assert!(base64_decode("1234가").is_err());
+    }
+
+    #[tokio::test]
+    async fn test_http_user_export_channel_scope_and_csv() {
+        let (base_url, _state) = spawn_test_server(Some("secret-user".to_string()), None).await;
+        let client = Client::new();
+
+        client
+            .post(format!("{}/api/user/channels", base_url))
+            .bearer_auth("secret-user")
+            .json(&json!({"name": "#dev"}))
+            .send()
+            .await
+            .unwrap();
+        client
+            .post(format!("{}/api/user/channels", base_url))
+            .bearer_auth("secret-user")
+            .json(&json!({"name": "#ops"}))
+            .send()
+            .await
+            .unwrap();
+        client
+            .post(format!("{}/api/user/agents", base_url))
+            .bearer_auth("secret-user")
+            .json(&json!({"name": "helper", "role": "assistant"}))
+            .send()
+            .await
+            .unwrap();
+
+        client
+            .post(format!("{}/api/user/messages", base_url))
+            .bearer_auth("secret-user")
+            .json(&json!({"target": "#dev", "payload": "dev, \"quoted\" message"}))
+            .send()
+            .await
+            .unwrap();
+        client
+            .post(format!("{}/api/user/messages", base_url))
+            .bearer_auth("secret-user")
+            .json(&json!({"target": "#ops", "payload": "ops secret message"}))
+            .send()
+            .await
+            .unwrap();
+        client
+            .post(format!("{}/api/user/messages", base_url))
+            .bearer_auth("secret-user")
+            .json(&json!({"target": "helper", "payload": "direct helper message"}))
+            .send()
+            .await
+            .unwrap();
+
+        let csv_response = client
+            .get(format!("{}/api/user/export?channel=%23dev&format=csv", base_url))
+            .bearer_auth("secret-user")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(csv_response.status(), StatusCode::OK);
+        let csv_content_type = csv_response
+            .headers()
+            .get(header::CONTENT_TYPE)
+            .and_then(|value| value.to_str().ok())
+            .unwrap_or("");
+        assert!(csv_content_type.contains("text/csv"));
+        let csv_body = csv_response.text().await.unwrap();
+        assert!(csv_body.starts_with("\u{FEFF}id,created_at,sender,target,payload,files"));
+        assert!(csv_body.contains("\"dev, \"\"quoted\"\" message\""));
+        assert!(!csv_body.contains("ops secret message"));
+
+        let scope_json_response = client
+            .get(format!("{}/api/user/export?scope=%23dev&format=json", base_url))
+            .bearer_auth("secret-user")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(scope_json_response.status(), StatusCode::OK);
+        let scope_json: Value = scope_json_response.json().await.unwrap();
+        let scoped_messages = scope_json["messages"].as_array().unwrap();
+        assert_eq!(scoped_messages.len(), 1);
+        assert_eq!(scoped_messages[0]["target"].as_str(), Some("#dev"));
+
+        let dm_txt_response = client
+            .get(format!("{}/api/user/export?scope=dm%3Ahelper&format=txt", base_url))
+            .bearer_auth("secret-user")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(dm_txt_response.status(), StatusCode::OK);
+        let dm_txt_body = dm_txt_response.text().await.unwrap();
+        assert!(dm_txt_body.contains("direct helper message"));
+        assert!(!dm_txt_body.contains("ops secret message"));
+    }
+
+    #[tokio::test]
+    async fn test_http_user_events_sse_auth_and_stream() {
+        let (base_url, _state) = spawn_test_server(Some("secret-user".to_string()), None).await;
+        let client = Client::new();
+
+        let unauthorized_response = client
+            .get(format!("{}/api/user/events", base_url))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(unauthorized_response.status(), StatusCode::UNAUTHORIZED);
+
+        let authorized_response = client
+            .get(format!("{}/api/user/events?password=secret-user", base_url))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(authorized_response.status(), StatusCode::OK);
+        let content_type = authorized_response
+            .headers()
+            .get(header::CONTENT_TYPE)
+            .and_then(|value| value.to_str().ok())
+            .unwrap_or("");
+        assert!(content_type.contains("text/event-stream"));
     }
 }

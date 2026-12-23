@@ -1,4 +1,6 @@
 /target
+/apps/tablet/target
+/apps/tablet/gen
 /data/
 *.db
 *.db-shm

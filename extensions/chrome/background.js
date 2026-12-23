@@ -5,6 +5,10 @@ const STORAGE_KEYS = {
   autoFill: "legionAutoFill",
   autoSubmit: "legionAutoSubmit",
   autoUploadAssets: "legionAutoUploadAssets",
+  freshChatMode: "legionFreshChatMode",
+  freshChatTarget: "legionFreshChatTarget",
+  needsFreshChatNext: "legionNeedsFreshChatNext",
+  pendingWakeAfterNav: "legionPendingWakeAfterNav",
   boundTabId: "legionBoundTabId",
   boundTabTitle: "legionBoundTabTitle",
   boundTabOrigin: "legionBoundTabOrigin",
@@ -58,6 +62,10 @@ async function readStorageState() {
     [STORAGE_KEYS.autoFill]: true,
     [STORAGE_KEYS.autoSubmit]: false,
     [STORAGE_KEYS.autoUploadAssets]: true,
+    [STORAGE_KEYS.freshChatMode]: "off",
+    [STORAGE_KEYS.freshChatTarget]: "",
+    [STORAGE_KEYS.needsFreshChatNext]: false,
+    [STORAGE_KEYS.pendingWakeAfterNav]: null,
     [STORAGE_KEYS.boundTabId]: null,
     [STORAGE_KEYS.boundTabTitle]: "",
     [STORAGE_KEYS.boundTabOrigin]: "",
@@ -192,15 +200,71 @@ async function verifyAgentConnection(serverHost, agentToken) {
 }
 
 /**
- * Builds a concise wake prompt without unread counters.
+ * Fetches unread messages via /api/sub so the wake prompt can include them inline without an MCP read() roundtrip.
+ * @param {string} serverHost
+ * @param {string} agentToken
+ * @param {string} targetLabel
+ * @returns {Promise<string>}
+ */
+async function fetchUnreadMessagesForWake(serverHost, agentToken, targetLabel) {
+  const normalizedHost = normalizeServerHost(serverHost);
+  const trimmedToken = typeof agentToken === "string" ? agentToken.trim() : "";
+  if (!normalizedHost || !trimmedToken) {
+    return "";
+  }
+  let endpointUrl = `${normalizedHost}/api/sub?wait=0&ack=true&limit=20`;
+  if (typeof targetLabel === "string" && targetLabel.trim().startsWith("#")) {
+    endpointUrl += `&channel=${encodeURIComponent(targetLabel.trim())}`;
+  }
+  try {
+    const response = await fetch(endpointUrl, {
+      method: "GET",
+      headers: {
+        Authorization: `Bearer ${trimmedToken}`
+      },
+      cache: "no-store"
+    });
+    if (!response.ok) {
+      return "";
+    }
+    const responseText = (await response.text()).trim();
+    if (!responseText || responseText === "EMPTY" || responseText.startsWith("ERR ")) {
+      return "";
+    }
+    return responseText;
+  }
+  catch (fetchError) {
+    return "";
+  }
+}
+
+/**
+ * Builds a concise wake prompt, embedding unread messages inline when available.
  * @param {object} wakeEvent
+ * @param {string} unreadText
  * @returns {string}
  */
-function formatWakePrompt(wakeEvent) {
+function formatWakePrompt(wakeEvent, unreadText) {
   const targetLabel = wakeEvent && wakeEvent.target ? wakeEvent.target : "#general";
   const senderLabel = wakeEvent && wakeEvent.sender ? wakeEvent.sender : "Legion";
+  const trimmedUnread = typeof unreadText === "string" ? unreadText.trim() : "";
+  if (trimmedUnread) {
+    const maximumLength = 6000;
+    const truncatedUnread = trimmedUnread.length > maximumLength
+      ? `${trimmedUnread.slice(0, maximumLength)}\n...[truncated; call read() for older messages]`
+      : trimmedUnread;
+    return [
+      `[Legion Wake] Target: ${targetLabel} | From: ${senderLabel}`,
+      "--- Unread Messages ---",
+      truncatedUnread,
+      "---",
+      "Respond directly without calling MCP read() unless older history is needed.",
+      `- If you generate images/video/audio, append: [LEGION_ASSET to="${targetLabel}" name="filename" msg="caption"]`,
+      `- For text-only reply (no MCP send prompt), append: [LEGION_SEND to="${targetLabel}" msg="your reply"] (or use MCP send()).`
+    ].join("\n");
+  }
   const reasonLabel = wakeEvent && wakeEvent.reason ? wakeEvent.reason : "wake";
-  return `[Legion Wake] Target: ${targetLabel} | From: ${senderLabel} | Reason: ${reasonLabel}. Call Legion MCP read() for ${targetLabel} and respond. If you generate images/video/audio, append [LEGION_ASSET to="${targetLabel}" name="filename" msg="caption"] in your reply.`;
+  return `[Legion Wake] Target: ${targetLabel} | From: ${senderLabel} | Reason: ${reasonLabel}. Call Legion MCP read() for ${targetLabel} and respond. If you generate images/video/audio, append [LEGION_ASSET to="${targetLabel}" name="filename" msg="caption"]. For text-only reply, append [LEGION_SEND to="${targetLabel}" msg="your reply"].`;
 }
 
 /**
@@ -263,8 +327,13 @@ async function recordActivityEntry(entryObject) {
  */
 async function handleWakeEventReceived(wakeEvent) {
   const storageState = await readStorageState();
-  const promptText = formatWakePrompt(wakeEvent);
   const targetLabel = wakeEvent && wakeEvent.target ? String(wakeEvent.target) : "";
+  const serverHost = normalizeServerHost(storageState[STORAGE_KEYS.serverHost]);
+  const agentToken = typeof storageState[STORAGE_KEYS.agentToken] === "string"
+    ? storageState[STORAGE_KEYS.agentToken].trim()
+    : "";
+  const unreadText = await fetchUnreadMessagesForWake(serverHost, agentToken, targetLabel);
+  const promptText = formatWakePrompt(wakeEvent, unreadText);
   if (targetLabel) {
     await chrome.storage.local.set({
       [STORAGE_KEYS.lastWakeTarget]: targetLabel
@@ -291,7 +360,9 @@ async function handleWakeEventReceived(wakeEvent) {
         wakeEvent: wakeEvent,
         promptText: promptText,
         autoFill: Boolean(storageState[STORAGE_KEYS.autoFill]),
-        autoSubmit: Boolean(storageState[STORAGE_KEYS.autoSubmit])
+        autoSubmit: Boolean(storageState[STORAGE_KEYS.autoSubmit]),
+        freshChatMode: storageState[STORAGE_KEYS.freshChatMode] || "off",
+        freshChatTarget: storageState[STORAGE_KEYS.freshChatTarget] || ""
       });
       recordedEntry.deliveredToTabId = targetTab.id;
     }
@@ -459,12 +530,24 @@ async function fetchAssetBytesFromUrl(rawUrl, fallbackMimeType) {
   candidateUrls.push(rawUrl);
 
   let lastErrorMessage = "failed to download asset";
+  const fetchAttempts = [];
   for (let index = 0; index < candidateUrls.length; index += 1) {
-    const currentUrl = candidateUrls[index];
+    fetchAttempts.push({
+      url: candidateUrls[index],
+      credentialsMode: "include"
+    });
+  }
+  fetchAttempts.push({
+    url: rawUrl,
+    credentialsMode: "omit"
+  });
+
+  for (let index = 0; index < fetchAttempts.length; index += 1) {
+    const attempt = fetchAttempts[index];
     try {
-      const response = await fetch(currentUrl, {
+      const response = await fetch(attempt.url, {
         method: "GET",
-        credentials: "include",
+        credentials: attempt.credentialsMode,
         cache: "no-store"
       });
       if (!response.ok) {
@@ -472,14 +555,14 @@ async function fetchAssetBytesFromUrl(rawUrl, fallbackMimeType) {
         continue;
       }
       const headerContentType = response.headers.get("content-type") || "";
-      const resolvedMime = headerContentType.split(";")[0].trim() || fallbackMimeType || "application/octet-stream";
-      if (resolvedMime === "text/html") {
-        lastErrorMessage = "received HTML instead of media binary";
+      const resolvedMime = headerContentType.split(";")[0].trim().toLowerCase() || fallbackMimeType || "application/octet-stream";
+      if (resolvedMime.startsWith("text/")) {
+        lastErrorMessage = "received text instead of media binary";
         continue;
       }
       const arrayBuffer = await response.arrayBuffer();
-      if (arrayBuffer.byteLength === 0) {
-        lastErrorMessage = "empty asset payload";
+      if (arrayBuffer.byteLength < 256) {
+        lastErrorMessage = "asset payload too small";
         continue;
       }
       return {
@@ -753,6 +836,9 @@ async function handleUploadAssetsAndPublish(requestPayload) {
   if (fingerprint) {
     await rememberUploadedFingerprint(fingerprint);
   }
+  await chrome.storage.local.set({
+    [STORAGE_KEYS.needsFreshChatNext]: true
+  });
   await recordActivityEntry({
     receivedAt: new Date().toISOString(),
     agent: storageState[STORAGE_KEYS.agentIdentity] || "",
@@ -770,6 +856,76 @@ async function handleUploadAssetsAndPublish(requestPayload) {
     uploadedCount: collectedFileIds.length,
     failedUrls: failedUrls
   };
+}
+
+/**
+ * Publishes a text-only [LEGION_SEND ...] directive reply via POST /api/pub.
+ * @param {object} requestPayload
+ * @returns {Promise<object>}
+ */
+async function handlePublishTextMessage(requestPayload) {
+  const storageState = await readStorageState();
+  if (!storageState[STORAGE_KEYS.autoUploadAssets]) {
+    return { ok: false, skipped: true, reason: "auto_upload_disabled" };
+  }
+  const serverHost = normalizeServerHost(storageState[STORAGE_KEYS.serverHost]);
+  const agentToken = typeof storageState[STORAGE_KEYS.agentToken] === "string"
+    ? storageState[STORAGE_KEYS.agentToken].trim()
+    : "";
+  if (!serverHost || !agentToken) {
+    return { ok: false, error: "missing_credentials" };
+  }
+  const fingerprint = typeof requestPayload.fingerprint === "string" ? requestPayload.fingerprint : "";
+  if (fingerprint && await hasUploadedFingerprint(fingerprint)) {
+    return { ok: true, duplicate: true };
+  }
+  const rawTarget = typeof requestPayload.target === "string" ? requestPayload.target.trim() : "";
+  const targetChannel = rawTarget || storageState[STORAGE_KEYS.lastWakeTarget] || "#general";
+  const messageText = typeof requestPayload.msg === "string" ? requestPayload.msg.trim() : "";
+  if (!messageText) {
+    return { ok: false, error: "empty_message" };
+  }
+  const callTargets = Array.isArray(requestPayload.callTargets) ? requestPayload.callTargets : [];
+  const publishBody = {
+    target: targetChannel,
+    payload: messageText,
+    file_ids: [],
+    reply_to: typeof requestPayload.replyTo === "number" ? requestPayload.replyTo : null,
+    call_targets: callTargets,
+    call_all: Boolean(requestPayload.callAll),
+    no_reply: Boolean(requestPayload.noReply),
+    piggyback: false
+  };
+  const publishResponse = await fetch(`${serverHost}/api/pub`, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${agentToken}`,
+      "Content-Type": "application/json"
+    },
+    body: JSON.stringify(publishBody)
+  });
+  if (!publishResponse.ok) {
+    const publishError = await publishResponse.text();
+    return {
+      ok: false,
+      error: publishError || `publish HTTP ${publishResponse.status}`
+    };
+  }
+  if (fingerprint) {
+    await rememberUploadedFingerprint(fingerprint);
+  }
+  await recordActivityEntry({
+    receivedAt: new Date().toISOString(),
+    agent: storageState[STORAGE_KEYS.agentIdentity] || "",
+    reason: "text_send",
+    target: targetChannel,
+    sender: "extension",
+    messageId: "",
+    note: "sent [LEGION_SEND] reply",
+    promptText: messageText,
+    deliveredToTabId: null
+  });
+  return { ok: true };
 }
 
 /**
@@ -1039,6 +1195,21 @@ chrome.runtime.onMessage.addListener(function handleRuntimeMessage(message, send
           sendResponse({
             ok: false,
             error: uploadError && uploadError.message ? uploadError.message : "asset upload failed"
+          });
+        }
+      })();
+      return true;
+    }
+    case "LEGION_PUBLISH_TEXT_MESSAGE": {
+      (async function publishTextTask() {
+        try {
+          const outcome = await handlePublishTextMessage(message);
+          sendResponse(outcome);
+        }
+        catch (publishError) {
+          sendResponse({
+            ok: false,
+            error: publishError && publishError.message ? publishError.message : "text send failed"
           });
         }
       })();

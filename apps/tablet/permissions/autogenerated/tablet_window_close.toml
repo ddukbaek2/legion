@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-tablet-window-close"
+description = "Enables the tablet_window_close command without any pre-configured scope."
+commands.allow = ["tablet_window_close"]
+
+[[permission]]
+identifier = "deny-tablet-window-close"
+description = "Denies the tablet_window_close command without any pre-configured scope."
+commands.deny = ["tablet_window_close"]
