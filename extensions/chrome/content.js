@@ -513,6 +513,38 @@ function findAssistantTurnElements() {
 }
 
 /**
+ * Queries matching elements across the light DOM and any open shadow roots.
+ * @param {Element|Document|ShadowRoot} rootElement
+ * @param {string} selector
+ * @returns {Array<Element>}
+ */
+function querySelectorAllDeep(rootElement, selector) {
+  const results = [];
+  const seenElements = new Set();
+
+  function walkNode(currentRoot) {
+    const matchedNodes = currentRoot.querySelectorAll(selector);
+    for (let matchIndex = 0; matchIndex < matchedNodes.length; matchIndex += 1) {
+      const matchedNode = matchedNodes[matchIndex];
+      if (!seenElements.has(matchedNode)) {
+        seenElements.add(matchedNode);
+        results.push(matchedNode);
+      }
+    }
+    const descendantElements = currentRoot.querySelectorAll("*");
+    for (let elementIndex = 0; elementIndex < descendantElements.length; elementIndex += 1) {
+      const descendantElement = descendantElements[elementIndex];
+      if (descendantElement.shadowRoot) {
+        walkNode(descendantElement.shadowRoot);
+      }
+    }
+  }
+
+  walkNode(rootElement);
+  return results;
+}
+
+/**
  * Returns true if an image element looks like an icon or user avatar rather than generated media.
  * @param {HTMLImageElement} imageElement
  * @returns {boolean}
@@ -522,18 +554,20 @@ function isIgnoredImageElement(imageElement) {
   if (!sourceUrl) {
     return true;
   }
-  if (imageElement.closest("button, header, nav")) {
+  if (imageElement.closest("header, nav")) {
+    return true;
+  }
+  if (sourceUrl.startsWith("data:image/svg+xml") || /\.svg(?:[?#]|$)/i.test(sourceUrl)) {
+    return true;
+  }
+  if (!imageElement.complete || imageElement.naturalWidth < MIN_MEDIA_DIMENSION_PIXELS || imageElement.naturalHeight < MIN_MEDIA_DIMENSION_PIXELS) {
     return true;
   }
   const classNameText = String(imageElement.className || "").toLowerCase();
   const altText = String(imageElement.alt || "").toLowerCase();
-  if (classNameText.includes("avatar") || classNameText.includes("icon") || altText.includes("avatar")) {
+  const looksLikeIconOrAvatar = classNameText.includes("avatar") || classNameText.includes("icon") || altText.includes("avatar");
+  if (looksLikeIconOrAvatar && (imageElement.naturalWidth < 256 || imageElement.naturalHeight < 256)) {
     return true;
-  }
-  if (imageElement.complete) {
-    if (imageElement.naturalWidth < MIN_MEDIA_DIMENSION_PIXELS && imageElement.naturalHeight < MIN_MEDIA_DIMENSION_PIXELS) {
-      return true;
-    }
   }
   return false;
 }
@@ -660,15 +694,73 @@ async function relayLargeBlobToBackground(targetChannel, filename, blobObject) {
 }
 
 /**
+ * Checks whether a canvas buffer contains non-blank pixels with more than one color bucket.
+ * @param {HTMLCanvasElement} canvasElement
+ * @returns {boolean}
+ */
+function canvasBufferHasVisiblePixels(canvasElement) {
+  try {
+    const sampleSize = 16;
+    const sampleCanvas = document.createElement("canvas");
+    sampleCanvas.width = sampleSize;
+    sampleCanvas.height = sampleSize;
+    const sampleContext = sampleCanvas.getContext("2d");
+    if (!sampleContext) {
+      return false;
+    }
+    sampleContext.drawImage(canvasElement, 0, 0, sampleSize, sampleSize);
+    const imageData = sampleContext.getImageData(0, 0, sampleSize, sampleSize);
+    const pixelData = imageData.data;
+    let opaquePixelCount = 0;
+    const distinctColorBuckets = new Set();
+    for (let pixelOffset = 0; pixelOffset < pixelData.length; pixelOffset += 4) {
+      const redValue = pixelData[pixelOffset];
+      const greenValue = pixelData[pixelOffset + 1];
+      const blueValue = pixelData[pixelOffset + 2];
+      const alphaValue = pixelData[pixelOffset + 3];
+      if (alphaValue > 10) {
+        opaquePixelCount += 1;
+        const colorBucket = ((redValue >> 4) << 8) | ((greenValue >> 4) << 4) | (blueValue >> 4);
+        distinctColorBuckets.add(colorBucket);
+      }
+    }
+    return opaquePixelCount > 0 && distinctColorBuckets.size > 1;
+  }
+  catch (inspectError) {
+    return false;
+  }
+}
+
+/**
+ * Checks whether an on-screen canvas element is visible and contains meaningful non-solid image data.
+ * @param {HTMLCanvasElement} canvasElement
+ * @returns {boolean}
+ */
+function canvasHasVisibleContent(canvasElement) {
+  if (!isElementVisible(canvasElement)) {
+    return false;
+  }
+  const computedStyle = window.getComputedStyle(canvasElement);
+  const opacityValue = Number.parseFloat(computedStyle.opacity || "1");
+  if (!Number.isFinite(opacityValue) || opacityValue <= 0.05) {
+    return false;
+  }
+  return canvasBufferHasVisiblePixels(canvasElement);
+}
+
+/**
  * Attempts to draw an <img> element onto a canvas to recover its pixels as a PNG data URI.
  * @param {HTMLImageElement} imageElement
  * @returns {string}
  */
 function snapshotImageElementToDataUrl(imageElement) {
   try {
-    const width = imageElement.naturalWidth || imageElement.width;
-    const height = imageElement.naturalHeight || imageElement.height;
-    if (width < MIN_MEDIA_DIMENSION_PIXELS && height < MIN_MEDIA_DIMENSION_PIXELS) {
+    if (!imageElement.complete || imageElement.naturalWidth <= 0 || imageElement.naturalHeight <= 0) {
+      return "";
+    }
+    const width = imageElement.naturalWidth;
+    const height = imageElement.naturalHeight;
+    if (width < MIN_MEDIA_DIMENSION_PIXELS || height < MIN_MEDIA_DIMENSION_PIXELS) {
       return "";
     }
     const offscreenCanvas = document.createElement("canvas");
@@ -679,6 +771,9 @@ function snapshotImageElementToDataUrl(imageElement) {
       return "";
     }
     canvasRenderingContext.drawImage(imageElement, 0, 0, width, height);
+    if (!canvasBufferHasVisiblePixels(offscreenCanvas)) {
+      return "";
+    }
     return offscreenCanvas.toDataURL("image/png");
   }
   catch (taintedCanvasError) {
@@ -687,13 +782,14 @@ function snapshotImageElementToDataUrl(imageElement) {
 }
 
 /**
- * Collects all generated media elements (images, canvases, videos, audio, downloads) inside a turn root.
+ * Collects all generated media elements (images, videos, audio, downloads, and fallback canvases) inside a turn root.
  * @param {Element} turnRootElement
  * @returns {Promise<Array<object>>}
  */
 async function collectMediaFromTurn(turnRootElement) {
   const discoveredMedia = [];
   const seenSourceKeys = new Set();
+  let hasImageOrVideo = false;
 
   function addDiscoveredItem(item) {
     if (!item || !item.sourceKey || seenSourceKeys.has(item.sourceKey)) {
@@ -703,7 +799,7 @@ async function collectMediaFromTurn(turnRootElement) {
     discoveredMedia.push(item);
   }
 
-  const imageElements = turnRootElement.querySelectorAll("img");
+  const imageElements = querySelectorAllDeep(turnRootElement, "img");
   for (let imageIndex = 0; imageIndex < imageElements.length; imageIndex += 1) {
     const imageElement = imageElements[imageIndex];
     if (!(imageElement instanceof HTMLImageElement)) {
@@ -724,36 +820,10 @@ async function collectMediaFromTurn(turnRootElement) {
       prefix: "image",
       element: imageElement
     });
+    hasImageOrVideo = true;
   }
 
-  const canvasElements = turnRootElement.querySelectorAll("canvas");
-  for (let canvasIndex = 0; canvasIndex < canvasElements.length; canvasIndex += 1) {
-    const canvasElement = canvasElements[canvasIndex];
-    if (!(canvasElement instanceof HTMLCanvasElement)) {
-      continue;
-    }
-    if (canvasElement.width < MIN_MEDIA_DIMENSION_PIXELS && canvasElement.height < MIN_MEDIA_DIMENSION_PIXELS) {
-      continue;
-    }
-    try {
-      const dataUrl = canvasElement.toDataURL("image/png");
-      if (dataUrl && dataUrl.startsWith("data:")) {
-        addDiscoveredItem({
-          kind: "canvas",
-          url: dataUrl,
-          sourceKey: `canvas:${computeStableHash(dataUrl)}`,
-          mimeType: "image/png",
-          prefix: "canvas",
-          element: canvasElement
-        });
-      }
-    }
-    catch (canvasReadError) {
-      // Ignore tainted canvas
-    }
-  }
-
-  const videoElements = turnRootElement.querySelectorAll("video");
+  const videoElements = querySelectorAllDeep(turnRootElement, "video");
   for (let videoIndex = 0; videoIndex < videoElements.length; videoIndex += 1) {
     const videoElement = videoElements[videoIndex];
     if (!(videoElement instanceof HTMLVideoElement)) {
@@ -770,10 +840,43 @@ async function collectMediaFromTurn(turnRootElement) {
         prefix: "video",
         element: videoElement
       });
+      hasImageOrVideo = true;
     }
   }
 
-  const audioElements = turnRootElement.querySelectorAll("audio");
+  if (!hasImageOrVideo) {
+    const canvasElements = querySelectorAllDeep(turnRootElement, "canvas");
+    for (let canvasIndex = 0; canvasIndex < canvasElements.length; canvasIndex += 1) {
+      const canvasElement = canvasElements[canvasIndex];
+      if (!(canvasElement instanceof HTMLCanvasElement)) {
+        continue;
+      }
+      if (canvasElement.width < MIN_MEDIA_DIMENSION_PIXELS || canvasElement.height < MIN_MEDIA_DIMENSION_PIXELS) {
+        continue;
+      }
+      if (!canvasHasVisibleContent(canvasElement)) {
+        continue;
+      }
+      try {
+        const dataUrl = canvasElement.toDataURL("image/png");
+        if (dataUrl && dataUrl.startsWith("data:")) {
+          addDiscoveredItem({
+            kind: "canvas",
+            url: dataUrl,
+            sourceKey: `canvas:${computeStableHash(dataUrl)}`,
+            mimeType: "image/png",
+            prefix: "canvas",
+            element: canvasElement
+          });
+        }
+      }
+      catch (canvasReadError) {
+        // Ignore tainted canvas
+      }
+    }
+  }
+
+  const audioElements = querySelectorAllDeep(turnRootElement, "audio");
   for (let audioIndex = 0; audioIndex < audioElements.length; audioIndex += 1) {
     const audioElement = audioElements[audioIndex];
     if (!(audioElement instanceof HTMLAudioElement)) {
@@ -793,7 +896,7 @@ async function collectMediaFromTurn(turnRootElement) {
     }
   }
 
-  const linkElements = turnRootElement.querySelectorAll("a[download], a[href^='blob:'], a[href^='data:']");
+  const linkElements = querySelectorAllDeep(turnRootElement, "a[download], a[href^='blob:'], a[href^='data:']");
   for (let linkIndex = 0; linkIndex < linkElements.length; linkIndex += 1) {
     const linkElement = linkElements[linkIndex];
     if (!(linkElement instanceof HTMLAnchorElement)) {

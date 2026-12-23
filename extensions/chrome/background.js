@@ -459,12 +459,24 @@ async function fetchAssetBytesFromUrl(rawUrl, fallbackMimeType) {
   candidateUrls.push(rawUrl);
 
   let lastErrorMessage = "failed to download asset";
+  const fetchAttempts = [];
   for (let index = 0; index < candidateUrls.length; index += 1) {
-    const currentUrl = candidateUrls[index];
+    fetchAttempts.push({
+      url: candidateUrls[index],
+      credentialsMode: "include"
+    });
+  }
+  fetchAttempts.push({
+    url: rawUrl,
+    credentialsMode: "omit"
+  });
+
+  for (let index = 0; index < fetchAttempts.length; index += 1) {
+    const attempt = fetchAttempts[index];
     try {
-      const response = await fetch(currentUrl, {
+      const response = await fetch(attempt.url, {
         method: "GET",
-        credentials: "include",
+        credentials: attempt.credentialsMode,
         cache: "no-store"
       });
       if (!response.ok) {
@@ -472,14 +484,14 @@ async function fetchAssetBytesFromUrl(rawUrl, fallbackMimeType) {
         continue;
       }
       const headerContentType = response.headers.get("content-type") || "";
-      const resolvedMime = headerContentType.split(";")[0].trim() || fallbackMimeType || "application/octet-stream";
-      if (resolvedMime === "text/html") {
-        lastErrorMessage = "received HTML instead of media binary";
+      const resolvedMime = headerContentType.split(";")[0].trim().toLowerCase() || fallbackMimeType || "application/octet-stream";
+      if (resolvedMime.startsWith("text/")) {
+        lastErrorMessage = "received text instead of media binary";
         continue;
       }
       const arrayBuffer = await response.arrayBuffer();
-      if (arrayBuffer.byteLength === 0) {
-        lastErrorMessage = "empty asset payload";
+      if (arrayBuffer.byteLength < 256) {
+        lastErrorMessage = "asset payload too small";
         continue;
       }
       return {
