@@ -548,7 +548,7 @@ impl Store {
     fn is_supported_gen7_schema_version(version: &str) -> bool {
         matches!(
             version.trim(),
-            "0.3.6" | "0.3.7" | "0.3.8" | "0.3.9" | "0.3.10" | CURRENT_SCHEMA_VERSION
+            "0.3.6" | "0.3.7" | "0.3.8" | "0.3.9" | "0.3.10" | "0.3.11" | CURRENT_SCHEMA_VERSION
         )
     }
 

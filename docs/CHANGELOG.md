@@ -2,6 +2,28 @@
 
 이 문서는 `legion` 서버 · `vexillum` 클라이언트 · `recension` 마이그레이터의 주요 변경 이력을 버전별로 기록합니다. (버전은 워크스페이스 락스텝 기준으로 동일하게 관리됩니다.)
 
+## [0.3.12] - 2026-12-24
+
+> 멀티바이트 UTF-8 검색 패닉(HTTP 502) 및 `Mutex` 오염 연쇄 장애 해결, 대시보드 실시간 SSE(`/api/user/events`) 복원 및 `user_overview` 블로킹 분리, `refreshAll()` 동시 요청 제어 및 파일 디스크립터 한도 상향, 채널 내보내기(CSV 포함) 수정, 채팅 깜빡임·분할선 호버 밀림 제거, 상대 시간 표시, Chrome 확장 안정화 및 데스크톱 클라이언트(`Tablet`) 초판을 반영했습니다. (DB 스키마 세대는 `Gen 7` 그대로 유지됩니다.)
+
+### 서버 안정성 · 성능 (`legion`, `scripts/install.sh`)
+- **UTF-8 바이트 슬라이싱 패닉 제거 & `Mutex` 오염 자동 복구**: `parse_exact_message_id_query`(`db.rs`) 및 `base64_decode`(`broker.rs`)의 바이트 경계 패닉을 제거하고, `db.rs` / `segment.rs` / `broker.rs`의 프로덕션 `Mutex` 락을 경고 로그 후 자동 복구(`lock_mutex_recover`)하도록 교체해 `PoisonError` 연쇄 HTTP 502 장애를 방지했습니다.
+- **실시간 SSE 복원 & 블로킹 병목 해소**: 누락됐던 대시보드 SSE(`GET /api/user/events`)를 복원하고, `/api/user/overview`의 동기 SQLite 조회를 단일 `tokio::task::spawn_blocking`으로 오프로드했으며, DM 안읽음 계산 시 `read_stream_after` 최소 커서 조회로 과거 세그먼트 전체 스캔을 제거했습니다.
+- **내보내기(`GET /api/user/export`) 고도화 & MCP annotations**: `scope` 하위 호환 파싱 및 RFC 4180 + UTF-8 BOM `CSV` 포맷을 추가하고, 원격 HTTP MCP 툴 표준 `annotations`(`readOnlyHint` 등)를 추가했습니다.
+- **파일 디스크립터 한도 상향**: `scripts/install.sh`의 macOS `launchd` plist(`NumberOfFiles: 65536`) 및 Linux `systemd` 유닛(`LimitNOFILE=65536`)에 FD 한도를 명시했습니다.
+
+### 대시보드 UI · UX (`web.html`)
+- **채팅 깜빡임 · 미디어 끊김 제거**: 메시지 증분 추가 및 파일 포함 시그니처 비교로 8초 주기 전체 재렌더링, 스크롤 튐, 영상/오디오 재생 끊김을 제거했습니다.
+- **`refreshAll()` 동시 요청 제어 & 적응형 폴링**: 진행 중 가드/병합(coalescing), 12초 `AbortController` 타임아웃, SSE 정상 연결 중 30초 백업 폴링, 백그라운드 탭 폴링 억제 및 탭 복귀 시 즉시 갱신을 적용했습니다.
+- **상대 시간 표시 & 툴팁**: 기본 시간 형식을 상대 시간(`방금 전`, `N분 전`, `N시간 전`, `하루 전` 등)으로 변경하고 마우스 오버 시 `YYYY-MM-DD HH:MM` 툴팁(30초 인플레이스 갱신)을 표시합니다.
+- **내보내기 수정 & 레이아웃 정리**: `channel`/`agent`/`inbox` 파라미터 일치, Blob URL 60초 지연 해제로 다운로드 무반응 수정, `.feed-header` 스태킹 보강 및 더보기 메뉴 `CSV 내보내기` 추가, 도크 분할선 호버 밀림 제거 및 좌상단 워크스페이스 아바타 연동을 반영했습니다.
+
+### Chrome 확장 (`extensions/chrome/`) & 데스크톱 클라이언트 (`apps/tablet/`)
+- **Gemini 에셋 수집 및 대화 안정화**: 검은 화면(WebGL 오버레이 캔버스 오수집) 및 새로고침 시 중복 업로드를 수정하고, 미읽음 인라인 주입 + `[LEGION_SEND ...]` 및 노트북 단위 자동 새 채팅 전환을 지원합니다.
+- **`Tablet` 데스크톱 클라이언트 초판 추가**: Tauri 2 기반(시스템 트레이, 통합 타이틀바, 네이티브 새로고침 복구 및 에러 페이지 폴백 타이틀바) 윈도우 클라이언트를 추가했습니다.
+
+---
+
 ## [0.3.11] - 2026-12-23
 
 > 채널 멤버 3단계 알림(`알림 켜짐` / `멘션만` / `음소거됨`) 및 `발화자` 정책 안내, `#메시지번호` 교차 점프 링크, 채팅 헤더 `멤버 / 대화 / 파일` 탭, 항상 표시되는 `맨 아래로 ↓` 버튼, 자동로그인 깜빡임 제거 및 모바일 탭 정리, 원격 HTTP MCP(Streamable HTTP) 고도화, Chrome 확장 무소음·고속·에셋 자동 업로드 대개편을 반영했습니다. (DB 스키마 세대는 `Gen 7` 그대로 유지됩니다.)
