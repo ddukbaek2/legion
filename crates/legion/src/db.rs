@@ -309,6 +309,8 @@ pub struct ChannelInfo {
     #[serde(default)]
     pub inactive_members: Vec<String>,
     #[serde(default)]
+    pub mention_only_members: Vec<String>,
+    #[serde(default)]
     pub speakers: Vec<String>,
     #[serde(default)]
     pub auto_wake: bool,
@@ -3275,6 +3277,38 @@ impl Store {
         agent_name: &str,
         active: bool,
     ) -> StoreResult<ChannelInfo> {
+        let mode_label = if active {
+            "active"
+        }
+        else {
+            "muted"
+        };
+        self.set_channel_member_alert_mode_in_workspace(
+            raw_workspace_id,
+            channel_id_or_name,
+            agent_name,
+            mode_label,
+        )
+    }
+
+    pub fn set_channel_member_alert_mode_in_workspace(
+        &self,
+        raw_workspace_id: &str,
+        channel_id_or_name: &str,
+        agent_name: &str,
+        mode: &str,
+    ) -> StoreResult<ChannelInfo> {
+        let normalized_mode = mode.trim().to_ascii_lowercase();
+        let flag: i64 = match normalized_mode.as_str() {
+            "active" | "on" | "1" => 1,
+            "mention_only" | "mention" | "2" => 2,
+            "muted" | "off" | "0" => 0,
+            _ => {
+                return Err(StoreError::Validation(
+                    "invalid member alert mode".to_string(),
+                ));
+            }
+        };
         let connection = self.connection.lock().unwrap();
         let workspace_id = self.resolve_workspace_id_locked(&connection, Some(raw_workspace_id))?;
         let Some((channel_id, _channel_name)) =
@@ -3284,12 +3318,6 @@ impl Store {
         };
         let Some(agent_id) = self.agent_id_in_workspace_locked(&connection, &workspace_id, agent_name.trim())? else {
             return Err(StoreError::NotFound("agent not found".to_string()));
-        };
-        let flag: i64 = if active {
-            1
-        }
-        else {
-            0
         };
         let updated = connection.execute(
             "UPDATE channel_members SET is_active = ?1 WHERE channel_id = ?2 AND agent_id = ?3",
@@ -3592,6 +3620,7 @@ impl Store {
         })?;
         let mut members = Vec::new();
         let mut inactive_members = Vec::new();
+        let mut mention_only_members = Vec::new();
         let mut speakers = Vec::new();
         for row_res in member_rows {
             let (member_name, can_wake, is_active_int) = row_res?;
@@ -3600,6 +3629,9 @@ impl Store {
             }
             if is_active_int == 0 {
                 inactive_members.push(member_name.clone());
+            }
+            else if is_active_int == 2 {
+                mention_only_members.push(member_name.clone());
             }
             members.push(member_name);
         }
@@ -3628,6 +3660,7 @@ impl Store {
             avatar_updated_at,
             members,
             inactive_members,
+            mention_only_members,
             speakers,
             auto_wake: auto_wake_int != 0,
             wake_mode: wake_mode_from_int(auto_wake_int),

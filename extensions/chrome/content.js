@@ -17,18 +17,163 @@ const SEND_BUTTON_SELECTORS = [
   "button.send-button"
 ];
 
-const BANNER_ELEMENT_ID = "legion-vexillum-wake-banner";
+const STOP_BUTTON_SELECTORS = [
+  "button[data-testid='stop-button']",
+  "button[aria-label*='Stop' i]",
+  "button[aria-label*='중지']",
+  "button[aria-label*='정지']",
+  "button.stop-button"
+];
+
+const ASSISTANT_TURN_SELECTORS = [
+  "model-response",
+  "response-container",
+  ".model-response-text",
+  "article[data-testid^='conversation-turn-'] [data-message-author-role='assistant']",
+  "[data-message-author-role='assistant']",
+  "[data-is-streaming]",
+  ".font-claude-response",
+  ".font-claude-message"
+];
+
+const TURN_ROOT_SELECTORS = [
+  "model-response",
+  "response-container",
+  "article[data-testid^='conversation-turn-']",
+  "[data-testid^='conversation-turn-']",
+  "[data-test-render-count]"
+];
+
+const KEEPALIVE_PORT_NAME = "legion-keepalive";
+const KEEPALIVE_PING_INTERVAL_MILLISECONDS = 24000;
+const KEEPALIVE_RECONNECT_DELAY_MILLISECONDS = 2000;
+const READY_TO_SUBMIT_TIMEOUT_MILLISECONDS = 120000;
+const SEND_BUTTON_TIMEOUT_MILLISECONDS = 6000;
+const IMAGE_LOAD_TIMEOUT_MILLISECONDS = 4000;
+const ASSET_SCAN_DEBOUNCE_MILLISECONDS = 800;
+const ASSET_GENERATION_RETRY_MILLISECONDS = 1000;
+const INLINE_BLOB_LIMIT_BYTES = 10 * 1024 * 1024;
+const BLOB_RELAY_CHUNK_BYTES = 4 * 1024 * 1024;
+const MIN_MEDIA_DIMENSION_PIXELS = 128;
+
+const LEGION_ASSET_DIRECTIVE_PATTERN = /\[LEGION_ASSET\s+([^\]]+)\]/g;
+const DIRECTIVE_ATTRIBUTE_PATTERN = /([a-zA-Z_][a-zA-Z0-9_-]*)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s\]]+))/g;
+
+let keepalivePort = null;
+let keepalivePingTimerIdentifier = null;
+let keepaliveReconnectTimerIdentifier = null;
+
+const pendingWakeQueue = [];
+let isProcessingWakeQueue = false;
+
+const seenDirectiveFingerprints = new Set();
+const inFlightFingerprints = new Set();
+let assetScanDebounceTimerIdentifier = null;
+let isAssetScanRunning = false;
 
 /**
- * Detects UI language (Korean or English) for content script messages.
+ * Sleeps for the specified duration in milliseconds.
+ * @param {number} durationMilliseconds
+ * @returns {Promise<void>}
+ */
+function sleepMilliseconds(durationMilliseconds) {
+  return new Promise(function resolveAfterDelay(resolve) {
+    setTimeout(resolve, durationMilliseconds);
+  });
+}
+
+/**
+ * Computes a deterministic short hash string for deduplication fingerprints.
+ * @param {string} rawInput
  * @returns {string}
  */
-function detectLanguageCode() {
-  const browserLanguage = typeof navigator.language === "string" ? navigator.language.toLowerCase() : "en";
-  if (browserLanguage.startsWith("ko")) {
-    return "ko";
+function computeStableHash(rawInput) {
+  const inputText = String(rawInput || "");
+  let hashValue = 2166136261;
+  for (let index = 0; index < inputText.length; index += 1) {
+    hashValue ^= inputText.charCodeAt(index);
+    hashValue = Math.imul(hashValue, 16777619);
   }
-  return "en";
+  return (hashValue >>> 0).toString(16);
+}
+
+/**
+ * Clears active keepalive ping interval if running.
+ */
+function clearKeepalivePingTimer() {
+  if (keepalivePingTimerIdentifier !== null) {
+    clearInterval(keepalivePingTimerIdentifier);
+    keepalivePingTimerIdentifier = null;
+  }
+}
+
+/**
+ * Schedules a reconnect attempt for the background keepalive port.
+ */
+function scheduleKeepaliveReconnect() {
+  if (keepaliveReconnectTimerIdentifier !== null) {
+    return;
+  }
+  keepaliveReconnectTimerIdentifier = setTimeout(function reconnectPort() {
+    keepaliveReconnectTimerIdentifier = null;
+    connectKeepalivePort();
+  }, KEEPALIVE_RECONNECT_DELAY_MILLISECONDS);
+}
+
+/**
+ * Connects a persistent keepalive port to keep the MV3 service worker awake.
+ */
+function connectKeepalivePort() {
+  if (keepalivePort) {
+    return;
+  }
+  try {
+    const port = chrome.runtime.connect({ name: KEEPALIVE_PORT_NAME });
+    keepalivePort = port;
+    port.onDisconnect.addListener(function handlePortDisconnect() {
+      keepalivePort = null;
+      clearKeepalivePingTimer();
+      scheduleKeepaliveReconnect();
+    });
+    port.onMessage.addListener(function handlePortMessage() {
+      // Pong acknowledgement keeps channel healthy
+    });
+    port.postMessage({ type: "PING" });
+    clearKeepalivePingTimer();
+    keepalivePingTimerIdentifier = setInterval(function sendKeepalivePing() {
+      if (!keepalivePort) {
+        clearKeepalivePingTimer();
+        scheduleKeepaliveReconnect();
+        return;
+      }
+      try {
+        keepalivePort.postMessage({ type: "PING" });
+      }
+      catch (postError) {
+        keepalivePort = null;
+        clearKeepalivePingTimer();
+        scheduleKeepaliveReconnect();
+      }
+    }, KEEPALIVE_PING_INTERVAL_MILLISECONDS);
+  }
+  catch (connectError) {
+    keepalivePort = null;
+    clearKeepalivePingTimer();
+    scheduleKeepaliveReconnect();
+  }
+}
+
+/**
+ * Returns true if the given element is visible on screen.
+ * @param {Element|null} targetElement
+ * @returns {boolean}
+ */
+function isElementVisible(targetElement) {
+  if (!(targetElement instanceof HTMLElement)) {
+    return false;
+  }
+  const boundingRectangle = targetElement.getBoundingClientRect();
+  return boundingRectangle.width > 0 && boundingRectangle.height > 0;
 }
 
 /**
@@ -36,16 +181,12 @@ function detectLanguageCode() {
  * @returns {HTMLElement|null}
  */
 function findComposerElement() {
-  for (let index = 0; index < COMPOSER_SELECTORS.length; index += 1) {
-    const selector = COMPOSER_SELECTORS[index];
+  for (let selectorIndex = 0; selectorIndex < COMPOSER_SELECTORS.length; selectorIndex += 1) {
+    const selector = COMPOSER_SELECTORS[selectorIndex];
     const candidates = document.querySelectorAll(selector);
     for (let candidateIndex = 0; candidateIndex < candidates.length; candidateIndex += 1) {
       const candidate = candidates[candidateIndex];
-      if (!(candidate instanceof HTMLElement)) {
-        continue;
-      }
-      const boundingRect = candidate.getBoundingClientRect();
-      if (boundingRect.width > 0 && boundingRect.height > 0) {
+      if (candidate instanceof HTMLElement && isElementVisible(candidate)) {
         return candidate;
       }
     }
@@ -54,12 +195,36 @@ function findComposerElement() {
 }
 
 /**
+ * Detects whether the web AI is currently generating a response.
+ * @returns {boolean}
+ */
+function isAiCurrentlyGenerating() {
+  for (let selectorIndex = 0; selectorIndex < STOP_BUTTON_SELECTORS.length; selectorIndex += 1) {
+    const selector = STOP_BUTTON_SELECTORS[selectorIndex];
+    const candidates = document.querySelectorAll(selector);
+    for (let candidateIndex = 0; candidateIndex < candidates.length; candidateIndex += 1) {
+      const candidate = candidates[candidateIndex];
+      if (isElementVisible(candidate)) {
+        return true;
+      }
+    }
+  }
+  const streamingNodes = document.querySelectorAll("[data-is-streaming='true']");
+  for (let streamIndex = 0; streamIndex < streamingNodes.length; streamIndex += 1) {
+    if (isElementVisible(streamingNodes[streamIndex])) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
  * Finds a visible enabled submit button in the AI chat UI.
  * @returns {HTMLButtonElement|null}
  */
 function findSendButton() {
-  for (let index = 0; index < SEND_BUTTON_SELECTORS.length; index += 1) {
-    const selector = SEND_BUTTON_SELECTORS[index];
+  for (let selectorIndex = 0; selectorIndex < SEND_BUTTON_SELECTORS.length; selectorIndex += 1) {
+    const selector = SEND_BUTTON_SELECTORS[selectorIndex];
     const candidates = document.querySelectorAll(selector);
     for (let candidateIndex = 0; candidateIndex < candidates.length; candidateIndex += 1) {
       const candidate = candidates[candidateIndex];
@@ -67,8 +232,7 @@ function findSendButton() {
         continue;
       }
       const isDisabled = candidate.disabled || candidate.getAttribute("aria-disabled") === "true";
-      const boundingRect = candidate.getBoundingClientRect();
-      if (!isDisabled && boundingRect.width > 0 && boundingRect.height > 0) {
+      if (!isDisabled && isElementVisible(candidate)) {
         return candidate;
       }
     }
@@ -78,11 +242,11 @@ function findSendButton() {
 
 /**
  * Inserts prompt text into either a textarea or a contenteditable composer.
+ * @param {HTMLElement} composerElement
  * @param {string} promptText
  * @returns {boolean}
  */
-function fillComposerWithPrompt(promptText) {
-  const composerElement = findComposerElement();
+function fillComposerWithPrompt(composerElement, promptText) {
   if (!composerElement) {
     return false;
   }
@@ -105,11 +269,11 @@ function fillComposerWithPrompt(promptText) {
 
   const selection = window.getSelection();
   if (selection) {
-    const range = document.createRange();
-    range.selectNodeContents(composerElement);
-    range.collapse(false);
+    const selectionRange = document.createRange();
+    selectionRange.selectNodeContents(composerElement);
+    selectionRange.collapse(false);
     selection.removeAllRanges();
-    selection.addRange(range);
+    selection.addRange(selectionRange);
   }
 
   const existingText = (composerElement.textContent || "").trim();
@@ -136,172 +300,760 @@ function fillComposerWithPrompt(promptText) {
 }
 
 /**
- * Removes any existing wake banner from the DOM inside requestAnimationFrame.
+ * Waits until the AI finishes generating and a visible composer is available.
+ * @param {number} timeoutMilliseconds
+ * @returns {Promise<HTMLElement|null>}
  */
-function removeWakeBanner() {
-  window.requestAnimationFrame(function removeElementFrame() {
-    const existingBanner = document.getElementById(BANNER_ELEMENT_ID);
-    if (existingBanner && existingBanner.parentNode) {
-      existingBanner.parentNode.removeChild(existingBanner);
+function waitForReadyToSubmit(timeoutMilliseconds) {
+  return new Promise(function resolveWhenReady(resolve) {
+    const startTime = Date.now();
+    let settled = false;
+    let observer = null;
+    let intervalIdentifier = null;
+
+    function finish(composerElement) {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      if (observer) {
+        observer.disconnect();
+      }
+      if (intervalIdentifier !== null) {
+        clearInterval(intervalIdentifier);
+      }
+      resolve(composerElement);
     }
+
+    function checkCondition() {
+      const composerElement = findComposerElement();
+      if (composerElement && !isAiCurrentlyGenerating()) {
+        finish(composerElement);
+        return;
+      }
+      if (Date.now() - startTime >= timeoutMilliseconds) {
+        finish(composerElement);
+      }
+    }
+
+    checkCondition();
+    if (settled) {
+      return;
+    }
+
+    if (document.body) {
+      observer = new MutationObserver(checkCondition);
+      observer.observe(document.body, {
+        childList: true,
+        subtree: true,
+        attributes: true,
+        attributeFilter: ["disabled", "aria-disabled", "aria-label", "data-is-streaming"]
+      });
+    }
+    intervalIdentifier = setInterval(checkCondition, 150);
   });
 }
 
 /**
- * Renders or updates the floating wake notification banner inside requestAnimationFrame.
- * @param {object} wakeEvent
- * @param {string} promptText
- * @param {boolean} filledComposer
+ * Waits for an enabled send button and clicks it, falling back to Enter keydown.
+ * @param {HTMLElement} composerElement
+ * @param {number} timeoutMilliseconds
+ * @returns {Promise<boolean>}
  */
-function renderWakeBanner(wakeEvent, promptText, filledComposer) {
-  const languageCode = detectLanguageCode();
-  const labels = languageCode === "ko"
-    ? {
-        title: "Legion 깨우기 수신",
-        filled: "입력창에 자동으로 채웠습니다.",
-        notFound: "입력창을 찾지 못해 복사/채우기 버튼을 사용하세요.",
-        fillButton: "입력창 채우기",
-        copyButton: "복사",
-        copiedButton: "복사됨",
-        closeButton: "닫기"
-      }
-    : {
-        title: "Legion Wake Received",
-        filled: "Inserted into composer.",
-        notFound: "Composer not detected; use Fill or Copy.",
-        fillButton: "Fill Composer",
-        copyButton: "Copy",
-        copiedButton: "Copied",
-        closeButton: "Dismiss"
-      };
+async function waitForSendButtonAndSubmit(composerElement, timeoutMilliseconds) {
+  const startTime = Date.now();
+  while (Date.now() - startTime < timeoutMilliseconds) {
+    const sendButton = findSendButton();
+    if (sendButton) {
+      sendButton.click();
+      return true;
+    }
+    await sleepMilliseconds(120);
+  }
+  if (composerElement) {
+    composerElement.focus();
+    composerElement.dispatchEvent(new KeyboardEvent("keydown", {
+      key: "Enter",
+      code: "Enter",
+      keyCode: 13,
+      which: 13,
+      bubbles: true,
+      cancelable: true
+    }));
+    return true;
+  }
+  return false;
+}
 
-  window.requestAnimationFrame(function renderBannerFrame() {
-    const previousBanner = document.getElementById(BANNER_ELEMENT_ID);
-    if (previousBanner && previousBanner.parentNode) {
-      previousBanner.parentNode.removeChild(previousBanner);
+/**
+ * Processes queued wake prompts sequentially so concurrent wakes never collide.
+ * @returns {Promise<void>}
+ */
+async function processPendingWakeQueue() {
+  if (isProcessingWakeQueue) {
+    return;
+  }
+  isProcessingWakeQueue = true;
+  try {
+    while (pendingWakeQueue.length > 0) {
+      const wakeTask = pendingWakeQueue.shift();
+      if (!wakeTask || !wakeTask.promptText || !wakeTask.autoFill) {
+        continue;
+      }
+      const composerElement = await waitForReadyToSubmit(READY_TO_SUBMIT_TIMEOUT_MILLISECONDS);
+      if (!composerElement) {
+        continue;
+      }
+      const filledComposer = fillComposerWithPrompt(composerElement, wakeTask.promptText);
+      if (filledComposer && wakeTask.autoSubmit) {
+        await sleepMilliseconds(80);
+        await waitForSendButtonAndSubmit(composerElement, SEND_BUTTON_TIMEOUT_MILLISECONDS);
+        await sleepMilliseconds(350);
+      }
+    }
+  }
+  finally {
+    isProcessingWakeQueue = false;
+  }
+}
+
+/**
+ * Parses attributes from a [LEGION_ASSET ...] directive body.
+ * @param {string} rawAttributesText
+ * @returns {object}
+ */
+function parseDirectiveAttributes(rawAttributesText) {
+  const attributes = {};
+  DIRECTIVE_ATTRIBUTE_PATTERN.lastIndex = 0;
+  let match = DIRECTIVE_ATTRIBUTE_PATTERN.exec(rawAttributesText);
+  while (match !== null) {
+    const attributeKey = match[1].toLowerCase();
+    const attributeValue = match[2] !== undefined
+      ? match[2]
+      : (match[3] !== undefined ? match[3] : (match[4] || ""));
+    attributes[attributeKey] = attributeValue;
+    match = DIRECTIVE_ATTRIBUTE_PATTERN.exec(rawAttributesText);
+  }
+  return attributes;
+}
+
+/**
+ * Parses all [LEGION_ASSET ...] directives inside a text block.
+ * @param {string} rawText
+ * @returns {Array<object>}
+ */
+function parseLegionAssetDirectives(rawText) {
+  const directives = [];
+  LEGION_ASSET_DIRECTIVE_PATTERN.lastIndex = 0;
+  let match = LEGION_ASSET_DIRECTIVE_PATTERN.exec(rawText);
+  while (match !== null) {
+    const attributes = parseDirectiveAttributes(match[1]);
+    const rawCallTargets = attributes.call || "";
+    const callTargets = rawCallTargets
+      .split(",")
+      .map(function trimTarget(entry) {
+        return entry.trim();
+      })
+      .filter(function keepNonEmpty(entry) {
+        return entry.length > 0;
+      });
+    const parsedReplyTo = attributes.reply_to ? Number.parseInt(attributes.reply_to, 10) : NaN;
+    directives.push({
+      rawDirective: match[0],
+      target: attributes.to || attributes.target || "",
+      name: attributes.name || "",
+      messageText: attributes.msg || attributes.message || "",
+      callTargets: callTargets,
+      callAll: String(attributes.call_all || "").toLowerCase() === "true",
+      noReply: String(attributes.no_reply || "").toLowerCase() === "true",
+      replyTo: Number.isFinite(parsedReplyTo) ? parsedReplyTo : null
+    });
+    match = LEGION_ASSET_DIRECTIVE_PATTERN.exec(rawText);
+  }
+  return directives;
+}
+
+/**
+ * Resolves the enclosing turn root element so sibling media containers are included.
+ * @param {Element} candidateNode
+ * @returns {Element}
+ */
+function resolveTurnRootElement(candidateNode) {
+  for (let selectorIndex = 0; selectorIndex < TURN_ROOT_SELECTORS.length; selectorIndex += 1) {
+    const ancestor = candidateNode.closest(TURN_ROOT_SELECTORS[selectorIndex]);
+    if (ancestor) {
+      return ancestor;
+    }
+  }
+  return candidateNode;
+}
+
+/**
+ * Collects unique assistant turn root elements currently present in the DOM.
+ * @returns {Array<Element>}
+ */
+function findAssistantTurnElements() {
+  const collectedRoots = [];
+  const seenSet = new Set();
+  for (let selectorIndex = 0; selectorIndex < ASSISTANT_TURN_SELECTORS.length; selectorIndex += 1) {
+    const matchedNodes = document.querySelectorAll(ASSISTANT_TURN_SELECTORS[selectorIndex]);
+    for (let nodeIndex = 0; nodeIndex < matchedNodes.length; nodeIndex += 1) {
+      const matchedNode = matchedNodes[nodeIndex];
+      if (matchedNode.closest("rich-textarea, form, [contenteditable='true']")) {
+        continue;
+      }
+      const rootElement = resolveTurnRootElement(matchedNode);
+      if (!seenSet.has(rootElement)) {
+        seenSet.add(rootElement);
+        collectedRoots.push(rootElement);
+      }
+    }
+  }
+  return collectedRoots;
+}
+
+/**
+ * Returns true if an image element looks like an icon or user avatar rather than generated media.
+ * @param {HTMLImageElement} imageElement
+ * @returns {boolean}
+ */
+function isIgnoredImageElement(imageElement) {
+  const sourceUrl = imageElement.currentSrc || imageElement.src || "";
+  if (!sourceUrl) {
+    return true;
+  }
+  if (imageElement.closest("button, header, nav")) {
+    return true;
+  }
+  const classNameText = String(imageElement.className || "").toLowerCase();
+  const altText = String(imageElement.alt || "").toLowerCase();
+  if (classNameText.includes("avatar") || classNameText.includes("icon") || altText.includes("avatar")) {
+    return true;
+  }
+  if (imageElement.complete) {
+    if (imageElement.naturalWidth < MIN_MEDIA_DIMENSION_PIXELS && imageElement.naturalHeight < MIN_MEDIA_DIMENSION_PIXELS) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Waits briefly for an image element to finish loading.
+ * @param {HTMLImageElement} imageElement
+ * @param {number} timeoutMilliseconds
+ * @returns {Promise<void>}
+ */
+function waitForImageLoaded(imageElement, timeoutMilliseconds) {
+  if (imageElement.complete) {
+    return Promise.resolve();
+  }
+  return new Promise(function resolveImageLoad(resolve) {
+    let settled = false;
+    let timerIdentifier = null;
+
+    function finish() {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      imageElement.removeEventListener("load", finish);
+      imageElement.removeEventListener("error", finish);
+      if (timerIdentifier !== null) {
+        clearTimeout(timerIdentifier);
+      }
+      resolve();
     }
 
-    const bannerContainer = document.createElement("div");
-    bannerContainer.id = BANNER_ELEMENT_ID;
-    bannerContainer.setAttribute("role", "status");
-    bannerContainer.style.position = "fixed";
-    bannerContainer.style.right = "18px";
-    bannerContainer.style.bottom = "18px";
-    bannerContainer.style.zIndex = "2147483647";
-    bannerContainer.style.maxWidth = "380px";
-    bannerContainer.style.background = "#170a0e";
-    bannerContainer.style.color = "#f8f4ec";
-    bannerContainer.style.border = "1px solid #d4af37";
-    bannerContainer.style.borderRadius = "8px";
-    bannerContainer.style.padding = "12px 14px";
-    bannerContainer.style.boxShadow = "0 10px 28px rgba(0, 0, 0, 0.42)";
-    bannerContainer.style.fontFamily = "system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif";
-    bannerContainer.style.fontSize = "13px";
-    bannerContainer.style.lineHeight = "1.45";
+    imageElement.addEventListener("load", finish);
+    imageElement.addEventListener("error", finish);
+    timerIdentifier = setTimeout(finish, timeoutMilliseconds);
+  });
+}
 
-    const headerRow = document.createElement("div");
-    headerRow.style.display = "flex";
-    headerRow.style.alignItems = "center";
-    headerRow.style.justifyContent = "space-between";
-    headerRow.style.gap = "8px";
-    headerRow.style.marginBottom = "6px";
+/**
+ * Builds an asset filename using directive base name and sequence index.
+ * @param {string} baseName
+ * @param {number} assetIndex
+ * @param {number} totalCount
+ * @param {string} fallbackPrefix
+ * @returns {string}
+ */
+function buildAssetFilename(baseName, assetIndex, totalCount, fallbackPrefix) {
+  const trimmedBase = String(baseName || "").trim();
+  if (!trimmedBase) {
+    return `${fallbackPrefix}_${assetIndex + 1}`;
+  }
+  if (totalCount <= 1) {
+    return trimmedBase;
+  }
+  const extensionMatch = trimmedBase.match(/^(.*?)(\.[A-Za-z0-9]{2,5})$/);
+  if (extensionMatch) {
+    return `${extensionMatch[1]}_${assetIndex + 1}${extensionMatch[2]}`;
+  }
+  return `${trimmedBase}_${assetIndex + 1}`;
+}
 
-    const titleSpan = document.createElement("strong");
-    titleSpan.textContent = labels.title;
-    titleSpan.style.color = "#f2cf66";
-    titleSpan.style.fontSize = "13px";
+/**
+ * Converts a Blob or ArrayBuffer slice into a base64 string.
+ * @param {Blob} blobSlice
+ * @returns {Promise<string>}
+ */
+async function blobToBase64(blobSlice) {
+  const arrayBuffer = await blobSlice.arrayBuffer();
+  const byteArray = new Uint8Array(arrayBuffer);
+  const chunkSize = 0x8000;
+  let binaryString = "";
+  for (let offset = 0; offset < byteArray.length; offset += chunkSize) {
+    const slice = byteArray.subarray(offset, offset + chunkSize);
+    binaryString += String.fromCharCode.apply(null, slice);
+  }
+  return btoa(binaryString);
+}
 
-    const metaSpan = document.createElement("span");
-    const targetText = wakeEvent && wakeEvent.target ? wakeEvent.target : "";
-    const senderText = wakeEvent && wakeEvent.sender ? wakeEvent.sender : "";
-    metaSpan.textContent = targetText && senderText ? `${targetText} / ${senderText}` : targetText || senderText;
-    metaSpan.style.color = "#d6c8bc";
-    metaSpan.style.fontSize = "11px";
-
-    headerRow.appendChild(titleSpan);
-    headerRow.appendChild(metaSpan);
-
-    const statusParagraph = document.createElement("div");
-    statusParagraph.textContent = filledComposer ? labels.filled : labels.notFound;
-    statusParagraph.style.color = "#d6c8bc";
-    statusParagraph.style.fontSize = "11px";
-    statusParagraph.style.marginBottom = "6px";
-
-    const promptPreview = document.createElement("div");
-    promptPreview.textContent = promptText;
-    promptPreview.style.background = "rgba(255, 255, 255, 0.06)";
-    promptPreview.style.border = "1px solid rgba(212, 175, 55, 0.28)";
-    promptPreview.style.borderRadius = "4px";
-    promptPreview.style.padding = "7px 9px";
-    promptPreview.style.marginBottom = "10px";
-    promptPreview.style.wordBreak = "break-word";
-    promptPreview.style.fontSize = "12px";
-
-    const actionRow = document.createElement("div");
-    actionRow.style.display = "flex";
-    actionRow.style.gap = "6px";
-    actionRow.style.justifyContent = "flex-end";
-
-    const fillButton = document.createElement("button");
-    fillButton.type = "button";
-    fillButton.textContent = labels.fillButton;
-    fillButton.style.background = "#9b1c26";
-    fillButton.style.color = "#ffffff";
-    fillButton.style.border = "1px solid #d4af37";
-    fillButton.style.borderRadius = "4px";
-    fillButton.style.padding = "5px 10px";
-    fillButton.style.cursor = "pointer";
-    fillButton.style.fontSize = "12px";
-    fillButton.addEventListener("click", function handleFillClick() {
-      fillComposerWithPrompt(promptText);
+/**
+ * Streams a large blob URL to the background service worker in chunks.
+ * @param {string} targetChannel
+ * @param {string} filename
+ * @param {Blob} blobObject
+ * @returns {Promise<string|null>}
+ */
+async function relayLargeBlobToBackground(targetChannel, filename, blobObject) {
+  const mimeType = blobObject.type || "application/octet-stream";
+  const beginResponse = await chrome.runtime.sendMessage({
+    type: "LEGION_UPLOAD_BLOB_BEGIN",
+    target: targetChannel,
+    filename: filename,
+    mimeType: mimeType,
+    totalSize: blobObject.size
+  });
+  if (!beginResponse || !beginResponse.ok || !beginResponse.uploadId) {
+    return null;
+  }
+  const uploadId = beginResponse.uploadId;
+  let offset = 0;
+  let chunkIndex = 0;
+  while (offset < blobObject.size) {
+    const nextOffset = Math.min(offset + BLOB_RELAY_CHUNK_BYTES, blobObject.size);
+    const sliceBlob = blobObject.slice(offset, nextOffset);
+    const base64Data = await blobToBase64(sliceBlob);
+    const chunkResponse = await chrome.runtime.sendMessage({
+      type: "LEGION_UPLOAD_BLOB_CHUNK",
+      uploadId: uploadId,
+      chunkIndex: chunkIndex,
+      base64: base64Data
     });
-
-    const copyButton = document.createElement("button");
-    copyButton.type = "button";
-    copyButton.textContent = labels.copyButton;
-    copyButton.style.background = "#2c171d";
-    copyButton.style.color = "#f8f4ec";
-    copyButton.style.border = "1px solid rgba(255, 255, 255, 0.2)";
-    copyButton.style.borderRadius = "4px";
-    copyButton.style.padding = "5px 10px";
-    copyButton.style.cursor = "pointer";
-    copyButton.style.fontSize = "12px";
-    copyButton.addEventListener("click", async function handleCopyClick() {
-      try {
-        await navigator.clipboard.writeText(promptText);
-        copyButton.textContent = labels.copiedButton;
-      }
-      catch (clipboardError) {
-        // Ignore clipboard errors when page lacks focus
-      }
-    });
-
-    const closeButton = document.createElement("button");
-    closeButton.type = "button";
-    closeButton.textContent = labels.closeButton;
-    closeButton.style.background = "transparent";
-    closeButton.style.color = "#d6c8bc";
-    closeButton.style.border = "1px solid rgba(255, 255, 255, 0.16)";
-    closeButton.style.borderRadius = "4px";
-    closeButton.style.padding = "5px 10px";
-    closeButton.style.cursor = "pointer";
-    closeButton.style.fontSize = "12px";
-    closeButton.addEventListener("click", function handleCloseClick() {
-      removeWakeBanner();
-    });
-
-    actionRow.appendChild(fillButton);
-    actionRow.appendChild(copyButton);
-    actionRow.appendChild(closeButton);
-
-    bannerContainer.appendChild(headerRow);
-    bannerContainer.appendChild(statusParagraph);
-    bannerContainer.appendChild(promptPreview);
-    bannerContainer.appendChild(actionRow);
-
-    if (document.body) {
-      document.body.appendChild(bannerContainer);
+    if (!chunkResponse || !chunkResponse.ok) {
+      return null;
     }
+    offset = nextOffset;
+    chunkIndex += 1;
+  }
+  const completeResponse = await chrome.runtime.sendMessage({
+    type: "LEGION_UPLOAD_BLOB_COMPLETE",
+    uploadId: uploadId
+  });
+  if (!completeResponse || !completeResponse.ok || !completeResponse.fileId) {
+    return null;
+  }
+  return completeResponse.fileId;
+}
+
+/**
+ * Attempts to draw an <img> element onto a canvas to recover its pixels as a PNG data URI.
+ * @param {HTMLImageElement} imageElement
+ * @returns {string}
+ */
+function snapshotImageElementToDataUrl(imageElement) {
+  try {
+    const width = imageElement.naturalWidth || imageElement.width;
+    const height = imageElement.naturalHeight || imageElement.height;
+    if (width < MIN_MEDIA_DIMENSION_PIXELS && height < MIN_MEDIA_DIMENSION_PIXELS) {
+      return "";
+    }
+    const offscreenCanvas = document.createElement("canvas");
+    offscreenCanvas.width = width;
+    offscreenCanvas.height = height;
+    const canvasRenderingContext = offscreenCanvas.getContext("2d");
+    if (!canvasRenderingContext) {
+      return "";
+    }
+    canvasRenderingContext.drawImage(imageElement, 0, 0, width, height);
+    return offscreenCanvas.toDataURL("image/png");
+  }
+  catch (taintedCanvasError) {
+    return "";
+  }
+}
+
+/**
+ * Collects all generated media elements (images, canvases, videos, audio, downloads) inside a turn root.
+ * @param {Element} turnRootElement
+ * @returns {Promise<Array<object>>}
+ */
+async function collectMediaFromTurn(turnRootElement) {
+  const discoveredMedia = [];
+  const seenSourceKeys = new Set();
+
+  function addDiscoveredItem(item) {
+    if (!item || !item.sourceKey || seenSourceKeys.has(item.sourceKey)) {
+      return;
+    }
+    seenSourceKeys.add(item.sourceKey);
+    discoveredMedia.push(item);
+  }
+
+  const imageElements = turnRootElement.querySelectorAll("img");
+  for (let imageIndex = 0; imageIndex < imageElements.length; imageIndex += 1) {
+    const imageElement = imageElements[imageIndex];
+    if (!(imageElement instanceof HTMLImageElement)) {
+      continue;
+    }
+    if (!imageElement.complete) {
+      await waitForImageLoaded(imageElement, IMAGE_LOAD_TIMEOUT_MILLISECONDS);
+    }
+    if (isIgnoredImageElement(imageElement)) {
+      continue;
+    }
+    const imageSource = imageElement.currentSrc || imageElement.src || "";
+    addDiscoveredItem({
+      kind: "image",
+      url: imageSource,
+      sourceKey: `img:${imageSource}`,
+      mimeType: "",
+      prefix: "image",
+      element: imageElement
+    });
+  }
+
+  const canvasElements = turnRootElement.querySelectorAll("canvas");
+  for (let canvasIndex = 0; canvasIndex < canvasElements.length; canvasIndex += 1) {
+    const canvasElement = canvasElements[canvasIndex];
+    if (!(canvasElement instanceof HTMLCanvasElement)) {
+      continue;
+    }
+    if (canvasElement.width < MIN_MEDIA_DIMENSION_PIXELS && canvasElement.height < MIN_MEDIA_DIMENSION_PIXELS) {
+      continue;
+    }
+    try {
+      const dataUrl = canvasElement.toDataURL("image/png");
+      if (dataUrl && dataUrl.startsWith("data:")) {
+        addDiscoveredItem({
+          kind: "canvas",
+          url: dataUrl,
+          sourceKey: `canvas:${computeStableHash(dataUrl)}`,
+          mimeType: "image/png",
+          prefix: "canvas",
+          element: canvasElement
+        });
+      }
+    }
+    catch (canvasReadError) {
+      // Ignore tainted canvas
+    }
+  }
+
+  const videoElements = turnRootElement.querySelectorAll("video");
+  for (let videoIndex = 0; videoIndex < videoElements.length; videoIndex += 1) {
+    const videoElement = videoElements[videoIndex];
+    if (!(videoElement instanceof HTMLVideoElement)) {
+      continue;
+    }
+    const sourceNode = videoElement.querySelector("source[src]");
+    const videoSource = videoElement.currentSrc || videoElement.src || (sourceNode ? sourceNode.src : "");
+    if (videoSource) {
+      addDiscoveredItem({
+        kind: "video",
+        url: videoSource,
+        sourceKey: `video:${videoSource}`,
+        mimeType: sourceNode ? (sourceNode.getAttribute("type") || "video/mp4") : "video/mp4",
+        prefix: "video",
+        element: videoElement
+      });
+    }
+  }
+
+  const audioElements = turnRootElement.querySelectorAll("audio");
+  for (let audioIndex = 0; audioIndex < audioElements.length; audioIndex += 1) {
+    const audioElement = audioElements[audioIndex];
+    if (!(audioElement instanceof HTMLAudioElement)) {
+      continue;
+    }
+    const sourceNode = audioElement.querySelector("source[src]");
+    const audioSource = audioElement.currentSrc || audioElement.src || (sourceNode ? sourceNode.src : "");
+    if (audioSource) {
+      addDiscoveredItem({
+        kind: "audio",
+        url: audioSource,
+        sourceKey: `audio:${audioSource}`,
+        mimeType: sourceNode ? (sourceNode.getAttribute("type") || "audio/mpeg") : "audio/mpeg",
+        prefix: "audio",
+        element: audioElement
+      });
+    }
+  }
+
+  const linkElements = turnRootElement.querySelectorAll("a[download], a[href^='blob:'], a[href^='data:']");
+  for (let linkIndex = 0; linkIndex < linkElements.length; linkIndex += 1) {
+    const linkElement = linkElements[linkIndex];
+    if (!(linkElement instanceof HTMLAnchorElement)) {
+      continue;
+    }
+    const linkHref = linkElement.href || "";
+    if (!linkHref) {
+      continue;
+    }
+    addDiscoveredItem({
+      kind: "file",
+      url: linkHref,
+      sourceKey: `link:${linkHref}`,
+      mimeType: "",
+      prefix: "file",
+      suggestedName: linkElement.getAttribute("download") || "",
+      element: linkElement
+    });
+  }
+
+  return discoveredMedia;
+}
+
+/**
+ * Computes a stable fingerprint for a turn directive plus its discovered media keys.
+ * @param {object} directive
+ * @param {Array<object>} discoveredMedia
+ * @returns {string}
+ */
+function buildTurnFingerprint(directive, discoveredMedia) {
+  const sourceKeysText = discoveredMedia
+    .map(function pickKey(item) {
+      return item.sourceKey;
+    })
+    .join("|");
+  return computeStableHash(`${directive.rawDirective}::${sourceKeysText}`);
+}
+
+/**
+ * Prepares media items for upload and sends them to the background service worker.
+ * @param {object} directive
+ * @param {Array<object>} discoveredMedia
+ * @param {string} fingerprint
+ * @returns {Promise<void>}
+ */
+async function uploadTurnAssetsForDirective(directive, discoveredMedia, fingerprint) {
+  if (seenDirectiveFingerprints.has(fingerprint) || inFlightFingerprints.has(fingerprint)) {
+    return;
+  }
+  inFlightFingerprints.add(fingerprint);
+  try {
+    const assetItems = [];
+    const preUploadedFileIds = [];
+    const urlToImageElementMap = new Map();
+
+    for (let index = 0; index < discoveredMedia.length; index += 1) {
+      const mediaItem = discoveredMedia[index];
+      const preferredBaseName = mediaItem.suggestedName || directive.name;
+      const filename = buildAssetFilename(preferredBaseName, index, discoveredMedia.length, mediaItem.prefix);
+
+      if (mediaItem.url.startsWith("https://") || mediaItem.url.startsWith("http://")) {
+        assetItems.push({
+          kind: "url",
+          url: mediaItem.url,
+          filename: filename,
+          mimeType: mediaItem.mimeType
+        });
+        if (mediaItem.kind === "image" && mediaItem.element instanceof HTMLImageElement) {
+          urlToImageElementMap.set(mediaItem.url, mediaItem.element);
+        }
+      }
+      else if (mediaItem.url.startsWith("data:")) {
+        assetItems.push({
+          kind: "inline",
+          base64: mediaItem.url,
+          filename: filename,
+          mimeType: mediaItem.mimeType
+        });
+      }
+      else if (mediaItem.url.startsWith("blob:")) {
+        try {
+          const blobResponse = await fetch(mediaItem.url);
+          const blobObject = await blobResponse.blob();
+          if (blobObject.size <= INLINE_BLOB_LIMIT_BYTES) {
+            const base64Data = await blobToBase64(blobObject);
+            assetItems.push({
+              kind: "inline",
+              base64: base64Data,
+              filename: filename,
+              mimeType: blobObject.type || mediaItem.mimeType || "application/octet-stream"
+            });
+          }
+          else {
+            const uploadedFileId = await relayLargeBlobToBackground(directive.target, filename, blobObject);
+            if (uploadedFileId) {
+              preUploadedFileIds.push(uploadedFileId);
+            }
+          }
+        }
+        catch (blobReadError) {
+          // Skip unreadable blob URL
+        }
+      }
+    }
+
+    if (assetItems.length === 0 && preUploadedFileIds.length === 0) {
+      return;
+    }
+
+    const uploadResponse = await chrome.runtime.sendMessage({
+      type: "LEGION_UPLOAD_REMOTE_ASSETS",
+      target: directive.target,
+      msg: directive.messageText,
+      callTargets: directive.callTargets,
+      callAll: directive.callAll,
+      noReply: directive.noReply,
+      replyTo: directive.replyTo,
+      fingerprint: fingerprint,
+      preUploadedFileIds: preUploadedFileIds,
+      assets: assetItems
+    });
+
+    if (uploadResponse && Array.isArray(uploadResponse.failedUrls) && uploadResponse.failedUrls.length > 0) {
+      const fallbackAssets = [];
+      for (let failedIndex = 0; failedIndex < uploadResponse.failedUrls.length; failedIndex += 1) {
+        const failedUrl = uploadResponse.failedUrls[failedIndex];
+        const imageElement = urlToImageElementMap.get(failedUrl);
+        if (!imageElement) {
+          continue;
+        }
+        const snapshotDataUrl = snapshotImageElementToDataUrl(imageElement);
+        if (snapshotDataUrl) {
+          fallbackAssets.push({
+            kind: "inline",
+            base64: snapshotDataUrl,
+            filename: buildAssetFilename(directive.name, failedIndex, uploadResponse.failedUrls.length, "image_fallback"),
+            mimeType: "image/png"
+          });
+        }
+      }
+      if (fallbackAssets.length > 0) {
+        const fallbackResponse = await chrome.runtime.sendMessage({
+          type: "LEGION_UPLOAD_REMOTE_ASSETS",
+          target: directive.target,
+          msg: directive.messageText,
+          callTargets: directive.callTargets,
+          callAll: directive.callAll,
+          noReply: directive.noReply,
+          replyTo: directive.replyTo,
+          fingerprint: `${fingerprint}:canvas`,
+          preUploadedFileIds: [],
+          assets: fallbackAssets
+        });
+        if (fallbackResponse && fallbackResponse.ok) {
+          seenDirectiveFingerprints.add(fingerprint);
+          return;
+        }
+      }
+    }
+
+    if (uploadResponse && uploadResponse.ok) {
+      seenDirectiveFingerprints.add(fingerprint);
+    }
+  }
+  finally {
+    inFlightFingerprints.delete(fingerprint);
+  }
+}
+
+/**
+ * Records existing [LEGION_ASSET ...] directives on initial page load so old history is never re-uploaded.
+ * @returns {Promise<void>}
+ */
+async function seedInitialDirectiveFingerprints() {
+  const assistantTurns = findAssistantTurnElements();
+  for (let turnIndex = 0; turnIndex < assistantTurns.length; turnIndex += 1) {
+    const turnRootElement = assistantTurns[turnIndex];
+    const turnText = turnRootElement.textContent || "";
+    if (!turnText.includes("[LEGION_ASSET")) {
+      continue;
+    }
+    const directives = parseLegionAssetDirectives(turnText);
+    if (directives.length === 0) {
+      continue;
+    }
+    const discoveredMedia = await collectMediaFromTurn(turnRootElement);
+    for (let directiveIndex = 0; directiveIndex < directives.length; directiveIndex += 1) {
+      const fingerprint = buildTurnFingerprint(directives[directiveIndex], discoveredMedia);
+      seenDirectiveFingerprints.add(fingerprint);
+    }
+  }
+}
+
+/**
+ * Scans assistant turns for newly completed [LEGION_ASSET ...] directives and uploads their media.
+ * @returns {Promise<void>}
+ */
+async function scanForNewAssetDirectives() {
+  if (isAssetScanRunning) {
+    return;
+  }
+  if (isAiCurrentlyGenerating()) {
+    scheduleAssetScan(ASSET_GENERATION_RETRY_MILLISECONDS);
+    return;
+  }
+  isAssetScanRunning = true;
+  try {
+    const assistantTurns = findAssistantTurnElements();
+    for (let turnIndex = 0; turnIndex < assistantTurns.length; turnIndex += 1) {
+      const turnRootElement = assistantTurns[turnIndex];
+      const turnText = turnRootElement.textContent || "";
+      if (!turnText.includes("[LEGION_ASSET")) {
+        continue;
+      }
+      const directives = parseLegionAssetDirectives(turnText);
+      if (directives.length === 0) {
+        continue;
+      }
+      const discoveredMedia = await collectMediaFromTurn(turnRootElement);
+      if (discoveredMedia.length === 0) {
+        continue;
+      }
+      const directive = directives[directives.length - 1];
+      const fingerprint = buildTurnFingerprint(directive, discoveredMedia);
+      await uploadTurnAssetsForDirective(directive, discoveredMedia, fingerprint);
+    }
+  }
+  finally {
+    isAssetScanRunning = false;
+  }
+}
+
+/**
+ * Schedules a debounced DOM scan for newly generated assets.
+ * @param {number} delayMilliseconds
+ */
+function scheduleAssetScan(delayMilliseconds) {
+  if (assetScanDebounceTimerIdentifier !== null) {
+    clearTimeout(assetScanDebounceTimerIdentifier);
+  }
+  assetScanDebounceTimerIdentifier = setTimeout(function runScheduledAssetScan() {
+    assetScanDebounceTimerIdentifier = null;
+    scanForNewAssetDirectives();
+  }, delayMilliseconds);
+}
+
+/**
+ * Starts the MutationObserver watching for completed AI responses with [LEGION_ASSET ...].
+ */
+function startAssetDirectiveObserver() {
+  if (!document.body) {
+    return;
+  }
+  const observer = new MutationObserver(function handleDomMutations() {
+    scheduleAssetScan(ASSET_SCAN_DEBOUNCE_MILLISECONDS);
+  });
+  observer.observe(document.body, {
+    childList: true,
+    subtree: true,
+    characterData: true
   });
 }
 
@@ -317,22 +1069,15 @@ chrome.runtime.onMessage.addListener(function handleContentMessage(message, send
     }
     case "LEGION_WAKE": {
       const promptText = typeof message.promptText === "string" ? message.promptText : "";
-      let filledComposer = false;
-      if (message.autoFill && promptText) {
-        filledComposer = fillComposerWithPrompt(promptText);
-        if (filledComposer && message.autoSubmit) {
-          setTimeout(function triggerAutoSubmit() {
-            const sendButton = findSendButton();
-            if (sendButton) {
-              sendButton.click();
-            }
-          }, 160);
-        }
-      }
-      renderWakeBanner(message.wakeEvent || {}, promptText, filledComposer);
+      pendingWakeQueue.push({
+        promptText: promptText,
+        autoFill: Boolean(message.autoFill),
+        autoSubmit: Boolean(message.autoSubmit)
+      });
+      processPendingWakeQueue();
       sendResponse({
         ok: true,
-        filledComposer: filledComposer
+        queued: true
       });
       return false;
     }
@@ -341,3 +1086,9 @@ chrome.runtime.onMessage.addListener(function handleContentMessage(message, send
     }
   }
 });
+
+connectKeepalivePort();
+(async function initializeAssetObserver() {
+  await seedInitialDirectiveFingerprints();
+  startAssetDirectiveObserver();
+})();

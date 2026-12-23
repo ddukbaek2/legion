@@ -4,6 +4,7 @@ const STORAGE_KEYS = {
   enabled: "legionWakeEnabled",
   autoFill: "legionAutoFill",
   autoSubmit: "legionAutoSubmit",
+  autoUploadAssets: "legionAutoUploadAssets",
   boundTabId: "legionBoundTabId",
   boundTabTitle: "legionBoundTabTitle",
   boundTabOrigin: "legionBoundTabOrigin",
@@ -11,19 +12,26 @@ const STORAGE_KEYS = {
   agentIdentity: "legionAgentIdentity",
   lastError: "legionLastError",
   recentWakes: "legionRecentWakes",
-  pollLeaseUntil: "legionPollLeaseUntil",
-  pollNonce: "legionPollNonce"
+  lastWakeTarget: "legionLastWakeTarget",
+  uploadedAssetFingerprints: "legionUploadedAssetFingerprints"
 };
 
 const KEEPALIVE_ALARM_NAME = "legion-wake-keepalive";
+const KEEPALIVE_PORT_NAME = "legion-keepalive";
 const WAKE_WAIT_TIMEOUT_SECONDS = 25;
-const LEASE_DURATION_MILLISECONDS = 35000;
-const RETRY_DELAY_MILLISECONDS = 3000;
+const RETRY_DELAY_MILLISECONDS = 2000;
+const CHUNK_UPLOAD_THRESHOLD_BYTES = 16 * 1024 * 1024;
+const CHUNK_SIZE_BYTES = 8 * 1024 * 1024;
+const MAX_STORED_FINGERPRINTS = 120;
 const SUPPORTED_AI_PATTERNS = [
   "https://claude.ai/*",
   "https://chatgpt.com/*",
   "https://gemini.google.com/*"
 ];
+
+let isPollingLoopActiveInWorker = false;
+let activeWorkerLoopNonce = "";
+const activeBlobUploadSessions = new Map();
 
 /**
  * Normalizes a server host URL by trimming whitespace and trailing slashes.
@@ -49,6 +57,7 @@ async function readStorageState() {
     [STORAGE_KEYS.enabled]: false,
     [STORAGE_KEYS.autoFill]: true,
     [STORAGE_KEYS.autoSubmit]: false,
+    [STORAGE_KEYS.autoUploadAssets]: true,
     [STORAGE_KEYS.boundTabId]: null,
     [STORAGE_KEYS.boundTabTitle]: "",
     [STORAGE_KEYS.boundTabOrigin]: "",
@@ -56,29 +65,23 @@ async function readStorageState() {
     [STORAGE_KEYS.agentIdentity]: "",
     [STORAGE_KEYS.lastError]: "",
     [STORAGE_KEYS.recentWakes]: [],
-    [STORAGE_KEYS.pollLeaseUntil]: 0,
-    [STORAGE_KEYS.pollNonce]: ""
+    [STORAGE_KEYS.lastWakeTarget]: "",
+    [STORAGE_KEYS.uploadedAssetFingerprints]: []
   };
   return await chrome.storage.local.get(defaults);
 }
 
 /**
- * Updates extension action badge text and color based on current state.
+ * Updates extension action badge without displaying message counts.
  * @param {string} status
- * @param {number} recentCount
  * @returns {Promise<void>}
  */
-async function updateActionBadge(status, recentCount) {
+async function updateActionBadge(status) {
   let badgeText = "";
   let badgeColor = "#64748b";
   switch (status) {
     case "listening": {
-      if (recentCount > 0) {
-        badgeText = String(recentCount);
-      }
-      else {
-        badgeText = "ON";
-      }
+      badgeText = "ON";
       badgeColor = "#15803d";
       break;
     }
@@ -189,7 +192,7 @@ async function verifyAgentConnection(serverHost, agentToken) {
 }
 
 /**
- * Builds a concise human/AI readable wake prompt from a Legion WakeEvent payload.
+ * Builds a concise wake prompt without unread counters.
  * @param {object} wakeEvent
  * @returns {string}
  */
@@ -197,8 +200,7 @@ function formatWakePrompt(wakeEvent) {
   const targetLabel = wakeEvent && wakeEvent.target ? wakeEvent.target : "#general";
   const senderLabel = wakeEvent && wakeEvent.sender ? wakeEvent.sender : "Legion";
   const reasonLabel = wakeEvent && wakeEvent.reason ? wakeEvent.reason : "wake";
-  const unreadCount = wakeEvent && typeof wakeEvent.unread === "number" ? wakeEvent.unread : 1;
-  return `[Legion Wake] Target: ${targetLabel} | From: ${senderLabel} | Reason: ${reasonLabel} | Unread: ${unreadCount}. Please call Legion MCP read() for ${targetLabel} and respond.`;
+  return `[Legion Wake] Target: ${targetLabel} | From: ${senderLabel} | Reason: ${reasonLabel}. Call Legion MCP read() for ${targetLabel} and respond. If you generate images/video/audio, append [LEGION_ASSET to="${targetLabel}" name="filename" msg="caption"] in your reply.`;
 }
 
 /**
@@ -239,21 +241,43 @@ async function resolveTargetAiTab(boundTabId) {
 }
 
 /**
- * Records a wake event in storage, emits a desktop notification, and forwards to the target AI tab.
+ * Appends a concise log entry to recentWakes storage without triggering notifications or badge counts.
+ * @param {object} entryObject
+ * @returns {Promise<void>}
+ */
+async function recordActivityEntry(entryObject) {
+  const currentState = await readStorageState();
+  const existingWakes = Array.isArray(currentState[STORAGE_KEYS.recentWakes])
+    ? currentState[STORAGE_KEYS.recentWakes]
+    : [];
+  const updatedWakes = [entryObject, ...existingWakes].slice(0, 12);
+  await chrome.storage.local.set({
+    [STORAGE_KEYS.recentWakes]: updatedWakes
+  });
+}
+
+/**
+ * Forwards a wake event silently to the bound AI tab without popping up banners or OS notifications.
  * @param {object} wakeEvent
  * @returns {Promise<void>}
  */
 async function handleWakeEventReceived(wakeEvent) {
   const storageState = await readStorageState();
   const promptText = formatWakePrompt(wakeEvent);
+  const targetLabel = wakeEvent && wakeEvent.target ? String(wakeEvent.target) : "";
+  if (targetLabel) {
+    await chrome.storage.local.set({
+      [STORAGE_KEYS.lastWakeTarget]: targetLabel
+    });
+  }
+
   const recordedEntry = {
     receivedAt: new Date().toISOString(),
     agent: wakeEvent && wakeEvent.agent ? wakeEvent.agent : "",
     reason: wakeEvent && wakeEvent.reason ? wakeEvent.reason : "",
-    target: wakeEvent && wakeEvent.target ? wakeEvent.target : "",
+    target: targetLabel,
     sender: wakeEvent && wakeEvent.sender ? wakeEvent.sender : "",
     messageId: wakeEvent && wakeEvent.message_id ? wakeEvent.message_id : "",
-    unread: wakeEvent && typeof wakeEvent.unread === "number" ? wakeEvent.unread : 0,
     note: wakeEvent && wakeEvent.note ? wakeEvent.note : "",
     promptText: promptText,
     deliveredToTabId: null
@@ -278,36 +302,478 @@ async function handleWakeEventReceived(wakeEvent) {
     }
   }
 
-  const existingWakes = Array.isArray(storageState[STORAGE_KEYS.recentWakes])
-    ? storageState[STORAGE_KEYS.recentWakes]
-    : [];
-  const updatedWakes = [recordedEntry, ...existingWakes].slice(0, 10);
+  await recordActivityEntry(recordedEntry);
+  await updateActionBadge("listening");
+}
 
-  await chrome.storage.local.set({
-    [STORAGE_KEYS.recentWakes]: updatedWakes
-  });
-  await updateActionBadge("listening", updatedWakes.length);
-
-  const iconUrl = chrome.runtime.getURL("icons/icon-128.png");
-  const notificationTitle = `Legion Wake (${recordedEntry.target || "channel"})`;
-  const notificationMessage = recordedEntry.sender
-    ? `${recordedEntry.sender}: ${recordedEntry.reason || "new message"} (${recordedEntry.unread})`
-    : promptText;
-  try {
-    await chrome.notifications.create({
-      type: "basic",
-      iconUrl: iconUrl,
-      title: notificationTitle,
-      message: notificationMessage
-    });
-  }
-  catch (notificationError) {
-    // Ignore notification permission errors if disabled at OS level
+/**
+ * Infers a file extension from a MIME type string.
+ * @param {string} rawMimeType
+ * @returns {string}
+ */
+function extensionFromMimeType(rawMimeType) {
+  const baseMime = String(rawMimeType || "").split(";")[0].trim().toLowerCase();
+  switch (baseMime) {
+    case "image/png": {
+      return "png";
+    }
+    case "image/jpeg":
+    case "image/jpg": {
+      return "jpg";
+    }
+    case "image/webp": {
+      return "webp";
+    }
+    case "image/gif": {
+      return "gif";
+    }
+    case "image/svg+xml": {
+      return "svg";
+    }
+    case "video/mp4": {
+      return "mp4";
+    }
+    case "video/webm": {
+      return "webm";
+    }
+    case "video/quicktime": {
+      return "mov";
+    }
+    case "audio/mpeg":
+    case "audio/mp3": {
+      return "mp3";
+    }
+    case "audio/wav":
+    case "audio/x-wav": {
+      return "wav";
+    }
+    case "audio/ogg": {
+      return "ogg";
+    }
+    case "audio/mp4":
+    case "audio/x-m4a": {
+      return "m4a";
+    }
+    case "audio/flac": {
+      return "flac";
+    }
+    case "application/pdf": {
+      return "pdf";
+    }
+    case "application/zip": {
+      return "zip";
+    }
+    case "application/json": {
+      return "json";
+    }
+    case "text/plain": {
+      return "txt";
+    }
+    default: {
+      return "bin";
+    }
   }
 }
 
 /**
- * Ensures the periodic alarm exists when wake listening is enabled.
+ * Ensures a sanitized filename carries a matching extension.
+ * @param {string} rawFilename
+ * @param {string} mimeType
+ * @returns {string}
+ */
+function normalizeAssetFilename(rawFilename, mimeType) {
+  const cleanedBase = String(rawFilename || "asset")
+    .trim()
+    .replace(/[\\/:*?"<>|\u0000-\u001f]+/g, "_");
+  const safeBase = cleanedBase || "asset";
+  if (/\.[A-Za-z0-9]{2,5}$/.test(safeBase)) {
+    return safeBase;
+  }
+  const inferredExtension = extensionFromMimeType(mimeType);
+  return `${safeBase}.${inferredExtension}`;
+}
+
+/**
+ * Decodes a base64 string (optionally a data URI) into a Uint8Array.
+ * @param {string} rawBase64
+ * @returns {{ bytes: Uint8Array, mimeType: string }}
+ */
+function decodeBase64ToBytes(rawBase64) {
+  const trimmedValue = String(rawBase64 || "").trim();
+  let mimeType = "";
+  let encodedBody = trimmedValue;
+  const dataPrefixIndex = trimmedValue.indexOf(";base64,");
+  if (trimmedValue.startsWith("data:") && dataPrefixIndex > 5) {
+    mimeType = trimmedValue.slice(5, dataPrefixIndex).trim();
+    encodedBody = trimmedValue.slice(dataPrefixIndex + 8);
+  }
+  const binaryString = atob(encodedBody);
+  const byteArray = new Uint8Array(binaryString.length);
+  for (let index = 0; index < binaryString.length; index += 1) {
+    byteArray[index] = binaryString.charCodeAt(index);
+  }
+  return {
+    bytes: byteArray,
+    mimeType: mimeType
+  };
+}
+
+/**
+ * Rewrites Googleusercontent image URLs to request original (=s0) resolution first.
+ * @param {string} rawUrl
+ * @returns {string}
+ */
+function buildHighResCandidateUrl(rawUrl) {
+  try {
+    const parsedUrl = new URL(rawUrl);
+    if (parsedUrl.hostname.endsWith("googleusercontent.com")) {
+      const updatedPath = parsedUrl.pathname.replace(/=(?:w\d+|h\d+|s\d+|c|k|no|rj)(?:-(?:w\d+|h\d+|s\d+|c|k|no|rj))*$/i, "=s0");
+      if (updatedPath !== parsedUrl.pathname) {
+        parsedUrl.pathname = updatedPath;
+        return parsedUrl.toString();
+      }
+      if (!/=s0$/i.test(parsedUrl.pathname) && parsedUrl.pathname.includes("/gg-dl/")) {
+        parsedUrl.pathname = `${parsedUrl.pathname}=s0`;
+        return parsedUrl.toString();
+      }
+    }
+  }
+  catch (parseError) {
+    return "";
+  }
+  return "";
+}
+
+/**
+ * Fetches binary bytes from a remote asset URL with credentials, preferring original resolution.
+ * @param {string} rawUrl
+ * @param {string} fallbackMimeType
+ * @returns {Promise<{ bytes: Uint8Array, mimeType: string }>}
+ */
+async function fetchAssetBytesFromUrl(rawUrl, fallbackMimeType) {
+  const candidateUrls = [];
+  const highResUrl = buildHighResCandidateUrl(rawUrl);
+  if (highResUrl && highResUrl !== rawUrl) {
+    candidateUrls.push(highResUrl);
+  }
+  candidateUrls.push(rawUrl);
+
+  let lastErrorMessage = "failed to download asset";
+  for (let index = 0; index < candidateUrls.length; index += 1) {
+    const currentUrl = candidateUrls[index];
+    try {
+      const response = await fetch(currentUrl, {
+        method: "GET",
+        credentials: "include",
+        cache: "no-store"
+      });
+      if (!response.ok) {
+        lastErrorMessage = `HTTP ${response.status}`;
+        continue;
+      }
+      const headerContentType = response.headers.get("content-type") || "";
+      const resolvedMime = headerContentType.split(";")[0].trim() || fallbackMimeType || "application/octet-stream";
+      if (resolvedMime === "text/html") {
+        lastErrorMessage = "received HTML instead of media binary";
+        continue;
+      }
+      const arrayBuffer = await response.arrayBuffer();
+      if (arrayBuffer.byteLength === 0) {
+        lastErrorMessage = "empty asset payload";
+        continue;
+      }
+      return {
+        bytes: new Uint8Array(arrayBuffer),
+        mimeType: resolvedMime
+      };
+    }
+    catch (networkError) {
+      lastErrorMessage = networkError && networkError.message ? networkError.message : "network error";
+    }
+  }
+  throw new Error(lastErrorMessage);
+}
+
+/**
+ * Uploads binary bytes to Legion using direct upload (<=16 MiB) or chunked upload (>16 MiB).
+ * @param {string} serverHost
+ * @param {string} agentToken
+ * @param {string} channelTarget
+ * @param {string} filename
+ * @param {string} mimeType
+ * @param {Uint8Array} fileBytes
+ * @returns {Promise<object>}
+ */
+async function uploadBytesToLegion(serverHost, agentToken, channelTarget, filename, mimeType, fileBytes) {
+  const resolvedMime = mimeType || "application/octet-stream";
+  const safeFilename = normalizeAssetFilename(filename, resolvedMime);
+
+  if (fileBytes.byteLength <= CHUNK_UPLOAD_THRESHOLD_BYTES) {
+    const uploadUrl = `${serverHost}/api/files?filename=${encodeURIComponent(safeFilename)}&channel=${encodeURIComponent(channelTarget)}`;
+    const response = await fetch(uploadUrl, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${agentToken}`,
+        "Content-Type": resolvedMime
+      },
+      body: fileBytes
+    });
+    if (!response.ok) {
+      const errorText = await response.text();
+      throw new Error(errorText || `upload HTTP ${response.status}`);
+    }
+    return await response.json();
+  }
+
+  const beginResponse = await fetch(`${serverHost}/api/files/uploads`, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${agentToken}`,
+      "Content-Type": "application/json"
+    },
+    body: JSON.stringify({
+      channel: channelTarget,
+      filename: safeFilename,
+      content_type: resolvedMime,
+      total_size: fileBytes.byteLength
+    })
+  });
+  if (!beginResponse.ok) {
+    const beginError = await beginResponse.text();
+    throw new Error(beginError || `chunk begin HTTP ${beginResponse.status}`);
+  }
+  const sessionInfo = await beginResponse.json();
+  const uploadId = sessionInfo.upload_id;
+  if (!uploadId) {
+    throw new Error("missing upload_id from server");
+  }
+
+  try {
+    let offset = 0;
+    let chunkIndex = 0;
+    while (offset < fileBytes.byteLength) {
+      const nextOffset = Math.min(offset + CHUNK_SIZE_BYTES, fileBytes.byteLength);
+      const chunkSlice = fileBytes.subarray(offset, nextOffset);
+      const chunkResponse = await fetch(`${serverHost}/api/files/uploads/${encodeURIComponent(uploadId)}/${chunkIndex}`, {
+        method: "PUT",
+        headers: {
+          Authorization: `Bearer ${agentToken}`,
+          "Content-Type": "application/octet-stream"
+        },
+        body: chunkSlice
+      });
+      if (!chunkResponse.ok) {
+        const chunkError = await chunkResponse.text();
+        throw new Error(chunkError || `chunk ${chunkIndex} HTTP ${chunkResponse.status}`);
+      }
+      offset = nextOffset;
+      chunkIndex += 1;
+    }
+
+    const completeResponse = await fetch(`${serverHost}/api/files/uploads/${encodeURIComponent(uploadId)}/complete`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${agentToken}`
+      }
+    });
+    if (!completeResponse.ok) {
+      const completeError = await completeResponse.text();
+      throw new Error(completeError || `chunk complete HTTP ${completeResponse.status}`);
+    }
+    return await completeResponse.json();
+  }
+  catch (chunkUploadError) {
+    try {
+      await fetch(`${serverHost}/api/files/uploads/${encodeURIComponent(uploadId)}`, {
+        method: "DELETE",
+        headers: {
+          Authorization: `Bearer ${agentToken}`
+        }
+      });
+    }
+    catch (abortError) {
+      // Ignore abort errors on cleanup
+    }
+    throw chunkUploadError;
+  }
+}
+
+/**
+ * Checks whether a fingerprint was already uploaded and remembers new ones.
+ * @param {string} fingerprint
+ * @returns {Promise<boolean>}
+ */
+async function hasUploadedFingerprint(fingerprint) {
+  if (!fingerprint) {
+    return false;
+  }
+  const storageState = await readStorageState();
+  const list = Array.isArray(storageState[STORAGE_KEYS.uploadedAssetFingerprints])
+    ? storageState[STORAGE_KEYS.uploadedAssetFingerprints]
+    : [];
+  return list.includes(fingerprint);
+}
+
+/**
+ * Persists a processed asset fingerprint to prevent duplicate uploads across reloads.
+ * @param {string} fingerprint
+ * @returns {Promise<void>}
+ */
+async function rememberUploadedFingerprint(fingerprint) {
+  if (!fingerprint) {
+    return;
+  }
+  const storageState = await readStorageState();
+  const existing = Array.isArray(storageState[STORAGE_KEYS.uploadedAssetFingerprints])
+    ? storageState[STORAGE_KEYS.uploadedAssetFingerprints]
+    : [];
+  const filtered = existing.filter(function excludeSame(item) {
+    return item !== fingerprint;
+  });
+  filtered.unshift(fingerprint);
+  await chrome.storage.local.set({
+    [STORAGE_KEYS.uploadedAssetFingerprints]: filtered.slice(0, MAX_STORED_FINGERPRINTS)
+  });
+}
+
+/**
+ * Handles uploading crawled assets (images, videos, audio, files) and publishing a message to Legion.
+ * @param {object} requestPayload
+ * @returns {Promise<object>}
+ */
+async function handleUploadAssetsAndPublish(requestPayload) {
+  const storageState = await readStorageState();
+  if (!storageState[STORAGE_KEYS.autoUploadAssets]) {
+    return { ok: false, skipped: true, reason: "auto_upload_disabled" };
+  }
+  const serverHost = normalizeServerHost(storageState[STORAGE_KEYS.serverHost]);
+  const agentToken = typeof storageState[STORAGE_KEYS.agentToken] === "string"
+    ? storageState[STORAGE_KEYS.agentToken].trim()
+    : "";
+  if (!serverHost || !agentToken) {
+    return { ok: false, error: "missing_credentials" };
+  }
+
+  const fingerprint = typeof requestPayload.fingerprint === "string" ? requestPayload.fingerprint : "";
+  if (fingerprint && await hasUploadedFingerprint(fingerprint)) {
+    return { ok: true, duplicate: true };
+  }
+
+  const rawTarget = typeof requestPayload.target === "string" ? requestPayload.target.trim() : "";
+  const targetChannel = rawTarget || storageState[STORAGE_KEYS.lastWakeTarget] || "#general";
+  const preUploadedFileIds = Array.isArray(requestPayload.preUploadedFileIds)
+    ? requestPayload.preUploadedFileIds.filter(function isValidId(value) {
+      return typeof value === "string" && value.trim().length > 0;
+    })
+    : [];
+  const assetItems = Array.isArray(requestPayload.assets) ? requestPayload.assets : [];
+
+  const collectedFileIds = preUploadedFileIds.slice();
+  const failedUrls = [];
+
+  for (let index = 0; index < assetItems.length; index += 1) {
+    const assetItem = assetItems[index];
+    if (!assetItem || typeof assetItem !== "object") {
+      continue;
+    }
+    try {
+      let bytesPayload = null;
+      if (assetItem.kind === "url" && typeof assetItem.url === "string") {
+        bytesPayload = await fetchAssetBytesFromUrl(assetItem.url, assetItem.mimeType || "");
+      }
+      else if (assetItem.kind === "inline" && typeof assetItem.base64 === "string") {
+        const decoded = decodeBase64ToBytes(assetItem.base64);
+        bytesPayload = {
+          bytes: decoded.bytes,
+          mimeType: assetItem.mimeType || decoded.mimeType || "application/octet-stream"
+        };
+      }
+      if (!bytesPayload) {
+        continue;
+      }
+      const uploadResult = await uploadBytesToLegion(
+        serverHost,
+        agentToken,
+        targetChannel,
+        assetItem.filename || `asset_${index + 1}`,
+        bytesPayload.mimeType,
+        bytesPayload.bytes
+      );
+      if (uploadResult && uploadResult.id) {
+        collectedFileIds.push(uploadResult.id);
+      }
+    }
+    catch (assetError) {
+      if (assetItem.kind === "url" && assetItem.url) {
+        failedUrls.push(assetItem.url);
+      }
+    }
+  }
+
+  if (collectedFileIds.length === 0) {
+    return {
+      ok: false,
+      error: "no_assets_uploaded",
+      failedUrls: failedUrls
+    };
+  }
+
+  const messageText = typeof requestPayload.msg === "string" ? requestPayload.msg.trim() : "";
+  const callTargets = Array.isArray(requestPayload.callTargets)
+    ? requestPayload.callTargets
+    : [];
+  const publishBody = {
+    target: targetChannel,
+    payload: messageText,
+    file_ids: collectedFileIds,
+    reply_to: typeof requestPayload.replyTo === "number" ? requestPayload.replyTo : null,
+    call_targets: callTargets,
+    call_all: Boolean(requestPayload.callAll),
+    no_reply: Boolean(requestPayload.noReply),
+    piggyback: false
+  };
+
+  const publishResponse = await fetch(`${serverHost}/api/pub`, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${agentToken}`,
+      "Content-Type": "application/json"
+    },
+    body: JSON.stringify(publishBody)
+  });
+  if (!publishResponse.ok) {
+    const publishError = await publishResponse.text();
+    return {
+      ok: false,
+      error: publishError || `publish HTTP ${publishResponse.status}`,
+      failedUrls: failedUrls
+    };
+  }
+
+  if (fingerprint) {
+    await rememberUploadedFingerprint(fingerprint);
+  }
+  await recordActivityEntry({
+    receivedAt: new Date().toISOString(),
+    agent: storageState[STORAGE_KEYS.agentIdentity] || "",
+    reason: "asset_upload",
+    target: targetChannel,
+    sender: "extension",
+    messageId: "",
+    note: `uploaded ${collectedFileIds.length} asset(s)`,
+    promptText: messageText || `[LEGION_ASSET] ${collectedFileIds.length} file(s) -> ${targetChannel}`,
+    deliveredToTabId: null
+  });
+
+  return {
+    ok: true,
+    uploadedCount: collectedFileIds.length,
+    failedUrls: failedUrls
+  };
+}
+
+/**
+ * Ensures the periodic keepalive alarm exists when wake listening is enabled.
  * @param {boolean} isEnabled
  * @returns {Promise<void>}
  */
@@ -316,7 +782,7 @@ async function syncKeepaliveAlarm(isEnabled) {
     const existingAlarm = await chrome.alarms.get(KEEPALIVE_ALARM_NAME);
     if (!existingAlarm) {
       await chrome.alarms.create(KEEPALIVE_ALARM_NAME, {
-        periodInMinutes: 1
+        periodInMinutes: 0.5
       });
     }
   }
@@ -326,7 +792,7 @@ async function syncKeepaliveAlarm(isEnabled) {
 }
 
 /**
- * Runs the long-poll wake loop backed by a lease stored in chrome.storage.local.
+ * Runs the fast long-poll wake loop guarded by an in-worker runtime flag.
  * @param {boolean} forceRestart
  * @returns {Promise<void>}
  */
@@ -336,12 +802,12 @@ async function ensurePollingLoop(forceRestart) {
   await syncKeepaliveAlarm(isEnabled);
 
   if (!isEnabled) {
+    activeWorkerLoopNonce = "";
+    isPollingLoopActiveInWorker = false;
     await chrome.storage.local.set({
-      [STORAGE_KEYS.connectionStatus]: "idle",
-      [STORAGE_KEYS.pollLeaseUntil]: 0,
-      [STORAGE_KEYS.pollNonce]: ""
+      [STORAGE_KEYS.connectionStatus]: "idle"
     });
-    await updateActionBadge("idle", 0);
+    await updateActionBadge("idle");
     return;
   }
 
@@ -353,10 +819,9 @@ async function ensurePollingLoop(forceRestart) {
   if (!serverHost || !agentToken) {
     await chrome.storage.local.set({
       [STORAGE_KEYS.connectionStatus]: "error",
-      [STORAGE_KEYS.lastError]: "Server host and agent token are required.",
-      [STORAGE_KEYS.pollLeaseUntil]: 0
+      [STORAGE_KEYS.lastError]: "Server host and agent token are required."
     });
-    await updateActionBadge("error", 0);
+    await updateActionBadge("error");
     return;
   }
 
@@ -364,118 +829,131 @@ async function ensurePollingLoop(forceRestart) {
   if (!hasPermission) {
     await chrome.storage.local.set({
       [STORAGE_KEYS.connectionStatus]: "error",
-      [STORAGE_KEYS.lastError]: "Host permission for the configured Legion server is not granted.",
-      [STORAGE_KEYS.pollLeaseUntil]: 0
+      [STORAGE_KEYS.lastError]: "Host permission for the configured Legion server is not granted."
     });
-    await updateActionBadge("error", 0);
+    await updateActionBadge("error");
     return;
   }
 
-  const currentTime = Date.now();
-  const existingLeaseUntil = Number(initialState[STORAGE_KEYS.pollLeaseUntil]) || 0;
-  if (!forceRestart && existingLeaseUntil > currentTime) {
+  if (!forceRestart && isPollingLoopActiveInWorker) {
     return;
   }
 
-  const activeNonce = `${currentTime}-${Math.random().toString(36).slice(2, 10)}`;
+  const myNonce = `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+  activeWorkerLoopNonce = myNonce;
+  isPollingLoopActiveInWorker = true;
+
   await chrome.storage.local.set({
-    [STORAGE_KEYS.pollNonce]: activeNonce,
-    [STORAGE_KEYS.pollLeaseUntil]: currentTime + LEASE_DURATION_MILLISECONDS,
     [STORAGE_KEYS.connectionStatus]: "listening",
     [STORAGE_KEYS.lastError]: ""
   });
+  await updateActionBadge("listening");
 
-  const existingWakes = Array.isArray(initialState[STORAGE_KEYS.recentWakes])
-    ? initialState[STORAGE_KEYS.recentWakes]
-    : [];
-  await updateActionBadge("listening", existingWakes.length);
-
-  while (true) {
-    const loopState = await readStorageState();
-    if (!loopState[STORAGE_KEYS.enabled]) {
-      break;
-    }
-    if (loopState[STORAGE_KEYS.pollNonce] !== activeNonce) {
-      break;
-    }
-
-    const loopServerHost = normalizeServerHost(loopState[STORAGE_KEYS.serverHost]);
-    const loopToken = typeof loopState[STORAGE_KEYS.agentToken] === "string"
-      ? loopState[STORAGE_KEYS.agentToken].trim()
-      : "";
-    if (!loopServerHost || !loopToken) {
-      break;
-    }
-
-    await chrome.storage.local.set({
-      [STORAGE_KEYS.pollLeaseUntil]: Date.now() + LEASE_DURATION_MILLISECONDS
-    });
-
-    const waitUrl = `${loopServerHost}/api/wake/wait?timeout=${WAKE_WAIT_TIMEOUT_SECONDS}&token=${encodeURIComponent(loopToken)}`;
-    try {
-      const response = await fetch(waitUrl, {
-        method: "GET",
-        cache: "no-store"
-      });
-
-      const postFetchState = await readStorageState();
-      if (!postFetchState[STORAGE_KEYS.enabled] || postFetchState[STORAGE_KEYS.pollNonce] !== activeNonce) {
+  try {
+    while (activeWorkerLoopNonce === myNonce) {
+      const loopState = await readStorageState();
+      if (!loopState[STORAGE_KEYS.enabled] || activeWorkerLoopNonce !== myNonce) {
         break;
       }
 
-      if (response.status === 200) {
-        const wakePayload = await response.json();
-        await chrome.storage.local.set({
-          [STORAGE_KEYS.connectionStatus]: "listening",
-          [STORAGE_KEYS.lastError]: ""
-        });
-        await handleWakeEventReceived(wakePayload);
-      }
-      else if (response.status === 204) {
-        const wakesArray = Array.isArray(postFetchState[STORAGE_KEYS.recentWakes])
-          ? postFetchState[STORAGE_KEYS.recentWakes]
-          : [];
-        await chrome.storage.local.set({
-          [STORAGE_KEYS.connectionStatus]: "listening",
-          [STORAGE_KEYS.lastError]: ""
-        });
-        await updateActionBadge("listening", wakesArray.length);
-      }
-      else if (response.status === 401 || response.status === 403) {
-        await chrome.storage.local.set({
-          [STORAGE_KEYS.enabled]: false,
-          [STORAGE_KEYS.connectionStatus]: "error",
-          [STORAGE_KEYS.lastError]: `Authentication failed (HTTP ${response.status}). Check agent token.`,
-          [STORAGE_KEYS.pollLeaseUntil]: 0
-        });
-        await syncKeepaliveAlarm(false);
-        await updateActionBadge("error", 0);
+      const loopServerHost = normalizeServerHost(loopState[STORAGE_KEYS.serverHost]);
+      const loopToken = typeof loopState[STORAGE_KEYS.agentToken] === "string"
+        ? loopState[STORAGE_KEYS.agentToken].trim()
+        : "";
+      if (!loopServerHost || !loopToken) {
         break;
       }
-      else {
+
+      const waitUrl = `${loopServerHost}/api/wake/wait?timeout=${WAKE_WAIT_TIMEOUT_SECONDS}&token=${encodeURIComponent(loopToken)}`;
+      try {
+        const response = await fetch(waitUrl, {
+          method: "GET",
+          cache: "no-store"
+        });
+
+        if (activeWorkerLoopNonce !== myNonce) {
+          break;
+        }
+        const postFetchState = await readStorageState();
+        if (!postFetchState[STORAGE_KEYS.enabled]) {
+          break;
+        }
+
+        if (response.status === 200) {
+          const wakePayload = await response.json();
+          await chrome.storage.local.set({
+            [STORAGE_KEYS.connectionStatus]: "listening",
+            [STORAGE_KEYS.lastError]: ""
+          });
+          handleWakeEventReceived(wakePayload).catch(function ignoreWakeError() {
+            // Keep long-poll loop moving without stalling on tab delivery
+          });
+        }
+        else if (response.status === 204) {
+          await chrome.storage.local.set({
+            [STORAGE_KEYS.connectionStatus]: "listening",
+            [STORAGE_KEYS.lastError]: ""
+          });
+          await updateActionBadge("listening");
+        }
+        else if (response.status === 401 || response.status === 403) {
+          await chrome.storage.local.set({
+            [STORAGE_KEYS.enabled]: false,
+            [STORAGE_KEYS.connectionStatus]: "error",
+            [STORAGE_KEYS.lastError]: `Authentication failed (HTTP ${response.status}). Check agent token.`
+          });
+          await syncKeepaliveAlarm(false);
+          await updateActionBadge("error");
+          break;
+        }
+        else {
+          await chrome.storage.local.set({
+            [STORAGE_KEYS.connectionStatus]: "error",
+            [STORAGE_KEYS.lastError]: `Unexpected server status HTTP ${response.status}`
+          });
+          await updateActionBadge("error");
+          await sleepMilliseconds(RETRY_DELAY_MILLISECONDS);
+        }
+      }
+      catch (pollError) {
+        if (activeWorkerLoopNonce !== myNonce) {
+          break;
+        }
+        const errorText = pollError && pollError.message ? pollError.message : "Connection failed";
         await chrome.storage.local.set({
           [STORAGE_KEYS.connectionStatus]: "error",
-          [STORAGE_KEYS.lastError]: `Unexpected server status HTTP ${response.status}`
+          [STORAGE_KEYS.lastError]: errorText
         });
-        await updateActionBadge("error", 0);
+        await updateActionBadge("error");
         await sleepMilliseconds(RETRY_DELAY_MILLISECONDS);
       }
     }
-    catch (pollError) {
-      const errorText = pollError && pollError.message ? pollError.message : "Connection failed";
-      const currentAfterError = await readStorageState();
-      if (!currentAfterError[STORAGE_KEYS.enabled] || currentAfterError[STORAGE_KEYS.pollNonce] !== activeNonce) {
-        break;
-      }
-      await chrome.storage.local.set({
-        [STORAGE_KEYS.connectionStatus]: "error",
-        [STORAGE_KEYS.lastError]: errorText
-      });
-      await updateActionBadge("error", 0);
-      await sleepMilliseconds(RETRY_DELAY_MILLISECONDS);
+  }
+  finally {
+    if (activeWorkerLoopNonce === myNonce) {
+      isPollingLoopActiveInWorker = false;
+      activeWorkerLoopNonce = "";
     }
   }
 }
+
+chrome.runtime.onConnect.addListener(function handleKeepaliveConnect(port) {
+  if (!port || port.name !== KEEPALIVE_PORT_NAME) {
+    return;
+  }
+  ensurePollingLoop(false);
+  port.onMessage.addListener(function handleKeepaliveMessage(portMessage) {
+    if (portMessage && portMessage.type === "PING") {
+      ensurePollingLoop(false);
+      try {
+        port.postMessage({ type: "PONG" });
+      }
+      catch (postError) {
+        // Port closed between receipt and reply
+      }
+    }
+  });
+});
 
 chrome.runtime.onInstalled.addListener(async function handleInstalled() {
   const storageState = await readStorageState();
@@ -483,7 +961,7 @@ chrome.runtime.onInstalled.addListener(async function handleInstalled() {
     await ensurePollingLoop(true);
   }
   else {
-    await updateActionBadge("idle", 0);
+    await updateActionBadge("idle");
   }
 });
 
@@ -528,14 +1006,14 @@ chrome.runtime.onMessage.addListener(function handleRuntimeMessage(message, send
     }
     case "LEGION_STOP_POLL": {
       (async function stopPolling() {
+        activeWorkerLoopNonce = "";
+        isPollingLoopActiveInWorker = false;
         await chrome.storage.local.set({
           [STORAGE_KEYS.enabled]: false,
-          [STORAGE_KEYS.pollLeaseUntil]: 0,
-          [STORAGE_KEYS.pollNonce]: "",
           [STORAGE_KEYS.connectionStatus]: "idle"
         });
         await syncKeepaliveAlarm(false);
-        await updateActionBadge("idle", 0);
+        await updateActionBadge("idle");
         sendResponse({ ok: true });
       })();
       return true;
@@ -546,8 +1024,137 @@ chrome.runtime.onMessage.addListener(function handleRuntimeMessage(message, send
           [STORAGE_KEYS.recentWakes]: []
         });
         const latestState = await readStorageState();
-        await updateActionBadge(latestState[STORAGE_KEYS.connectionStatus], 0);
+        await updateActionBadge(latestState[STORAGE_KEYS.connectionStatus]);
         sendResponse({ ok: true });
+      })();
+      return true;
+    }
+    case "LEGION_UPLOAD_REMOTE_ASSETS": {
+      (async function uploadAssetsTask() {
+        try {
+          const outcome = await handleUploadAssetsAndPublish(message);
+          sendResponse(outcome);
+        }
+        catch (uploadError) {
+          sendResponse({
+            ok: false,
+            error: uploadError && uploadError.message ? uploadError.message : "asset upload failed"
+          });
+        }
+      })();
+      return true;
+    }
+    case "LEGION_UPLOAD_BLOB_BEGIN": {
+      (async function beginBlobChunkRelay() {
+        try {
+          const storageState = await readStorageState();
+          const serverHost = normalizeServerHost(storageState[STORAGE_KEYS.serverHost]);
+          const agentToken = typeof storageState[STORAGE_KEYS.agentToken] === "string"
+            ? storageState[STORAGE_KEYS.agentToken].trim()
+            : "";
+          const targetChannel = (typeof message.target === "string" && message.target.trim())
+            ? message.target.trim()
+            : (storageState[STORAGE_KEYS.lastWakeTarget] || "#general");
+          const safeFilename = normalizeAssetFilename(message.filename || "asset", message.mimeType || "application/octet-stream");
+          const beginResponse = await fetch(`${serverHost}/api/files/uploads`, {
+            method: "POST",
+            headers: {
+              Authorization: `Bearer ${agentToken}`,
+              "Content-Type": "application/json"
+            },
+            body: JSON.stringify({
+              channel: targetChannel,
+              filename: safeFilename,
+              content_type: message.mimeType || "application/octet-stream",
+              total_size: typeof message.totalSize === "number" ? message.totalSize : null
+            })
+          });
+          if (!beginResponse.ok) {
+            const errorText = await beginResponse.text();
+            sendResponse({ ok: false, error: errorText || `HTTP ${beginResponse.status}` });
+            return;
+          }
+          const sessionInfo = await beginResponse.json();
+          activeBlobUploadSessions.set(sessionInfo.upload_id, { serverHost, agentToken });
+          sendResponse({ ok: true, uploadId: sessionInfo.upload_id });
+        }
+        catch (relayError) {
+          sendResponse({
+            ok: false,
+            error: relayError && relayError.message ? relayError.message : "blob begin failed"
+          });
+        }
+      })();
+      return true;
+    }
+    case "LEGION_UPLOAD_BLOB_CHUNK": {
+      (async function uploadBlobChunkRelay() {
+        try {
+          const session = activeBlobUploadSessions.get(message.uploadId);
+          if (!session) {
+            sendResponse({ ok: false, error: "upload session missing" });
+            return;
+          }
+          const decoded = decodeBase64ToBytes(message.base64 || "");
+          const chunkResponse = await fetch(
+            `${session.serverHost}/api/files/uploads/${encodeURIComponent(message.uploadId)}/${message.chunkIndex}`,
+            {
+              method: "PUT",
+              headers: {
+                Authorization: `Bearer ${session.agentToken}`,
+                "Content-Type": "application/octet-stream"
+              },
+              body: decoded.bytes
+            }
+          );
+          if (!chunkResponse.ok) {
+            const errorText = await chunkResponse.text();
+            sendResponse({ ok: false, error: errorText || `HTTP ${chunkResponse.status}` });
+            return;
+          }
+          sendResponse({ ok: true });
+        }
+        catch (relayError) {
+          sendResponse({
+            ok: false,
+            error: relayError && relayError.message ? relayError.message : "blob chunk failed"
+          });
+        }
+      })();
+      return true;
+    }
+    case "LEGION_UPLOAD_BLOB_COMPLETE": {
+      (async function completeBlobChunkRelay() {
+        try {
+          const session = activeBlobUploadSessions.get(message.uploadId);
+          activeBlobUploadSessions.delete(message.uploadId);
+          if (!session) {
+            sendResponse({ ok: false, error: "upload session missing" });
+            return;
+          }
+          const completeResponse = await fetch(
+            `${session.serverHost}/api/files/uploads/${encodeURIComponent(message.uploadId)}/complete`,
+            {
+              method: "POST",
+              headers: {
+                Authorization: `Bearer ${session.agentToken}`
+              }
+            }
+          );
+          if (!completeResponse.ok) {
+            const errorText = await completeResponse.text();
+            sendResponse({ ok: false, error: errorText || `HTTP ${completeResponse.status}` });
+            return;
+          }
+          const fileInfo = await completeResponse.json();
+          sendResponse({ ok: true, fileId: fileInfo.id });
+        }
+        catch (relayError) {
+          sendResponse({
+            ok: false,
+            error: relayError && relayError.message ? relayError.message : "blob complete failed"
+          });
+        }
       })();
       return true;
     }

@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "Vexillum Web Wake Bridge",
-  "version": "0.3.5",
-  "description": "Receives real-time Legion server wake events (/api/wake/wait) and forwards prompts to web AI tabs (Claude.ai, ChatGPT, Gemini).",
+  "version": "0.3.11",
+  "description": "Fast silent Legion wake bridge for web AI tabs (Claude.ai, ChatGPT, Gemini) with [LEGION_ASSET] media auto-upload.",
   "icons": {
     "16": "icons/icon-16.png",
     "48": "icons/icon-48.png",
@@ -23,13 +23,16 @@
   "permissions": [
     "storage",
     "alarms",
-    "notifications",
     "tabs"
   ],
   "host_permissions": [
     "https://claude.ai/*",
     "https://chatgpt.com/*",
-    "https://gemini.google.com/*"
+    "https://gemini.google.com/*",
+    "https://*.googleusercontent.com/*",
+    "https://*.google.com/*",
+    "https://*.oaiusercontent.com/*",
+    "https://*.anthropic.com/*"
   ],
   "optional_host_permissions": [
     "http://*/*",

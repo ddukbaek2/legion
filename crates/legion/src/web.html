@@ -1003,7 +1003,9 @@ catch (ignoredError) {
   .row-pill-btn:hover:not(:disabled) { background: var(--hover-bg); color: var(--text-strong); filter: none; }
   .row-pill-btn.active-green { background: var(--wake-speakers-bg); border-color: var(--green); color: var(--green); }
   .row-pill-btn.active-amber { background: var(--wake-user-bg); border-color: var(--warn); color: var(--warn); }
+  .row-pill-btn.active-mention { background: var(--wake-call-bg); border-color: var(--wake-call-fg); color: var(--wake-call-fg); }
   .row-pill-btn.active-muted { background: var(--danger-bg); border-color: var(--danger); color: var(--danger-text); }
+  .row-pill-btn.speaker-inactive { opacity: 0.45; }
 
   .stats-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius-xs); padding: 9px 11px; }
   .stats-item { display: flex; flex-direction: column; gap: 2px; font-size: 0.88em; }
@@ -2021,6 +2023,7 @@ catch (ignoredError) {
           <option value="call_only" data-i18n="ch_wake_call">대상 호출 시에만 깨어남</option>
           <option value="all" data-i18n="ch_wake_all">모든 메시지 수신 시 깨어남</option>
         </select>
+        <div id="channelWakeModeHint" class="hint" style="margin-top:4px;"></div>
       </div>
       <div class="modal-field">
         <label for="editChannelMaxMessages" data-i18n="label_max_messages">최대 메시지 수 제한</label>
@@ -2295,6 +2298,11 @@ catch (ignoredError) {
       ch_wake_speakers: '지정 발화자와 사용자 메시지에만 깨어남',
       ch_wake_call: '대상 호출 시에만 깨어남',
       ch_wake_all: '모든 메시지 수신 시 깨어남',
+      ch_wake_hint_off: '이 채널에서는 새 메시지가 와도 에이전트가 자동으로 깨어나지 않습니다.',
+      ch_wake_hint_user: '사용자(사람)가 보낸 메시지에만 채널 멤버들이 깨어납니다.',
+      ch_wake_hint_speakers: '사용자 또는 "발화자"로 지정된 멤버가 글을 쓸 때만 채널 멤버들이 깨어납니다.',
+      ch_wake_hint_call: '@이름으로 직접 멘션하거나 호출한 대상만 깨어납니다.',
+      ch_wake_hint_all: '누가 글을 쓰든 채널 멤버 전체가 자동 깨우기됩니다 (멘션만/음소거 멤버 제외).',
       label_max_messages: '최대 메시지 수 제한',
       label_channel_members: '소속 에이전트',
       label_show_channel_count: '채널 목록에 메시지 개수 표시',
@@ -2334,9 +2342,16 @@ catch (ignoredError) {
       badge_call_all: '전체 호출',
       badge_no_reply: '응답 불필요',
       member_active_on: '알림 켜짐',
+      member_active_mention: '멘션만',
       member_active_off: '음소거됨',
+      member_active_on_tip: '채널 정책에 따라 자동 깨어남 (클릭: 멘션만 알림으로 전환)',
+      member_active_mention_tip: '평소에는 깨어나지 않고 @이름 직접 멘션 시에만 깨어남 (클릭: 음소거로 전환)',
+      member_active_off_tip: '이 채널의 모든 메시지·멘션에 깨어나지 않음 (클릭: 알림 켜기로 전환)',
       member_speaker_on: '발화자',
       member_speaker_off: '일반',
+      member_speaker_on_tip: '이 에이전트가 채널에 글을 쓰면 다른 멤버를 자동 깨우기합니다 (지정 발화자 모드 적용)',
+      member_speaker_off_tip: '일반 멤버 (지정 발화자 모드에서 이 에이전트의 글은 다른 멤버를 깨우지 않음)',
+      member_speaker_unused_tip: '채널 정책을 "지정 발화자"로 선택했을 때만 적용됩니다',
       member_remove: '제외',
       toast_copied: '복사되었습니다.',
       toast_saved: '저장되었습니다.',
@@ -2627,6 +2642,11 @@ catch (ignoredError) {
       ch_wake_speakers: 'Wake on designated speakers and user',
       ch_wake_call: 'Wake only when called',
       ch_wake_all: 'Wake on all messages',
+      ch_wake_hint_off: 'No agent wakes automatically for messages in this channel.',
+      ch_wake_hint_user: 'Channel members wake only when a user (human) posts a message.',
+      ch_wake_hint_speakers: 'Channel members wake only when a user or a designated Speaker posts a message.',
+      ch_wake_hint_call: 'Only agents directly @mentioned or explicitly called will wake.',
+      ch_wake_hint_all: 'All channel members wake on any message (except Mentions Only / Muted members).',
       label_max_messages: 'Max Message Limit',
       label_channel_members: 'Channel Members',
       label_show_channel_count: 'Show message count on channel card',
@@ -2666,9 +2686,16 @@ catch (ignoredError) {
       badge_call_all: 'Call All',
       badge_no_reply: 'No Reply',
       member_active_on: 'Alerts On',
+      member_active_mention: 'Mentions Only',
       member_active_off: 'Muted',
+      member_active_on_tip: 'Wakes per channel policy (click for mentions only)',
+      member_active_mention_tip: 'Wakes only when directly @mentioned (click to mute)',
+      member_active_off_tip: 'Muted for all messages and mentions in this channel (click to enable)',
       member_speaker_on: 'Speaker',
       member_speaker_off: 'Member',
+      member_speaker_on_tip: 'Messages from this agent can auto-wake channel members (Speakers mode)',
+      member_speaker_off_tip: 'Standard member (cannot trigger auto-wake in Speakers mode)',
+      member_speaker_unused_tip: 'Only applies when channel policy is set to Speakers',
       member_remove: 'Remove',
       toast_copied: 'Copied.',
       toast_saved: 'Saved.',
@@ -3360,6 +3387,93 @@ catch (ignoredError) {
       return 'all';
     }
     return 'off';
+  }
+
+  function getMemberAlertMode(channelRecord, agentName) {
+    if (channelRecord && Array.isArray(channelRecord.inactive_members) && channelRecord.inactive_members.includes(agentName)) {
+      return 'muted';
+    }
+    if (channelRecord && Array.isArray(channelRecord.mention_only_members) && channelRecord.mention_only_members.includes(agentName)) {
+      return 'mention_only';
+    }
+    return 'active';
+  }
+
+  function nextMemberAlertMode(currentMode) {
+    switch (currentMode) {
+      case 'active': {
+        return 'mention_only';
+      }
+      case 'mention_only': {
+        return 'muted';
+      }
+      default: {
+        return 'active';
+      }
+    }
+  }
+
+  function getMemberAlertButtonStyle(alertMode) {
+    switch (alertMode) {
+      case 'muted': {
+        return {
+          className: 'active-muted',
+          label: t('member_active_off'),
+          tooltip: t('member_active_off_tip')
+        };
+      }
+      case 'mention_only': {
+        return {
+          className: 'active-mention',
+          label: t('member_active_mention'),
+          tooltip: t('member_active_mention_tip')
+        };
+      }
+      default: {
+        return {
+          className: 'active-green',
+          label: t('member_active_on'),
+          tooltip: t('member_active_on_tip')
+        };
+      }
+    }
+  }
+
+  function updateChannelWakeModeHint() {
+    const wakeModeSelect = document.getElementById('editChannelWakeMode');
+    const wakeModeHintElement = document.getElementById('channelWakeModeHint');
+    if (!wakeModeSelect || !wakeModeHintElement) {
+      return;
+    }
+    const selectedMode = wakeModeSelect.value;
+    let hintText = '';
+    switch (selectedMode) {
+      case 'off': {
+        hintText = t('ch_wake_hint_off');
+        break;
+      }
+      case 'user_only': {
+        hintText = t('ch_wake_hint_user');
+        break;
+      }
+      case 'speakers': {
+        hintText = t('ch_wake_hint_speakers');
+        break;
+      }
+      case 'call_only': {
+        hintText = t('ch_wake_hint_call');
+        break;
+      }
+      case 'all': {
+        hintText = t('ch_wake_hint_all');
+        break;
+      }
+      default: {
+        hintText = '';
+        break;
+      }
+    }
+    wakeModeHintElement.textContent = hintText;
   }
 
   function nextWakeMode(currentMode, allowAdvanced) {
@@ -5768,9 +5882,22 @@ catch (ignoredError) {
         if (channelInfo && Array.isArray(channelInfo.members)) {
           const memberSet = new Set(channelInfo.members);
           const inactiveSet = new Set(channelInfo.inactive_members || []);
+          const mentionOnlySet = new Set(channelInfo.mention_only_members || []);
           agentPool = agentPool.filter((agentRecord) => {
             return memberSet.has(agentRecord.name) && !inactiveSet.has(agentRecord.name);
           });
+          for (const agentRecord of agentPool) {
+            const baseSubText = agentRecord.role || agentRecord.model || '';
+            const mentionSuffix = mentionOnlySet.has(agentRecord.name)
+              ? (baseSubText ? (' · ' + t('member_active_mention')) : t('member_active_mention'))
+              : '';
+            candidateItems.push({
+              label: '@' + agentRecord.name,
+              insert: '@' + agentRecord.name + ' ',
+              sub: baseSubText + mentionSuffix
+            });
+          }
+          agentPool = [];
         }
       }
       for (const agentRecord of agentPool) {
@@ -5936,30 +6063,42 @@ catch (ignoredError) {
     actionsRow.className = 'feed-member-actions';
 
     if (channelRecord) {
-      const inactiveSet = new Set(channelRecord.inactive_members || []);
       const speakerSet = new Set(channelRecord.speakers || []);
-      const isMuted = inactiveSet.has(agentName);
+      const alertMode = getMemberAlertMode(channelRecord, agentName);
+      const alertStyle = getMemberAlertButtonStyle(alertMode);
       const isSpeaker = speakerSet.has(agentName);
+      const channelWakeMode = effectiveWakeMode(channelRecord);
 
       const alertToggleBtn = document.createElement('button');
       alertToggleBtn.type = 'button';
-      alertToggleBtn.className = 'row-pill-btn ' + (isMuted ? 'active-muted' : 'active-green');
-      alertToggleBtn.textContent = isMuted ? t('member_active_off') : t('member_active_on');
+      alertToggleBtn.className = 'row-pill-btn ' + alertStyle.className;
+      alertToggleBtn.textContent = alertStyle.label;
+      alertToggleBtn.title = alertStyle.tooltip;
       alertToggleBtn.addEventListener('click', async () => {
-        await setChannelMemberActive(channelRecord.name, agentName, isMuted);
+        const nextMode = nextMemberAlertMode(alertMode);
+        await setChannelMemberActive(channelRecord.name, agentName, nextMode);
         renderFeedMembersView();
       });
       actionsRow.appendChild(alertToggleBtn);
 
-      const speakerToggleBtn = document.createElement('button');
-      speakerToggleBtn.type = 'button';
-      speakerToggleBtn.className = 'row-pill-btn ' + (isSpeaker ? 'active-amber' : '');
-      speakerToggleBtn.textContent = isSpeaker ? t('member_speaker_on') : t('member_speaker_off');
-      speakerToggleBtn.addEventListener('click', async () => {
-        await setChannelMemberSpeaker(channelRecord.name, agentName, !isSpeaker);
-        renderFeedMembersView();
-      });
-      actionsRow.appendChild(speakerToggleBtn);
+      if (channelWakeMode === 'speakers' || isSpeaker) {
+        const speakerToggleBtn = document.createElement('button');
+        speakerToggleBtn.type = 'button';
+        speakerToggleBtn.className = 'row-pill-btn ' + (isSpeaker ? 'active-amber' : '');
+        if (channelWakeMode !== 'speakers') {
+          speakerToggleBtn.classList.add('speaker-inactive');
+          speakerToggleBtn.title = t('member_speaker_unused_tip');
+        }
+        else {
+          speakerToggleBtn.title = isSpeaker ? t('member_speaker_on_tip') : t('member_speaker_off_tip');
+        }
+        speakerToggleBtn.textContent = isSpeaker ? t('member_speaker_on') : t('member_speaker_off');
+        speakerToggleBtn.addEventListener('click', async () => {
+          await setChannelMemberSpeaker(channelRecord.name, agentName, !isSpeaker);
+          renderFeedMembersView();
+        });
+        actionsRow.appendChild(speakerToggleBtn);
+      }
 
       const removeBtn = document.createElement('button');
       removeBtn.type = 'button';
@@ -6547,13 +6686,15 @@ catch (ignoredError) {
   function renderChannelMembersInModal(channel) {
     const membersContainer = document.getElementById('editChannelMembersList');
     const selectElement = document.getElementById('editChannelAddMemberSelect');
+    const wakeModeSelect = document.getElementById('editChannelWakeMode');
+    const isSpeakersPolicy = wakeModeSelect ? (wakeModeSelect.value === 'speakers') : (effectiveWakeMode(channel) === 'speakers');
     const currentMembers = channel.members || [];
-    const inactiveSet = new Set(channel.inactive_members || []);
     const speakerSet = new Set(channel.speakers || []);
 
     membersContainer.replaceChildren();
     for (const memberName of currentMembers) {
-      const isMuted = inactiveSet.has(memberName);
+      const alertMode = getMemberAlertMode(channel, memberName);
+      const alertStyle = getMemberAlertButtonStyle(alertMode);
       const isSpeaker = speakerSet.has(memberName);
       const rowElement = document.createElement('div');
       rowElement.className = 'member-list-row';
@@ -6568,16 +6709,25 @@ catch (ignoredError) {
 
       const activeBtn = document.createElement('button');
       activeBtn.type = 'button';
-      activeBtn.className = 'row-pill-btn ' + (isMuted ? 'active-muted' : 'active-green');
-      activeBtn.textContent = isMuted ? t('member_active_off') : t('member_active_on');
+      activeBtn.className = 'row-pill-btn ' + alertStyle.className;
+      activeBtn.textContent = alertStyle.label;
+      activeBtn.title = alertStyle.tooltip;
       activeBtn.addEventListener('click', async () => {
-        await setChannelMemberActive(channel.name, memberName, isMuted);
+        const nextMode = nextMemberAlertMode(alertMode);
+        await setChannelMemberActive(channel.name, memberName, nextMode);
       });
       controls.appendChild(activeBtn);
 
       const speakerBtn = document.createElement('button');
       speakerBtn.type = 'button';
       speakerBtn.className = 'row-pill-btn ' + (isSpeaker ? 'active-amber' : '');
+      if (!isSpeakersPolicy) {
+        speakerBtn.classList.add('speaker-inactive');
+        speakerBtn.title = t('member_speaker_unused_tip');
+      }
+      else {
+        speakerBtn.title = isSpeaker ? t('member_speaker_on_tip') : t('member_speaker_off_tip');
+      }
       speakerBtn.textContent = isSpeaker ? t('member_speaker_on') : t('member_speaker_off');
       speakerBtn.addEventListener('click', async () => {
         await setChannelMemberSpeaker(channel.name, memberName, !isSpeaker);
@@ -6663,6 +6813,7 @@ catch (ignoredError) {
     document.getElementById('editChannelMemo').value = channelInfo.memo || '';
     document.getElementById('editChannelSystemPrompt').value = channelInfo.system_prompt || '';
     document.getElementById('editChannelWakeMode').value = effectiveWakeMode(channelInfo);
+    updateChannelWakeModeHint();
     document.getElementById('editChannelActive').checked = channelInfo.is_active !== false;
     document.getElementById('editChannelMaxMessages').value = String(channelInfo.max_messages || 0);
     document.getElementById('channelLimitStatusText').textContent = (channelInfo.current_messages || 0) + ' / ' + (channelInfo.max_messages || 0);
@@ -6891,18 +7042,33 @@ catch (ignoredError) {
     }
   }
 
-  async function setChannelMemberActive(channelName, agentName, active) {
+  async function setChannelMemberActive(channelName, agentName, modeOrActive) {
     try {
+      let resolvedMode = 'active';
+      if (typeof modeOrActive === 'string') {
+        resolvedMode = modeOrActive;
+      }
+      else {
+        resolvedMode = modeOrActive ? 'active' : 'muted';
+      }
       const response = await fetch('/api/user/channels/' + encodeURIComponent(channelName) + '/members/active', {
         method: 'PUT',
         headers: buildHeaders(),
-        body: JSON.stringify({ agent: agentName, active: active })
+        body: JSON.stringify({ agent: agentName, mode: resolvedMode })
       });
       if (!response.ok) {
         const data = await response.json();
         throw new Error(data.error || ('HTTP ' + response.status));
       }
       await refreshAll();
+      if (channelDialog.open && editingOriginalChannelName === channelName) {
+        const updatedChannel = cachedChannels.find((channel) => {
+          return channel.name === channelName;
+        });
+        if (updatedChannel) {
+          renderChannelMembersInModal(updatedChannel);
+        }
+      }
     }
     catch (error) {
       showStatusError(error.message);
@@ -10532,6 +10698,21 @@ catch (ignoredError) {
       closeDialogModal(channelDialog);
       await refreshAll();
     });
+
+    const editChannelWakeModeElement = document.getElementById('editChannelWakeMode');
+    if (editChannelWakeModeElement) {
+      editChannelWakeModeElement.addEventListener('change', () => {
+        updateChannelWakeModeHint();
+        if (channelDialog.open && editingOriginalChannelName) {
+          const editingChannel = cachedChannels.find((channel) => {
+            return channel.name === editingOriginalChannelName;
+          });
+          if (editingChannel) {
+            renderChannelMembersInModal(editingChannel);
+          }
+        }
+      });
+    }
 
     document.getElementById('closeMessageInfoBtn').addEventListener('click', () => closeDialogModal(messageInfoDialog));
     document.getElementById('closeMessageInfoFooterBtn').addEventListener('click', () => closeDialogModal(messageInfoDialog));

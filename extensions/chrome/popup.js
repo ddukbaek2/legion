@@ -4,6 +4,7 @@ const STORAGE_KEYS = {
   enabled: "legionWakeEnabled",
   autoFill: "legionAutoFill",
   autoSubmit: "legionAutoSubmit",
+  autoUploadAssets: "legionAutoUploadAssets",
   boundTabId: "legionBoundTabId",
   boundTabTitle: "legionBoundTabTitle",
   boundTabOrigin: "legionBoundTabOrigin",
@@ -40,6 +41,7 @@ function getLocalizedStrings() {
       wakeEnabledLabel: "백그라운드 실시간 깨우기 활성화",
       autoFillLabel: "깨우기 수신 시 AI 입력창 자동 채우기",
       autoSubmitLabel: "자동 채우기 후 전송 버튼 자동 클릭",
+      autoUploadAssetsLabel: "AI 생성 에셋 자동 업로드 ([LEGION_ASSET])",
       boundTabLabel: "대상 AI 탭",
       autoDetectTab: "자동 선택 (현재 열려 있는 AI 탭)",
       bindCurrentTab: "현재 AI 탭 연결",
@@ -72,6 +74,7 @@ function getLocalizedStrings() {
     wakeEnabledLabel: "Enable background real-time wake listener",
     autoFillLabel: "Auto-fill web AI composer on wake",
     autoSubmitLabel: "Auto-click send button after fill",
+    autoUploadAssetsLabel: "Auto-upload AI generated assets ([LEGION_ASSET])",
     boundTabLabel: "Target AI Tab",
     autoDetectTab: "Auto-detect active supported AI tab",
     bindCurrentTab: "Bind Current AI Tab",
@@ -217,6 +220,7 @@ async function refreshPopupFromStorage(labels) {
     [STORAGE_KEYS.enabled]: false,
     [STORAGE_KEYS.autoFill]: true,
     [STORAGE_KEYS.autoSubmit]: false,
+    [STORAGE_KEYS.autoUploadAssets]: true,
     [STORAGE_KEYS.boundTabId]: null,
     [STORAGE_KEYS.boundTabTitle]: "",
     [STORAGE_KEYS.boundTabOrigin]: "",
@@ -231,6 +235,7 @@ async function refreshPopupFromStorage(labels) {
   const wakeEnabledCheckbox = document.getElementById("wakeEnabledCheckbox");
   const autoFillCheckbox = document.getElementById("autoFillCheckbox");
   const autoSubmitCheckbox = document.getElementById("autoSubmitCheckbox");
+  const autoUploadAssetsCheckbox = document.getElementById("autoUploadAssetsCheckbox");
   const boundTabValue = document.getElementById("boundTabValue");
   const statusBadge = document.getElementById("statusBadge");
   const identityCard = document.getElementById("identityCard");
@@ -250,6 +255,9 @@ async function refreshPopupFromStorage(labels) {
   }
   if (autoSubmitCheckbox) {
     autoSubmitCheckbox.checked = Boolean(storageState[STORAGE_KEYS.autoSubmit]);
+  }
+  if (autoUploadAssetsCheckbox) {
+    autoUploadAssetsCheckbox.checked = storageState[STORAGE_KEYS.autoUploadAssets] !== false;
   }
 
   if (boundTabValue) {
@@ -311,6 +319,7 @@ function applyLocalizedLabels(labels) {
     wakeEnabledLabel: labels.wakeEnabledLabel,
     autoFillLabel: labels.autoFillLabel,
     autoSubmitLabel: labels.autoSubmitLabel,
+    autoUploadAssetsLabel: labels.autoUploadAssetsLabel,
     boundTabLabel: labels.boundTabLabel,
     bindCurrentTabButton: labels.bindCurrentTab,
     clearBoundTabButton: labels.clearBoundTab,
@@ -405,6 +414,7 @@ document.addEventListener("DOMContentLoaded", async function handlePopupReady() 
       const wakeEnabledCheckbox = document.getElementById("wakeEnabledCheckbox");
       const autoFillCheckbox = document.getElementById("autoFillCheckbox");
       const autoSubmitCheckbox = document.getElementById("autoSubmitCheckbox");
+      const autoUploadAssetsCheckbox = document.getElementById("autoUploadAssetsCheckbox");
 
       const parsedOrigin = parseServerOriginPattern(serverHostInput ? serverHostInput.value : "");
       if (!parsedOrigin) {
@@ -426,6 +436,7 @@ document.addEventListener("DOMContentLoaded", async function handlePopupReady() 
       const isEnabled = wakeEnabledCheckbox ? Boolean(wakeEnabledCheckbox.checked) : false;
       const isAutoFill = autoFillCheckbox ? Boolean(autoFillCheckbox.checked) : true;
       const isAutoSubmit = autoSubmitCheckbox ? Boolean(autoSubmitCheckbox.checked) : false;
+      const isAutoUploadAssets = autoUploadAssetsCheckbox ? Boolean(autoUploadAssetsCheckbox.checked) : true;
 
       await chrome.storage.local.set({
         [STORAGE_KEYS.serverHost]: parsedOrigin.normalizedHost,
@@ -433,6 +444,7 @@ document.addEventListener("DOMContentLoaded", async function handlePopupReady() 
         [STORAGE_KEYS.enabled]: isEnabled,
         [STORAGE_KEYS.autoFill]: isAutoFill,
         [STORAGE_KEYS.autoSubmit]: isAutoSubmit,
+        [STORAGE_KEYS.autoUploadAssets]: isAutoUploadAssets,
         [STORAGE_KEYS.lastError]: ""
       });
 
