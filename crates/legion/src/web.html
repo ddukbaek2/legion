@@ -522,6 +522,7 @@ catch (ignoredError) {
   .filter-box { width: 210px; min-width: 120px; border-radius: var(--radius-sm); padding: 6px 11px; font-size: 0.94em; min-block-size: 32px; }
   .user-pill { display: inline-flex; align-items: center; gap: 6px; background: var(--card); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 4px 10px; min-block-size: 32px; font-size: 0.92em; font-weight: 500; color: var(--text); white-space: nowrap; }
   .user-pill:hover { background: var(--elevated-hover); filter: none; }
+  .user-pill.active { background: var(--card-selected); border-color: var(--accent-secondary); color: var(--on-selected); }
 
   .banner { display: none; background: var(--danger-bg); color: var(--danger-text); border-bottom: 1px solid var(--danger); padding: 7px 16px; font-size: 0.92em; }
   .banner.visible { display: block; }
@@ -715,6 +716,8 @@ catch (ignoredError) {
 
   .limit-banner { padding: 8px 20px; background: var(--danger-bg); border-bottom: 1px solid var(--danger); color: var(--danger-text); display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; font-size: 0.92em; flex-shrink: 0; }
   .new-msg-pill { position: absolute; right: 20px; bottom: 92px; z-index: 15; padding: 6px 12px; font-size: 0.92em; box-shadow: var(--shadow-modal); }
+  .new-msg-pill.is-scroll-only { background: var(--elevated); color: var(--text-strong); border: 1px solid var(--border-strong); }
+  .new-msg-pill.is-scroll-only:hover { background: var(--hover-bg); filter: none; }
 
   #logs { flex: 1; overflow-y: auto; padding: 16px 24px; scroll-padding-bottom: calc(90px + env(safe-area-inset-bottom, 0px)); font-size: var(--log-font-size); line-height: 1.55; display: flex; flex-direction: column; gap: var(--msg-gap); }
   .empty-logs-state { margin: auto; text-align: center; color: var(--muted); padding: 32px 16px; font-size: 0.96em; }
@@ -761,6 +764,10 @@ catch (ignoredError) {
   .msg-mention-all { display: inline; padding: 1px 5px; border-radius: var(--radius-xs); background: var(--accent-soft); color: var(--on-accent-soft); font-weight: 600; }
   .msg-channel-ref { display: inline; padding: 1px 5px; border-radius: var(--radius-xs); background: var(--wake-all-bg); color: var(--wake-all-fg); font-weight: 600; }
   .msg-directive-tag { display: inline; padding: 1px 5px; border-radius: var(--radius-xs); background: var(--wake-user-bg); color: var(--wake-user-fg); font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace; font-size: 0.9em; font-weight: 600; }
+  .msg-directive-tag[data-jump-message-id] { cursor: pointer; }
+  .msg-directive-tag[data-jump-message-id]:hover { text-decoration: underline; }
+  button.msg-id-link { display: inline; padding: 0 4px; margin: 0; min-block-size: 0; min-height: 0; border: none; border-radius: var(--radius-xs); background: var(--accent-soft); color: var(--accent); font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace; font-size: 0.92em; font-weight: 600; line-height: inherit; cursor: pointer; vertical-align: baseline; }
+  button.msg-id-link:hover { text-decoration: underline; filter: none; }
   pre.msg-code-block { margin: 4px 0; padding: 10px 12px; border-radius: var(--radius-sm); background: var(--code-bg); border: 1px solid var(--border); font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace; font-size: 0.92em; overflow-x: auto; white-space: pre; }
 
   .msg-files { margin-top: 5px; display: flex; flex-wrap: wrap; gap: 8px; }
@@ -777,6 +784,17 @@ catch (ignoredError) {
   .file-filter-bar { display: flex; gap: 6px; flex-wrap: wrap; }
   .file-filter-bar .tab-btn { border: 1px solid var(--border); border-radius: var(--radius-sm); }
   .files-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 10px; }
+  .members-view { flex: 1; overflow-y: auto; padding: 16px 24px; display: flex; flex-direction: column; gap: 12px; }
+  .members-toolbar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .members-toolbar select { min-width: 180px; flex: 0 1 280px; }
+  .members-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 10px; }
+  .feed-member-card { background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius-md); padding: 12px; display: flex; flex-direction: column; gap: 9px; min-width: 0; }
+  .feed-member-top { display: flex; align-items: center; gap: 10px; min-width: 0; }
+  .feed-member-info { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+  .feed-member-name-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; min-width: 0; }
+  .feed-member-name { font-weight: 600; color: var(--text-strong); overflow-wrap: anywhere; }
+  .feed-member-meta { font-size: 0.85em; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .feed-member-actions { display: flex; gap: 5px; flex-wrap: wrap; align-items: center; }
 
   /* Composer & Reply / Mention Autocomplete / Pending Thumbnails */
   .pending-bar { padding: 7px 24px; border-top: 1px solid var(--border); background: var(--panel); display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
@@ -985,7 +1003,9 @@ catch (ignoredError) {
   .row-pill-btn:hover:not(:disabled) { background: var(--hover-bg); color: var(--text-strong); filter: none; }
   .row-pill-btn.active-green { background: var(--wake-speakers-bg); border-color: var(--green); color: var(--green); }
   .row-pill-btn.active-amber { background: var(--wake-user-bg); border-color: var(--warn); color: var(--warn); }
+  .row-pill-btn.active-mention { background: var(--wake-call-bg); border-color: var(--wake-call-fg); color: var(--wake-call-fg); }
   .row-pill-btn.active-muted { background: var(--danger-bg); border-color: var(--danger); color: var(--danger-text); }
+  .row-pill-btn.speaker-inactive { opacity: 0.45; }
 
   .stats-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius-xs); padding: 9px 11px; }
   .stats-item { display: flex; flex-direction: column; gap: 2px; font-size: 0.88em; }
@@ -1062,7 +1082,7 @@ catch (ignoredError) {
     .feed-header { padding: 8px 12px; }
     #logs { padding: 10px 12px; }
     form.composer { padding: 6px 10px 8px; }
-    .mobile-bottom-nav { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); border-top: 1px solid var(--border); background: var(--statusbar); padding-bottom: env(safe-area-inset-bottom, 0px); flex-shrink: 0; }
+    .mobile-bottom-nav { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); border-top: 1px solid var(--border); background: var(--statusbar); padding-bottom: env(safe-area-inset-bottom, 0px); flex-shrink: 0; }
     .mobile-nav-btn { position: relative; flex-direction: column; gap: 3px; background: transparent; border: none; border-radius: 0; color: var(--muted); padding: 7px 4px; font-size: 0.82em; min-block-size: 48px; }
     .mobile-nav-btn:hover:not(:disabled) { background: var(--hover-bg); color: var(--text-strong); filter: none; }
     .mobile-nav-btn.active { color: var(--text-strong); background: var(--card-selected); box-shadow: inset 0 2px 0 0 var(--accent); filter: none; }
@@ -1133,7 +1153,7 @@ catch (ignoredError) {
   </defs>
 </svg>
 
-<section id="loginScreen" class="login-screen">
+<section id="loginScreen" class="login-screen hidden">
   <form id="loginForm" class="login-card">
     <div class="login-head">
       <div class="login-brand">
@@ -1309,6 +1329,7 @@ catch (ignoredError) {
             </div>
           </div>
           <div class="feed-tabs">
+            <button id="tabMembersBtn" type="button" class="tab-btn"><svg class="ico-sm"><use href="#ico-person"/></svg><span id="tabMembersCount">멤버</span></button>
             <button id="tabChatBtn" type="button" class="tab-btn active"><svg class="ico-sm"><use href="#ico-chat"/></svg><span data-i18n="tab_chat">대화</span></button>
             <button id="tabFilesBtn" type="button" class="tab-btn"><svg class="ico-sm"><use href="#ico-paperclip"/></svg><span id="tabFilesCount">파일</span></button>
           </div>
@@ -1323,6 +1344,8 @@ catch (ignoredError) {
 
       <div id="logs"></div>
       <button id="newMsgPill" type="button" class="new-msg-pill hidden" data-i18n="new_message_pill">새 메시지</button>
+
+      <div id="membersView" class="members-view hidden"></div>
 
       <div id="filesView" class="files-view hidden">
         <div class="file-filter-bar" id="fileFilterBar">
@@ -1811,10 +1834,9 @@ catch (ignoredError) {
   </footer>
 
   <nav id="mobileBottomNav" class="mobile-bottom-nav">
-    <button type="button" class="mobile-nav-btn active" data-mobile-view="feed"><svg class="ico"><use href="#ico-chat"/></svg><span data-i18n="tab_chat">대화</span></button>
-    <button type="button" class="mobile-nav-btn" data-mobile-view="channels"><svg class="ico"><use href="#ico-hash"/></svg><span data-i18n="nav_channels">채널</span></button>
     <button type="button" class="mobile-nav-btn" data-mobile-view="agents"><svg class="ico"><use href="#ico-person"/></svg><span data-i18n="nav_agents">에이전트</span><span id="mobileAgentsUnreadBadge" class="mobile-nav-badge hidden">0</span></button>
-    <button type="button" class="mobile-nav-btn" data-mobile-view="settings"><svg class="ico"><use href="#ico-settings"/></svg><span data-i18n="nav_settings">설정</span></button>
+    <button type="button" class="mobile-nav-btn" data-mobile-view="channels"><svg class="ico"><use href="#ico-hash"/></svg><span data-i18n="nav_channels">채널</span></button>
+    <button type="button" class="mobile-nav-btn active" data-mobile-view="feed"><svg class="ico"><use href="#ico-chat"/></svg><span data-i18n="tab_chat">대화</span></button>
   </nav>
 </div>
 <datalist id="providerSuggestions">
@@ -2001,6 +2023,7 @@ catch (ignoredError) {
           <option value="call_only" data-i18n="ch_wake_call">대상 호출 시에만 깨어남</option>
           <option value="all" data-i18n="ch_wake_all">모든 메시지 수신 시 깨어남</option>
         </select>
+        <div id="channelWakeModeHint" class="hint" style="margin-top:4px;"></div>
       </div>
       <div class="modal-field">
         <label for="editChannelMaxMessages" data-i18n="label_max_messages">최대 메시지 수 제한</label>
@@ -2275,6 +2298,11 @@ catch (ignoredError) {
       ch_wake_speakers: '지정 발화자와 사용자 메시지에만 깨어남',
       ch_wake_call: '대상 호출 시에만 깨어남',
       ch_wake_all: '모든 메시지 수신 시 깨어남',
+      ch_wake_hint_off: '이 채널에서는 새 메시지가 와도 에이전트가 자동으로 깨어나지 않습니다.',
+      ch_wake_hint_user: '사용자(사람)가 보낸 메시지에만 채널 멤버들이 깨어납니다.',
+      ch_wake_hint_speakers: '사용자 또는 "발화자"로 지정된 멤버가 글을 쓸 때만 채널 멤버들이 깨어납니다.',
+      ch_wake_hint_call: '@이름으로 직접 멘션하거나 호출한 대상만 깨어납니다.',
+      ch_wake_hint_all: '누가 글을 쓰든 채널 멤버 전체가 자동 깨우기됩니다 (멘션만/음소거 멤버 제외).',
       label_max_messages: '최대 메시지 수 제한',
       label_channel_members: '소속 에이전트',
       label_show_channel_count: '채널 목록에 메시지 개수 표시',
@@ -2314,9 +2342,16 @@ catch (ignoredError) {
       badge_call_all: '전체 호출',
       badge_no_reply: '응답 불필요',
       member_active_on: '알림 켜짐',
+      member_active_mention: '멘션만',
       member_active_off: '음소거됨',
+      member_active_on_tip: '채널 정책에 따라 자동 깨어남 (클릭: 멘션만 알림으로 전환)',
+      member_active_mention_tip: '평소에는 깨어나지 않고 @이름 직접 멘션 시에만 깨어남 (클릭: 음소거로 전환)',
+      member_active_off_tip: '이 채널의 모든 메시지·멘션에 깨어나지 않음 (클릭: 알림 켜기로 전환)',
       member_speaker_on: '발화자',
       member_speaker_off: '일반',
+      member_speaker_on_tip: '이 에이전트가 채널에 글을 쓰면 다른 멤버를 자동 깨우기합니다 (지정 발화자 모드 적용)',
+      member_speaker_off_tip: '일반 멤버 (지정 발화자 모드에서 이 에이전트의 글은 다른 멤버를 깨우지 않음)',
+      member_speaker_unused_tip: '채널 정책을 "지정 발화자"로 선택했을 때만 적용됩니다',
       member_remove: '제외',
       toast_copied: '복사되었습니다.',
       toast_saved: '저장되었습니다.',
@@ -2462,7 +2497,14 @@ catch (ignoredError) {
       menu_panel_settings: '이 패널 설정',
       menu_collapse_pane: '패널 접기',
       menu_export_chat: '대화 내보내기',
-      menu_edit_target: '채널·에이전트 설정'
+      menu_edit_target: '채널·에이전트 설정',
+      tab_members: '멤버',
+      scroll_to_bottom: '맨 아래로',
+      jump_to_latest: '최신 메시지로',
+      toast_message_not_found: '{id} 메시지를 찾을 수 없습니다.',
+      members_empty: '소속된 멤버가 없습니다.',
+      members_add_placeholder: '추가할 에이전트 선택',
+      btn_open_dm: '대화'
     },
     en: {
       auth_login_badge: 'Sign In',
@@ -2600,6 +2642,11 @@ catch (ignoredError) {
       ch_wake_speakers: 'Wake on designated speakers and user',
       ch_wake_call: 'Wake only when called',
       ch_wake_all: 'Wake on all messages',
+      ch_wake_hint_off: 'No agent wakes automatically for messages in this channel.',
+      ch_wake_hint_user: 'Channel members wake only when a user (human) posts a message.',
+      ch_wake_hint_speakers: 'Channel members wake only when a user or a designated Speaker posts a message.',
+      ch_wake_hint_call: 'Only agents directly @mentioned or explicitly called will wake.',
+      ch_wake_hint_all: 'All channel members wake on any message (except Mentions Only / Muted members).',
       label_max_messages: 'Max Message Limit',
       label_channel_members: 'Channel Members',
       label_show_channel_count: 'Show message count on channel card',
@@ -2639,9 +2686,16 @@ catch (ignoredError) {
       badge_call_all: 'Call All',
       badge_no_reply: 'No Reply',
       member_active_on: 'Alerts On',
+      member_active_mention: 'Mentions Only',
       member_active_off: 'Muted',
+      member_active_on_tip: 'Wakes per channel policy (click for mentions only)',
+      member_active_mention_tip: 'Wakes only when directly @mentioned (click to mute)',
+      member_active_off_tip: 'Muted for all messages and mentions in this channel (click to enable)',
       member_speaker_on: 'Speaker',
       member_speaker_off: 'Member',
+      member_speaker_on_tip: 'Messages from this agent can auto-wake channel members (Speakers mode)',
+      member_speaker_off_tip: 'Standard member (cannot trigger auto-wake in Speakers mode)',
+      member_speaker_unused_tip: 'Only applies when channel policy is set to Speakers',
       member_remove: 'Remove',
       toast_copied: 'Copied.',
       toast_saved: 'Saved.',
@@ -2787,7 +2841,14 @@ catch (ignoredError) {
       menu_panel_settings: 'Panel Settings',
       menu_collapse_pane: 'Collapse Panel',
       menu_export_chat: 'Export Conversation',
-      menu_edit_target: 'Target Settings'
+      menu_edit_target: 'Target Settings',
+      tab_members: 'Members',
+      scroll_to_bottom: 'Bottom',
+      jump_to_latest: 'Jump to latest',
+      toast_message_not_found: 'Message {id} not found.',
+      members_empty: 'No members assigned.',
+      members_add_placeholder: 'Select agent to add',
+      btn_open_dm: 'DM'
     }
   };
 
@@ -3126,12 +3187,15 @@ catch (ignoredError) {
   const feedEditTargetBtn = document.getElementById('feedEditTargetBtn');
   const exportToggleBtn = document.getElementById('exportToggleBtn');
   const exportMenu = document.getElementById('exportMenu');
+  const tabMembersBtn = document.getElementById('tabMembersBtn');
+  const tabMembersCount = document.getElementById('tabMembersCount');
   const tabChatBtn = document.getElementById('tabChatBtn');
   const tabFilesBtn = document.getElementById('tabFilesBtn');
   const tabFilesCount = document.getElementById('tabFilesCount');
   const channelLimitBanner = document.getElementById('channelLimitBanner');
   const logsElement = document.getElementById('logs');
   const newMsgPill = document.getElementById('newMsgPill');
+  const membersView = document.getElementById('membersView');
   const filesView = document.getElementById('filesView');
   const filesGrid = document.getElementById('filesGrid');
   const pendingFilesBar = document.getElementById('pendingFilesBar');
@@ -3288,7 +3352,11 @@ catch (ignoredError) {
     });
     updateComposerVisibility();
     updateFeedHeader();
+    updateMembersTabLabel();
     updateFilesTabLabel();
+    if (activeFeedTab === 'members') {
+      renderFeedMembersView();
+    }
     renderWorkspaceNavigation();
     renderAgents(cachedAgents);
     renderChannels(cachedChannels);
@@ -3319,6 +3387,93 @@ catch (ignoredError) {
       return 'all';
     }
     return 'off';
+  }
+
+  function getMemberAlertMode(channelRecord, agentName) {
+    if (channelRecord && Array.isArray(channelRecord.inactive_members) && channelRecord.inactive_members.includes(agentName)) {
+      return 'muted';
+    }
+    if (channelRecord && Array.isArray(channelRecord.mention_only_members) && channelRecord.mention_only_members.includes(agentName)) {
+      return 'mention_only';
+    }
+    return 'active';
+  }
+
+  function nextMemberAlertMode(currentMode) {
+    switch (currentMode) {
+      case 'active': {
+        return 'mention_only';
+      }
+      case 'mention_only': {
+        return 'muted';
+      }
+      default: {
+        return 'active';
+      }
+    }
+  }
+
+  function getMemberAlertButtonStyle(alertMode) {
+    switch (alertMode) {
+      case 'muted': {
+        return {
+          className: 'active-muted',
+          label: t('member_active_off'),
+          tooltip: t('member_active_off_tip')
+        };
+      }
+      case 'mention_only': {
+        return {
+          className: 'active-mention',
+          label: t('member_active_mention'),
+          tooltip: t('member_active_mention_tip')
+        };
+      }
+      default: {
+        return {
+          className: 'active-green',
+          label: t('member_active_on'),
+          tooltip: t('member_active_on_tip')
+        };
+      }
+    }
+  }
+
+  function updateChannelWakeModeHint() {
+    const wakeModeSelect = document.getElementById('editChannelWakeMode');
+    const wakeModeHintElement = document.getElementById('channelWakeModeHint');
+    if (!wakeModeSelect || !wakeModeHintElement) {
+      return;
+    }
+    const selectedMode = wakeModeSelect.value;
+    let hintText = '';
+    switch (selectedMode) {
+      case 'off': {
+        hintText = t('ch_wake_hint_off');
+        break;
+      }
+      case 'user_only': {
+        hintText = t('ch_wake_hint_user');
+        break;
+      }
+      case 'speakers': {
+        hintText = t('ch_wake_hint_speakers');
+        break;
+      }
+      case 'call_only': {
+        hintText = t('ch_wake_hint_call');
+        break;
+      }
+      case 'all': {
+        hintText = t('ch_wake_hint_all');
+        break;
+      }
+      default: {
+        hintText = '';
+        break;
+      }
+    }
+    wakeModeHintElement.textContent = hintText;
   }
 
   function nextWakeMode(currentMode, allowAdvanced) {
@@ -3497,6 +3652,7 @@ catch (ignoredError) {
     const boundaryAfterAllPattern = /[A-Za-z0-9_가-힣.]/;
     const directiveBracketPattern = /^\[(?:call:[^\]]+|no-reply|reply:#?\d+|file:[^\]]+)\]/i;
     const replyPrefixPattern = /^>#?\d+(?=\s|$)/;
+    const messageIdRefPattern = /^#(\d{1,8})(?![0-9A-Za-z_])/;
 
     let htmlOutput = '';
     let plainBuffer = '';
@@ -3559,6 +3715,17 @@ catch (ignoredError) {
           cursorIndex += matchedChannel.length;
           continue;
         }
+        const messageIdMatch = messageIdRefPattern.exec(plainText.slice(cursorIndex));
+        if (messageIdMatch) {
+          if (plainBuffer) {
+            htmlOutput += escapeHtml(plainBuffer);
+            plainBuffer = '';
+          }
+          const matchedMessageId = messageIdMatch[1];
+          htmlOutput += '<button type="button" class="msg-id-link" data-jump-message-id="' + escapeHtml(matchedMessageId) + '">' + escapeHtml(messageIdMatch[0]) + '</button>';
+          cursorIndex += messageIdMatch[0].length;
+          continue;
+        }
       }
 
       if (currentChar === '[') {
@@ -3568,7 +3735,13 @@ catch (ignoredError) {
             htmlOutput += escapeHtml(plainBuffer);
             plainBuffer = '';
           }
-          htmlOutput += '<span class="msg-directive-tag">' + escapeHtml(bracketMatch[0]) + '</span>';
+          const replyDirectiveMatch = /^\[reply:#?(\d+)\]$/i.exec(bracketMatch[0]);
+          if (replyDirectiveMatch) {
+            htmlOutput += '<span class="msg-directive-tag" data-jump-message-id="' + escapeHtml(replyDirectiveMatch[1]) + '">' + escapeHtml(bracketMatch[0]) + '</span>';
+          }
+          else {
+            htmlOutput += '<span class="msg-directive-tag">' + escapeHtml(bracketMatch[0]) + '</span>';
+          }
           cursorIndex += bracketMatch[0].length;
           continue;
         }
@@ -3581,7 +3754,13 @@ catch (ignoredError) {
             htmlOutput += escapeHtml(plainBuffer);
             plainBuffer = '';
           }
-          htmlOutput += '<span class="msg-directive-tag">' + escapeHtml(replyMatch[0]) + '</span>';
+          const numericReplyMatch = /^>#?(\d+)$/.exec(replyMatch[0]);
+          if (numericReplyMatch) {
+            htmlOutput += '<span class="msg-directive-tag" data-jump-message-id="' + escapeHtml(numericReplyMatch[1]) + '">' + escapeHtml(replyMatch[0]) + '</span>';
+          }
+          else {
+            htmlOutput += '<span class="msg-directive-tag">' + escapeHtml(replyMatch[0]) + '</span>';
+          }
           cursorIndex += replyMatch[0].length;
           continue;
         }
@@ -4624,11 +4803,14 @@ catch (ignoredError) {
     return visibleLogs;
   }
 
+  let viewingArchivedJumpWindow = false;
+
   function updateNewMsgPillDisplay(unreadCount) {
     if (unreadCount <= 0) {
       newMsgPill.classList.add('hidden');
       return;
     }
+    newMsgPill.classList.remove('is-scroll-only');
     if (currentLanguage === 'en') {
       newMsgPill.textContent = unreadCount + ' ' + t('new_message_pill') + ' ↓';
     }
@@ -4638,18 +4820,164 @@ catch (ignoredError) {
     newMsgPill.classList.remove('hidden');
   }
 
+  function syncScrollBottomButton() {
+    if (!newMsgPill || !logsElement) {
+      return;
+    }
+    if (activeFeedTab !== 'chat') {
+      newMsgPill.classList.add('hidden');
+      return;
+    }
+    const visibleLogs = getVisibleLogsForCurrentScope();
+    if (!visibleLogs.length) {
+      newMsgPill.classList.add('hidden');
+      return;
+    }
+    if (viewingArchivedJumpWindow) {
+      newMsgPill.classList.remove('is-scroll-only');
+      newMsgPill.textContent = t('jump_to_latest') + ' ↓';
+      newMsgPill.classList.remove('hidden');
+      return;
+    }
+    const maxScrollTop = logsElement.scrollHeight - logsElement.clientHeight;
+    const distanceFromBottom = maxScrollTop - logsElement.scrollTop;
+    const isScrollable = maxScrollTop > 40;
+    const latestId = visibleLogs.length ? Number(visibleLogs[visibleLogs.length - 1].id || 0) : 0;
+    if (!isScrollable || distanceFromBottom < 80) {
+      if (latestId > 0) {
+        lastSeenBottomMessageIdByView.set(currentLogViewKey, latestId);
+      }
+      newMsgPill.classList.add('hidden');
+      return;
+    }
+    const previousSeenBottomId = lastSeenBottomMessageIdByView.get(currentLogViewKey) || 0;
+    const unseenCount = visibleLogs.filter((record) => {
+      return Number(record.id) > previousSeenBottomId;
+    }).length;
+    if (unseenCount > 0) {
+      updateNewMsgPillDisplay(unseenCount);
+    }
+    else {
+      newMsgPill.classList.add('is-scroll-only');
+      newMsgPill.textContent = t('scroll_to_bottom') + ' ↓';
+      newMsgPill.classList.remove('hidden');
+    }
+  }
+
   function jumpToMessageById(targetMessageId) {
     if (!targetMessageId) {
-      return;
+      return false;
     }
     const targetElement = logsElement.querySelector('[data-message-id="' + String(targetMessageId) + '"]');
     if (!targetElement) {
-      return;
+      return false;
     }
     targetElement.scrollIntoView({ behavior: 'smooth', block: 'center' });
     targetElement.classList.remove('msg-jump-highlight');
     void targetElement.offsetWidth;
     targetElement.classList.add('msg-jump-highlight');
+    return true;
+  }
+
+  async function jumpToMessageAcrossWorkspace(targetMessageId) {
+    const numericTargetId = Number(targetMessageId || 0);
+    if (!Number.isSafeInteger(numericTargetId) || numericTargetId <= 0) {
+      return;
+    }
+    if (activeFeedTab !== 'chat') {
+      setFeedTab('chat');
+    }
+    if (jumpToMessageById(numericTargetId)) {
+      syncScrollBottomButton();
+      return;
+    }
+
+    let foundRecord = null;
+    try {
+      const headersObject = buildAuthOnlyHeaders();
+      const lookupResponse = await fetch('/api/user/messages?id=' + encodeURIComponent(String(numericTargetId)), { headers: headersObject });
+      if (!lookupResponse.ok) {
+        throw new Error('HTTP ' + String(lookupResponse.status));
+      }
+      const lookupPayload = await lookupResponse.json();
+      if (Array.isArray(lookupPayload) && lookupPayload.length > 0) {
+        foundRecord = lookupPayload[0];
+      }
+    }
+    catch (ignoredError) {
+      foundRecord = null;
+    }
+
+    if (!foundRecord) {
+      const notFoundText = t('toast_message_not_found').replace('{id}', '#' + String(numericTargetId));
+      showInfoToast(notFoundText);
+      return;
+    }
+
+    if (filterInput && filterInput.value.trim()) {
+      filterInput.value = '';
+      resetServerMessageSearchState();
+    }
+
+    let contextUrl = '/api/user/messages?around=' + encodeURIComponent(String(numericTargetId)) + '&limit=200';
+    let targetScopeKind = 'all';
+    if (foundRecord.target && foundRecord.target.startsWith('#')) {
+      targetScopeKind = 'channel';
+      contextUrl += '&channel=' + encodeURIComponent(foundRecord.target);
+      await selectChannelView(foundRecord.target);
+    }
+    else {
+      const matchedAgent = cachedAgents.find((agentRecord) => {
+        return agentRecord.name === foundRecord.sender || agentRecord.name === foundRecord.target;
+      });
+      if (matchedAgent) {
+        targetScopeKind = 'dm';
+        contextUrl += '&agent=' + encodeURIComponent(matchedAgent.name);
+        await selectAgentDmView(matchedAgent.name);
+      }
+      else {
+        targetScopeKind = 'inbox';
+        contextUrl += '&inbox=true';
+        await selectInboxView();
+      }
+    }
+
+    if (jumpToMessageById(numericTargetId)) {
+      syncScrollBottomButton();
+      return;
+    }
+
+    try {
+      const headersObject = buildAuthOnlyHeaders();
+      const contextResponse = await fetch(contextUrl, { headers: headersObject });
+      if (!contextResponse.ok) {
+        throw new Error('HTTP ' + String(contextResponse.status));
+      }
+      const contextMessages = await contextResponse.json();
+      if (Array.isArray(contextMessages) && contextMessages.length > 0) {
+        if (targetScopeKind === 'channel') {
+          cachedChannelMessages = contextMessages;
+        }
+        else if (targetScopeKind === 'dm') {
+          cachedDmMessages = contextMessages;
+        }
+        else if (targetScopeKind === 'inbox') {
+          cachedInboxMessages = contextMessages;
+        }
+        viewingArchivedJumpWindow = true;
+        renderedSignature = '';
+        renderLogs();
+        requestAnimationFrame(() => {
+          jumpToMessageById(numericTargetId);
+          syncScrollBottomButton();
+        });
+        return;
+      }
+    }
+    catch (ignoredError) {
+    }
+    const fallbackText = t('toast_message_not_found').replace('{id}', '#' + String(numericTargetId));
+    showInfoToast(fallbackText);
   }
 
   function cancelSettledBottomScroll() {
@@ -4880,7 +5208,7 @@ catch (ignoredError) {
           compactChip.className = 'msg-reply-compact';
           compactChip.textContent = '↩ ' + messageRecord.reply_preview.sender;
           compactChip.addEventListener('click', () => {
-            jumpToMessageById(replyTargetId);
+            jumpToMessageAcrossWorkspace(replyTargetId);
           });
           itemElement.appendChild(compactChip);
         }
@@ -4896,7 +5224,7 @@ catch (ignoredError) {
           quoteElement.appendChild(quoteAuthor);
           quoteElement.appendChild(quoteText);
           quoteElement.addEventListener('click', () => {
-            jumpToMessageById(replyTargetId);
+            jumpToMessageAcrossWorkspace(replyTargetId);
           });
           itemElement.appendChild(quoteElement);
         }
@@ -5000,22 +5328,13 @@ catch (ignoredError) {
       lastSeenBottomMessageIdByView.set(viewKey, lastMessageId);
       newMsgPill.classList.add('hidden');
     }
-    else if (autoScrollEnabled && wasNearBottom) {
+    else if (autoScrollEnabled && wasNearBottom && !viewingArchivedJumpWindow) {
       logsElement.scrollTop = logsElement.scrollHeight;
       lastSeenBottomMessageIdByView.set(viewKey, lastMessageId);
       newMsgPill.classList.add('hidden');
     }
     else {
-      const unseenCount = visibleLogs.filter((record) => {
-        return Number(record.id) > previousSeenBottomId;
-      }).length;
-      if (unseenCount > 0) {
-        updateNewMsgPillDisplay(unseenCount);
-      }
-      else if (wasNearBottom) {
-        lastSeenBottomMessageIdByView.set(viewKey, lastMessageId);
-        newMsgPill.classList.add('hidden');
-      }
+      syncScrollBottomButton();
     }
   }
 
@@ -5563,9 +5882,22 @@ catch (ignoredError) {
         if (channelInfo && Array.isArray(channelInfo.members)) {
           const memberSet = new Set(channelInfo.members);
           const inactiveSet = new Set(channelInfo.inactive_members || []);
+          const mentionOnlySet = new Set(channelInfo.mention_only_members || []);
           agentPool = agentPool.filter((agentRecord) => {
             return memberSet.has(agentRecord.name) && !inactiveSet.has(agentRecord.name);
           });
+          for (const agentRecord of agentPool) {
+            const baseSubText = agentRecord.role || agentRecord.model || '';
+            const mentionSuffix = mentionOnlySet.has(agentRecord.name)
+              ? (baseSubText ? (' · ' + t('member_active_mention')) : t('member_active_mention'))
+              : '';
+            candidateItems.push({
+              label: '@' + agentRecord.name,
+              insert: '@' + agentRecord.name + ' ',
+              sub: baseSubText + mentionSuffix
+            });
+          }
+          agentPool = [];
         }
       }
       for (const agentRecord of agentPool) {
@@ -5658,15 +5990,264 @@ catch (ignoredError) {
     }
   }
 
+  function updateMembersTabLabel() {
+    if (!tabMembersCount) {
+      return;
+    }
+    let memberCount = 0;
+    if (activeScope === 'channel' && activeChannel) {
+      const channelRecord = cachedChannels.find((channel) => {
+        return channel.name === activeChannel;
+      });
+      memberCount = (channelRecord && Array.isArray(channelRecord.members)) ? channelRecord.members.length : 0;
+    }
+    else if (activeScope === 'dm' && activeDmAgent) {
+      memberCount = 1;
+    }
+    else {
+      memberCount = cachedAgents.length;
+    }
+    tabMembersCount.textContent = t('tab_members') + ' ' + memberCount;
+  }
+
+  function buildFeedMemberCard(agentRecord, channelRecord) {
+    const agentName = typeof agentRecord === 'string' ? agentRecord : (agentRecord.name || '');
+    const agentObject = typeof agentRecord === 'object' && agentRecord ? agentRecord : cachedAgents.find((item) => {
+      return item.name === agentName;
+    });
+    const cardElement = document.createElement('div');
+    cardElement.className = 'feed-member-card';
+
+    const topRow = document.createElement('div');
+    topRow.className = 'feed-member-top';
+    const avatarHost = document.createElement('div');
+    avatarHost.innerHTML = buildAvatarHtml(agentObject || agentName, { size: 'sm', showOnline: true });
+    const avatarChild = avatarHost.firstElementChild;
+    if (avatarChild) {
+      topRow.appendChild(avatarChild);
+    }
+
+    const infoColumn = document.createElement('div');
+    infoColumn.className = 'feed-member-info';
+    const nameRow = document.createElement('div');
+    nameRow.className = 'feed-member-name-row';
+    const nameSpan = document.createElement('span');
+    nameSpan.className = 'feed-member-name';
+    nameSpan.textContent = agentName;
+    nameRow.appendChild(nameSpan);
+    if (agentObject && agentObject.is_active === false) {
+      const inactiveBadge = document.createElement('span');
+      inactiveBadge.className = 'pill warn';
+      inactiveBadge.textContent = t('badge_inactive');
+      nameRow.appendChild(inactiveBadge);
+    }
+    infoColumn.appendChild(nameRow);
+
+    const metaParts = [];
+    if (agentObject && agentObject.role) {
+      metaParts.push(agentObject.role);
+    }
+    if (agentObject && agentObject.model) {
+      metaParts.push(agentObject.model);
+    }
+    if (metaParts.length > 0) {
+      const metaDiv = document.createElement('div');
+      metaDiv.className = 'feed-member-meta';
+      metaDiv.textContent = metaParts.join(' · ');
+      infoColumn.appendChild(metaDiv);
+    }
+    topRow.appendChild(infoColumn);
+    cardElement.appendChild(topRow);
+
+    const actionsRow = document.createElement('div');
+    actionsRow.className = 'feed-member-actions';
+
+    if (channelRecord) {
+      const speakerSet = new Set(channelRecord.speakers || []);
+      const alertMode = getMemberAlertMode(channelRecord, agentName);
+      const alertStyle = getMemberAlertButtonStyle(alertMode);
+      const isSpeaker = speakerSet.has(agentName);
+      const channelWakeMode = effectiveWakeMode(channelRecord);
+
+      const alertToggleBtn = document.createElement('button');
+      alertToggleBtn.type = 'button';
+      alertToggleBtn.className = 'row-pill-btn ' + alertStyle.className;
+      alertToggleBtn.textContent = alertStyle.label;
+      alertToggleBtn.title = alertStyle.tooltip;
+      alertToggleBtn.addEventListener('click', async () => {
+        const nextMode = nextMemberAlertMode(alertMode);
+        await setChannelMemberActive(channelRecord.name, agentName, nextMode);
+        renderFeedMembersView();
+      });
+      actionsRow.appendChild(alertToggleBtn);
+
+      if (channelWakeMode === 'speakers' || isSpeaker) {
+        const speakerToggleBtn = document.createElement('button');
+        speakerToggleBtn.type = 'button';
+        speakerToggleBtn.className = 'row-pill-btn ' + (isSpeaker ? 'active-amber' : '');
+        if (channelWakeMode !== 'speakers') {
+          speakerToggleBtn.classList.add('speaker-inactive');
+          speakerToggleBtn.title = t('member_speaker_unused_tip');
+        }
+        else {
+          speakerToggleBtn.title = isSpeaker ? t('member_speaker_on_tip') : t('member_speaker_off_tip');
+        }
+        speakerToggleBtn.textContent = isSpeaker ? t('member_speaker_on') : t('member_speaker_off');
+        speakerToggleBtn.addEventListener('click', async () => {
+          await setChannelMemberSpeaker(channelRecord.name, agentName, !isSpeaker);
+          renderFeedMembersView();
+        });
+        actionsRow.appendChild(speakerToggleBtn);
+      }
+
+      const removeBtn = document.createElement('button');
+      removeBtn.type = 'button';
+      removeBtn.className = 'row-pill-btn';
+      removeBtn.textContent = t('member_remove');
+      removeBtn.addEventListener('click', async () => {
+        await unassignAgentFromChannel(channelRecord.name, agentName);
+        renderFeedMembersView();
+      });
+      actionsRow.appendChild(removeBtn);
+    }
+
+    const dmButton = document.createElement('button');
+    dmButton.type = 'button';
+    dmButton.className = 'row-pill-btn';
+    dmButton.textContent = t('btn_open_dm');
+    dmButton.addEventListener('click', () => {
+      selectAgentDmView(agentName);
+    });
+    actionsRow.appendChild(dmButton);
+
+    const editButton = document.createElement('button');
+    editButton.type = 'button';
+    editButton.className = 'row-pill-btn';
+    editButton.textContent = t('ctx_edit');
+    editButton.addEventListener('click', () => {
+      openAgentDialog(agentName);
+    });
+    actionsRow.appendChild(editButton);
+
+    cardElement.appendChild(actionsRow);
+    return cardElement;
+  }
+
+  function renderFeedMembersView() {
+    updateMembersTabLabel();
+    if (!membersView) {
+      return;
+    }
+    membersView.replaceChildren();
+
+    if (activeScope === 'channel' && activeChannel) {
+      const channelRecord = cachedChannels.find((channel) => {
+        return channel.name === activeChannel;
+      });
+      const currentMembers = (channelRecord && Array.isArray(channelRecord.members)) ? channelRecord.members : [];
+      const availableAgents = cachedAgents.filter((agent) => {
+        return !currentMembers.includes(agent.name);
+      });
+
+      const toolbar = document.createElement('div');
+      toolbar.className = 'members-toolbar';
+      const addSelect = document.createElement('select');
+      if (availableAgents.length > 0) {
+        for (const availableAgent of availableAgents) {
+          const optionElement = document.createElement('option');
+          optionElement.value = availableAgent.name;
+          optionElement.textContent = availableAgent.name;
+          addSelect.appendChild(optionElement);
+        }
+      }
+      else {
+        const emptyOption = document.createElement('option');
+        emptyOption.value = '';
+        emptyOption.textContent = t('members_add_placeholder');
+        addSelect.appendChild(emptyOption);
+        addSelect.disabled = true;
+      }
+      const addButton = document.createElement('button');
+      addButton.type = 'button';
+      addButton.className = 'secondary';
+      addButton.textContent = t('btn_add');
+      addButton.disabled = availableAgents.length === 0;
+      addButton.addEventListener('click', async () => {
+        const selectedName = addSelect.value;
+        if (!selectedName || !channelRecord) {
+          return;
+        }
+        await assignAgentToChannel(channelRecord.name, selectedName);
+        renderFeedMembersView();
+      });
+      toolbar.appendChild(addSelect);
+      toolbar.appendChild(addButton);
+      membersView.appendChild(toolbar);
+
+      if (!currentMembers.length) {
+        const emptyDiv = document.createElement('div');
+        emptyDiv.className = 'hint';
+        emptyDiv.textContent = t('members_empty');
+        membersView.appendChild(emptyDiv);
+        return;
+      }
+      const grid = document.createElement('div');
+      grid.className = 'members-grid';
+      for (const memberName of currentMembers) {
+        grid.appendChild(buildFeedMemberCard(memberName, channelRecord));
+      }
+      membersView.appendChild(grid);
+      return;
+    }
+
+    if (activeScope === 'dm' && activeDmAgent) {
+      const targetAgent = cachedAgents.find((agent) => {
+        return agent.name === activeDmAgent;
+      });
+      const grid = document.createElement('div');
+      grid.className = 'members-grid';
+      grid.appendChild(buildFeedMemberCard(targetAgent || activeDmAgent, null));
+      membersView.appendChild(grid);
+      return;
+    }
+
+    if (!cachedAgents.length) {
+      const emptyDiv = document.createElement('div');
+      emptyDiv.className = 'hint';
+      emptyDiv.textContent = t('members_empty');
+      membersView.appendChild(emptyDiv);
+      return;
+    }
+    const grid = document.createElement('div');
+    grid.className = 'members-grid';
+    for (const agentRecord of cachedAgents) {
+      grid.appendChild(buildFeedMemberCard(agentRecord, null));
+    }
+    membersView.appendChild(grid);
+  }
+
   function setFeedTab(tabName) {
     activeFeedTab = tabName;
+    if (tabMembersBtn) {
+      tabMembersBtn.classList.toggle('active', tabName === 'members');
+    }
     tabChatBtn.classList.toggle('active', tabName === 'chat');
     tabFilesBtn.classList.toggle('active', tabName === 'files');
+    if (membersView) {
+      membersView.classList.toggle('hidden', tabName !== 'members');
+    }
     logsElement.classList.toggle('hidden', tabName !== 'chat');
     filesView.classList.toggle('hidden', tabName !== 'files');
-    if (tabName === 'files') {
+    if (tabName === 'members') {
+      newMsgPill.classList.add('hidden');
+      renderFeedMembersView();
+    }
+    else if (tabName === 'files') {
       newMsgPill.classList.add('hidden');
       renderFilesArchive();
+    }
+    else {
+      syncScrollBottomButton();
     }
   }
 
@@ -5821,7 +6402,11 @@ catch (ignoredError) {
     userInboxCard.classList.toggle('selected', activeScope === 'inbox');
     updateFeedHeader();
     updateComposerVisibility();
+    updateMembersTabLabel();
     updateFilesTabLabel();
+    if (activeFeedTab === 'members') {
+      renderFeedMembersView();
+    }
     if (activeFeedTab === 'files') {
       renderFilesArchive();
     }
@@ -5834,6 +6419,7 @@ catch (ignoredError) {
   }
 
   function selectAllView() {
+    viewingArchivedJumpWindow = false;
     activeScope = 'all';
     activeChannel = null;
     activeDmAgent = null;
@@ -5846,6 +6432,7 @@ catch (ignoredError) {
   }
 
   async function selectInboxView() {
+    viewingArchivedJumpWindow = false;
     activeScope = 'inbox';
     activeChannel = null;
     activeDmAgent = null;
@@ -5859,6 +6446,7 @@ catch (ignoredError) {
   }
 
   async function selectChannelView(channelName) {
+    viewingArchivedJumpWindow = false;
     activeScope = 'channel';
     activeChannel = channelName;
     activeDmAgent = null;
@@ -5872,6 +6460,7 @@ catch (ignoredError) {
   }
 
   async function selectAgentDmView(agentName) {
+    viewingArchivedJumpWindow = false;
     activeScope = 'dm';
     activeDmAgent = agentName;
     activeChannel = null;
@@ -6097,13 +6686,15 @@ catch (ignoredError) {
   function renderChannelMembersInModal(channel) {
     const membersContainer = document.getElementById('editChannelMembersList');
     const selectElement = document.getElementById('editChannelAddMemberSelect');
+    const wakeModeSelect = document.getElementById('editChannelWakeMode');
+    const isSpeakersPolicy = wakeModeSelect ? (wakeModeSelect.value === 'speakers') : (effectiveWakeMode(channel) === 'speakers');
     const currentMembers = channel.members || [];
-    const inactiveSet = new Set(channel.inactive_members || []);
     const speakerSet = new Set(channel.speakers || []);
 
     membersContainer.replaceChildren();
     for (const memberName of currentMembers) {
-      const isMuted = inactiveSet.has(memberName);
+      const alertMode = getMemberAlertMode(channel, memberName);
+      const alertStyle = getMemberAlertButtonStyle(alertMode);
       const isSpeaker = speakerSet.has(memberName);
       const rowElement = document.createElement('div');
       rowElement.className = 'member-list-row';
@@ -6118,16 +6709,25 @@ catch (ignoredError) {
 
       const activeBtn = document.createElement('button');
       activeBtn.type = 'button';
-      activeBtn.className = 'row-pill-btn ' + (isMuted ? 'active-muted' : 'active-green');
-      activeBtn.textContent = isMuted ? t('member_active_off') : t('member_active_on');
+      activeBtn.className = 'row-pill-btn ' + alertStyle.className;
+      activeBtn.textContent = alertStyle.label;
+      activeBtn.title = alertStyle.tooltip;
       activeBtn.addEventListener('click', async () => {
-        await setChannelMemberActive(channel.name, memberName, isMuted);
+        const nextMode = nextMemberAlertMode(alertMode);
+        await setChannelMemberActive(channel.name, memberName, nextMode);
       });
       controls.appendChild(activeBtn);
 
       const speakerBtn = document.createElement('button');
       speakerBtn.type = 'button';
       speakerBtn.className = 'row-pill-btn ' + (isSpeaker ? 'active-amber' : '');
+      if (!isSpeakersPolicy) {
+        speakerBtn.classList.add('speaker-inactive');
+        speakerBtn.title = t('member_speaker_unused_tip');
+      }
+      else {
+        speakerBtn.title = isSpeaker ? t('member_speaker_on_tip') : t('member_speaker_off_tip');
+      }
       speakerBtn.textContent = isSpeaker ? t('member_speaker_on') : t('member_speaker_off');
       speakerBtn.addEventListener('click', async () => {
         await setChannelMemberSpeaker(channel.name, memberName, !isSpeaker);
@@ -6213,6 +6813,7 @@ catch (ignoredError) {
     document.getElementById('editChannelMemo').value = channelInfo.memo || '';
     document.getElementById('editChannelSystemPrompt').value = channelInfo.system_prompt || '';
     document.getElementById('editChannelWakeMode').value = effectiveWakeMode(channelInfo);
+    updateChannelWakeModeHint();
     document.getElementById('editChannelActive').checked = channelInfo.is_active !== false;
     document.getElementById('editChannelMaxMessages').value = String(channelInfo.max_messages || 0);
     document.getElementById('channelLimitStatusText').textContent = (channelInfo.current_messages || 0) + ' / ' + (channelInfo.max_messages || 0);
@@ -6441,18 +7042,33 @@ catch (ignoredError) {
     }
   }
 
-  async function setChannelMemberActive(channelName, agentName, active) {
+  async function setChannelMemberActive(channelName, agentName, modeOrActive) {
     try {
+      let resolvedMode = 'active';
+      if (typeof modeOrActive === 'string') {
+        resolvedMode = modeOrActive;
+      }
+      else {
+        resolvedMode = modeOrActive ? 'active' : 'muted';
+      }
       const response = await fetch('/api/user/channels/' + encodeURIComponent(channelName) + '/members/active', {
         method: 'PUT',
         headers: buildHeaders(),
-        body: JSON.stringify({ agent: agentName, active: active })
+        body: JSON.stringify({ agent: agentName, mode: resolvedMode })
       });
       if (!response.ok) {
         const data = await response.json();
         throw new Error(data.error || ('HTTP ' + response.status));
       }
       await refreshAll();
+      if (channelDialog.open && editingOriginalChannelName === channelName) {
+        const updatedChannel = cachedChannels.find((channel) => {
+          return channel.name === channelName;
+        });
+        if (updatedChannel) {
+          renderChannelMembersInModal(updatedChannel);
+        }
+      }
     }
     catch (error) {
       showStatusError(error.message);
@@ -6731,10 +7347,15 @@ catch (ignoredError) {
     }
   }
 
-  async function initializeApp() {
+  async function initializeApp(prefetchedOverview) {
     clearStatusError();
     updateStatusBar('connecting');
-    await refreshAll();
+    if (prefetchedOverview) {
+      await applyOverviewData(prefetchedOverview, 0);
+    }
+    else {
+      await refreshAll();
+    }
     if (currentEventSource) {
       currentEventSource.close();
     }
@@ -6756,6 +7377,93 @@ catch (ignoredError) {
     checkServerUpdateStatus(false);
   }
 
+  async function applyOverviewData(overview, latencyMs) {
+    lastSuccessfulAt = new Date();
+
+    cachedWorkspaces = Array.isArray(overview.workspaces) ? overview.workspaces : [];
+    if (overview.active_workspace_id) {
+      activeWorkspaceId = overview.active_workspace_id;
+      localStorage.setItem('legion_active_workspace_id', activeWorkspaceId);
+    }
+    else if (!activeWorkspaceId && cachedWorkspaces.length) {
+      activeWorkspaceId = cachedWorkspaces[0].id;
+      localStorage.setItem('legion_active_workspace_id', activeWorkspaceId);
+    }
+
+    currentUserName = overview.user_name || 'human';
+    currentUserTitle = overview.user_title || '';
+    currentUserDescription = overview.user_description || '';
+    currentUserHasAvatar = Boolean(overview.user_has_avatar);
+    currentUserAvatarUpdatedAt = overview.user_avatar_updated_at || '';
+    currentLegionName = overview.legion_name || '';
+    currentLegionDescription = overview.legion_description || '';
+    inboxUnreadCount = overview.inbox_unread_count || 0;
+
+    topBrandTitle.textContent = currentLegionName || 'LEGION';
+    if (currentLegionDescription) {
+      legionDescInline.textContent = currentLegionDescription;
+      legionDescInline.classList.remove('hidden');
+    }
+    else {
+      legionDescInline.classList.add('hidden');
+    }
+    headerUserNameElement.textContent = currentUserTitle ? (currentUserName + ' ' + currentUserTitle) : currentUserName;
+    headerUserAvatar.innerHTML = buildUserAvatarHtml('sm');
+    userAvatarPreview.innerHTML = buildUserAvatarHtml('lg');
+    deleteUserAvatarBtn.classList.toggle('hidden', !currentUserHasAvatar);
+
+    cachedAgents = overview.agents || [];
+    cachedChannels = overview.channels || [];
+    allLogs = overview.messages || [];
+    cachedFiles = overview.files || [];
+
+    if (activeScope === 'channel' && activeChannel && !cachedChannels.some((channel) => {
+      return channel.name === activeChannel;
+    })) {
+      activeScope = 'all';
+      activeChannel = null;
+      viewingArchivedJumpWindow = false;
+    }
+    if (activeScope === 'dm' && activeDmAgent && !cachedAgents.some((agent) => {
+      return agent.name === activeDmAgent;
+    })) {
+      activeScope = 'all';
+      activeDmAgent = null;
+      viewingArchivedJumpWindow = false;
+    }
+
+    renderWorkspaceNavigation();
+    renderAgents(cachedAgents);
+    renderChannels(cachedChannels);
+    applyScopeSelectionUi();
+    updateAllMessagesCountBadge();
+    updateStatusBar('connected', latencyMs);
+    clearStatusError();
+
+    if (viewingArchivedJumpWindow) {
+      renderLogs();
+    }
+    else if (activeScope === 'inbox') {
+      await loadInboxMessages();
+    }
+    else if (activeScope === 'channel' && activeChannel) {
+      await loadChannelMessages(activeChannel);
+    }
+    else if (activeScope === 'dm' && activeDmAgent) {
+      await loadDmMessagesForAgent(activeDmAgent);
+    }
+    else {
+      renderLogs();
+    }
+
+    if (activeFeedTab === 'members') {
+      renderFeedMembersView();
+    }
+    if (activeFeedTab === 'files') {
+      renderFilesArchive();
+    }
+  }
+
   async function refreshAll() {
     const startedAt = performance.now();
     try {
@@ -6769,82 +7477,7 @@ catch (ignoredError) {
       }
       const overview = await response.json();
       const latencyMs = Math.round(performance.now() - startedAt);
-      lastSuccessfulAt = new Date();
-
-      cachedWorkspaces = Array.isArray(overview.workspaces) ? overview.workspaces : [];
-      if (overview.active_workspace_id) {
-        activeWorkspaceId = overview.active_workspace_id;
-        localStorage.setItem('legion_active_workspace_id', activeWorkspaceId);
-      }
-      else if (!activeWorkspaceId && cachedWorkspaces.length) {
-        activeWorkspaceId = cachedWorkspaces[0].id;
-        localStorage.setItem('legion_active_workspace_id', activeWorkspaceId);
-      }
-
-      currentUserName = overview.user_name || 'human';
-      currentUserTitle = overview.user_title || '';
-      currentUserDescription = overview.user_description || '';
-      currentUserHasAvatar = Boolean(overview.user_has_avatar);
-      currentUserAvatarUpdatedAt = overview.user_avatar_updated_at || '';
-      currentLegionName = overview.legion_name || '';
-      currentLegionDescription = overview.legion_description || '';
-      inboxUnreadCount = overview.inbox_unread_count || 0;
-
-      topBrandTitle.textContent = currentLegionName || 'LEGION';
-      if (currentLegionDescription) {
-        legionDescInline.textContent = currentLegionDescription;
-        legionDescInline.classList.remove('hidden');
-      }
-      else {
-        legionDescInline.classList.add('hidden');
-      }
-      headerUserNameElement.textContent = currentUserTitle ? (currentUserName + ' ' + currentUserTitle) : currentUserName;
-      headerUserAvatar.innerHTML = buildUserAvatarHtml('sm');
-      userAvatarPreview.innerHTML = buildUserAvatarHtml('lg');
-      deleteUserAvatarBtn.classList.toggle('hidden', !currentUserHasAvatar);
-
-      cachedAgents = overview.agents || [];
-      cachedChannels = overview.channels || [];
-      allLogs = overview.messages || [];
-      cachedFiles = overview.files || [];
-
-      if (activeScope === 'channel' && activeChannel && !cachedChannels.some((channel) => {
-        return channel.name === activeChannel;
-      })) {
-        activeScope = 'all';
-        activeChannel = null;
-      }
-      if (activeScope === 'dm' && activeDmAgent && !cachedAgents.some((agent) => {
-        return agent.name === activeDmAgent;
-      })) {
-        activeScope = 'all';
-        activeDmAgent = null;
-      }
-
-      renderWorkspaceNavigation();
-      renderAgents(cachedAgents);
-      renderChannels(cachedChannels);
-      applyScopeSelectionUi();
-      updateAllMessagesCountBadge();
-      updateStatusBar('connected', latencyMs);
-      clearStatusError();
-
-      if (activeScope === 'inbox') {
-        await loadInboxMessages();
-      }
-      else if (activeScope === 'channel' && activeChannel) {
-        await loadChannelMessages(activeChannel);
-      }
-      else if (activeScope === 'dm' && activeDmAgent) {
-        await loadDmMessagesForAgent(activeDmAgent);
-      }
-      else {
-        renderLogs();
-      }
-
-      if (activeFeedTab === 'files') {
-        renderFilesArchive();
-      }
+      await applyOverviewData(overview, latencyMs);
     }
     catch (error) {
       updateStatusBar('error');
@@ -7555,6 +8188,7 @@ catch (ignoredError) {
     selectedCallTargets.clear();
     clearPendingReply();
     resetServerMessageSearchState();
+    viewingArchivedJumpWindow = false;
     cachedAgents = [];
     cachedChannels = [];
     allLogs = [];
@@ -7649,10 +8283,12 @@ catch (ignoredError) {
     settingsOpen = true;
     mainWorkspace.classList.add('hidden');
     settingsPage.classList.remove('hidden');
+    if (userBadgeBtn) {
+      userBadgeBtn.classList.add('active');
+    }
     const mobileNavButtons = document.querySelectorAll('.mobile-nav-btn');
     mobileNavButtons.forEach((mobileButton) => {
-      const mobileViewAttribute = mobileButton.getAttribute('data-mobile-view');
-      mobileButton.classList.toggle('active', mobileViewAttribute === 'settings');
+      mobileButton.classList.remove('active');
     });
     switchSettingsTab(initialTab || 'profile');
     populateAiGuideContent();
@@ -7686,6 +8322,9 @@ catch (ignoredError) {
     settingsOpen = false;
     settingsPage.classList.add('hidden');
     mainWorkspace.classList.remove('hidden');
+    if (userBadgeBtn) {
+      userBadgeBtn.classList.remove('active');
+    }
     const currentMobileView = mainWorkspace.getAttribute('data-mobile-view') || 'feed';
     const mobileNavButtons = document.querySelectorAll('.mobile-nav-btn');
     mobileNavButtons.forEach((mobileButton) => {
@@ -8966,7 +9605,14 @@ catch (ignoredError) {
         handleFilterInputChanged(true);
       }
     });
-    userBadgeBtn.addEventListener('click', () => openSettingsPage('profile'));
+    userBadgeBtn.addEventListener('click', () => {
+      if (settingsOpen) {
+        closeSettingsPage();
+      }
+      else {
+        openSettingsPage('profile');
+      }
+    });
     document.getElementById('backToWorkspaceBtn').addEventListener('click', closeSettingsPage);
     document.querySelectorAll('.settings-nav-btn').forEach((button) => {
       button.addEventListener('click', () => switchSettingsTab(button.getAttribute('data-settings-tab')));
@@ -9801,6 +10447,9 @@ catch (ignoredError) {
       button.addEventListener('click', () => exportCurrentView(button.getAttribute('data-export-format')));
     });
 
+    if (tabMembersBtn) {
+      tabMembersBtn.addEventListener('click', () => setFeedTab('members'));
+    }
     tabChatBtn.addEventListener('click', () => setFeedTab('chat'));
     tabFilesBtn.addEventListener('click', () => setFeedTab('files'));
     document.getElementById('fileFilterBar').querySelectorAll('[data-file-filter]').forEach((button) => {
@@ -9810,22 +10459,47 @@ catch (ignoredError) {
         renderFilesArchive();
       });
     });
-    newMsgPill.addEventListener('click', () => {
-      logsElement.scrollTop = logsElement.scrollHeight;
+    logsElement.addEventListener('click', (event) => {
+      const jumpTrigger = event.target.closest('[data-jump-message-id]');
+      if (!jumpTrigger) {
+        return;
+      }
+      event.preventDefault();
+      event.stopPropagation();
+      const rawTargetId = jumpTrigger.getAttribute('data-jump-message-id');
+      if (rawTargetId) {
+        jumpToMessageAcrossWorkspace(Number(rawTargetId));
+      }
+    });
+    newMsgPill.addEventListener('click', async () => {
+      if (viewingArchivedJumpWindow) {
+        viewingArchivedJumpWindow = false;
+        forceScrollToBottomOnNextRender = true;
+        newMsgPill.classList.add('hidden');
+        if (activeScope === 'inbox') {
+          await loadInboxMessages();
+        }
+        else if (activeScope === 'channel' && activeChannel) {
+          await loadChannelMessages(activeChannel);
+        }
+        else if (activeScope === 'dm' && activeDmAgent) {
+          await loadDmMessagesForAgent(activeDmAgent);
+        }
+        else {
+          await refreshAll();
+        }
+        return;
+      }
+      logsElement.scrollTo({ top: logsElement.scrollHeight, behavior: 'smooth' });
       const visibleLogs = getVisibleLogsForCurrentScope();
       const latestId = visibleLogs.length ? visibleLogs[visibleLogs.length - 1].id : 0;
-      lastSeenBottomMessageIdByView.set(currentLogViewKey, latestId);
+      if (latestId > 0) {
+        lastSeenBottomMessageIdByView.set(currentLogViewKey, latestId);
+      }
       newMsgPill.classList.add('hidden');
     });
     logsElement.addEventListener('scroll', () => {
-      if ((logsElement.scrollHeight - logsElement.scrollTop - logsElement.clientHeight) < 80) {
-        const visibleLogs = getVisibleLogsForCurrentScope();
-        const latestId = visibleLogs.length ? visibleLogs[visibleLogs.length - 1].id : 0;
-        if (latestId > 0) {
-          lastSeenBottomMessageIdByView.set(currentLogViewKey, latestId);
-        }
-        newMsgPill.classList.add('hidden');
-      }
+      syncScrollBottomButton();
     });
 
     document.getElementById('resetLimitBannerBtn').addEventListener('click', async () => {
@@ -10024,6 +10698,21 @@ catch (ignoredError) {
       closeDialogModal(channelDialog);
       await refreshAll();
     });
+
+    const editChannelWakeModeElement = document.getElementById('editChannelWakeMode');
+    if (editChannelWakeModeElement) {
+      editChannelWakeModeElement.addEventListener('change', () => {
+        updateChannelWakeModeHint();
+        if (channelDialog.open && editingOriginalChannelName) {
+          const editingChannel = cachedChannels.find((channel) => {
+            return channel.name === editingOriginalChannelName;
+          });
+          if (editingChannel) {
+            renderChannelMembersInModal(editingChannel);
+          }
+        }
+      });
+    }
 
     document.getElementById('closeMessageInfoBtn').addEventListener('click', () => closeDialogModal(messageInfoDialog));
     document.getElementById('closeMessageInfoFooterBtn').addEventListener('click', () => closeDialogModal(messageInfoDialog));
@@ -10469,33 +11158,49 @@ catch (ignoredError) {
     bindAllEventListeners();
 
     let statusData = null;
-    try {
-      const response = await fetch('/api/auth/status');
-      if (response.ok) {
-        statusData = await response.json();
-        serverVersion = statusData.version || '';
-      }
-    }
-    catch (ignoredError) {
-    }
-    if (!statusData || statusData.setup_required) {
-      showLoginScreen(true, statusData);
-      return;
-    }
     if (!userPassword) {
+      try {
+        const statusResponse = await fetch('/api/auth/status');
+        if (statusResponse.ok) {
+          statusData = await statusResponse.json();
+          serverVersion = statusData.version || '';
+        }
+      }
+      catch (ignoredError) {
+      }
+      if (!statusData || statusData.setup_required) {
+        showLoginScreen(true, statusData);
+        return;
+      }
       showLoginScreen(false, statusData);
       return;
     }
+
     try {
-      const checkResponse = await fetch('/api/user/overview', { headers: buildAuthOnlyHeaders() });
-      if (checkResponse.status === 401) {
+      const [statusResponse, overviewResponse] = await Promise.all([
+        fetch('/api/auth/status'),
+        fetch('/api/user/overview', { headers: buildAuthOnlyHeaders() })
+      ]);
+      if (statusResponse.ok) {
+        statusData = await statusResponse.json();
+        serverVersion = statusData.version || '';
+      }
+      if (!statusData || statusData.setup_required) {
+        showLoginScreen(true, statusData);
+        return;
+      }
+      if (overviewResponse.status === 401) {
         userPassword = '';
         clearSavedUserPassword();
         showLoginScreen(false, statusData);
         return;
       }
+      if (!overviewResponse.ok) {
+        throw new Error('HTTP ' + String(overviewResponse.status));
+      }
+      const prefetchedOverview = await overviewResponse.json();
       enterApp();
-      await initializeApp();
+      await initializeApp(prefetchedOverview);
     }
     catch (ignoredError) {
       showLoginScreen(false, statusData);

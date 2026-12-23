@@ -309,6 +309,8 @@ pub struct ChannelInfo {
     #[serde(default)]
     pub inactive_members: Vec<String>,
     #[serde(default)]
+    pub mention_only_members: Vec<String>,
+    #[serde(default)]
     pub speakers: Vec<String>,
     #[serde(default)]
     pub auto_wake: bool,
@@ -515,7 +517,7 @@ impl Store {
     fn is_supported_gen7_schema_version(version: &str) -> bool {
         matches!(
             version.trim(),
-            "0.3.6" | "0.3.7" | "0.3.8" | "0.3.9" | CURRENT_SCHEMA_VERSION
+            "0.3.6" | "0.3.7" | "0.3.8" | "0.3.9" | "0.3.10" | CURRENT_SCHEMA_VERSION
         )
     }
 
@@ -3275,6 +3277,38 @@ impl Store {
         agent_name: &str,
         active: bool,
     ) -> StoreResult<ChannelInfo> {
+        let mode_label = if active {
+            "active"
+        }
+        else {
+            "muted"
+        };
+        self.set_channel_member_alert_mode_in_workspace(
+            raw_workspace_id,
+            channel_id_or_name,
+            agent_name,
+            mode_label,
+        )
+    }
+
+    pub fn set_channel_member_alert_mode_in_workspace(
+        &self,
+        raw_workspace_id: &str,
+        channel_id_or_name: &str,
+        agent_name: &str,
+        mode: &str,
+    ) -> StoreResult<ChannelInfo> {
+        let normalized_mode = mode.trim().to_ascii_lowercase();
+        let flag: i64 = match normalized_mode.as_str() {
+            "active" | "on" | "1" => 1,
+            "mention_only" | "mention" | "2" => 2,
+            "muted" | "off" | "0" => 0,
+            _ => {
+                return Err(StoreError::Validation(
+                    "invalid member alert mode".to_string(),
+                ));
+            }
+        };
         let connection = self.connection.lock().unwrap();
         let workspace_id = self.resolve_workspace_id_locked(&connection, Some(raw_workspace_id))?;
         let Some((channel_id, _channel_name)) =
@@ -3284,12 +3318,6 @@ impl Store {
         };
         let Some(agent_id) = self.agent_id_in_workspace_locked(&connection, &workspace_id, agent_name.trim())? else {
             return Err(StoreError::NotFound("agent not found".to_string()));
-        };
-        let flag: i64 = if active {
-            1
-        }
-        else {
-            0
         };
         let updated = connection.execute(
             "UPDATE channel_members SET is_active = ?1 WHERE channel_id = ?2 AND agent_id = ?3",
@@ -3592,6 +3620,7 @@ impl Store {
         })?;
         let mut members = Vec::new();
         let mut inactive_members = Vec::new();
+        let mut mention_only_members = Vec::new();
         let mut speakers = Vec::new();
         for row_res in member_rows {
             let (member_name, can_wake, is_active_int) = row_res?;
@@ -3600,6 +3629,9 @@ impl Store {
             }
             if is_active_int == 0 {
                 inactive_members.push(member_name.clone());
+            }
+            else if is_active_int == 2 {
+                mention_only_members.push(member_name.clone());
             }
             members.push(member_name);
         }
@@ -3628,6 +3660,7 @@ impl Store {
             avatar_updated_at,
             members,
             inactive_members,
+            mention_only_members,
             speakers,
             auto_wake: auto_wake_int != 0,
             wake_mode: wake_mode_from_int(auto_wake_int),
@@ -5274,6 +5307,81 @@ impl Store {
 
         matched.sort_by_key(|message| message.id);
         self.hydrate_messages_locked(&connection, matched)
+    }
+
+    pub fn list_messages_around_id_in_workspace(
+        &self,
+        raw_workspace_id: &str,
+        scope: UserMessageSearchScope<'_>,
+        target_message_id: i64,
+        limit: usize,
+    ) -> StoreResult<Vec<MessageRecord>> {
+        if target_message_id <= 0 {
+            return Ok(Vec::new());
+        }
+        let clamped_limit = limit.clamp(20, 500);
+        let connection = self.connection.lock().unwrap();
+        let workspace_id = self.resolve_workspace_id_locked(&connection, Some(raw_workspace_id))?;
+
+        let mut candidates: Vec<StoredMessage> = match scope {
+            UserMessageSearchScope::All => {
+                self.collect_workspace_messages_locked(&connection, &workspace_id)?
+            }
+            UserMessageSearchScope::Inbox => {
+                let user_name = self.get_user_name_locked(&connection);
+                self.collect_user_inbox_stored_in_workspace(&connection, &workspace_id, &user_name)?
+            }
+            UserMessageSearchScope::Channel(channel_id_or_name) => {
+                let Some((channel_id, _channel_name)) = self.resolve_channel_in_workspace_locked(
+                    &connection,
+                    &workspace_id,
+                    channel_id_or_name,
+                )?
+                else {
+                    return Err(StoreError::NotFound("channel not found".to_string()));
+                };
+                self.segments.read_stream_all(&channel_id)?
+            }
+            UserMessageSearchScope::AgentDm(agent_name) => {
+                let agent = match self.get_agent_in_workspace_locked(
+                    &connection,
+                    &workspace_id,
+                    agent_name.trim(),
+                ) {
+                    Ok(found_agent) => found_agent,
+                    Err(StoreError::Sqlite(rusqlite::Error::QueryReturnedNoRows)) => {
+                        return Err(StoreError::NotFound("agent not found".to_string()));
+                    }
+                    Err(error) => {
+                        return Err(error);
+                    }
+                };
+                self.segments
+                    .read_stream_all(STREAM_DM)?
+                    .into_iter()
+                    .filter(|message| {
+                        is_message_from_agent(message, &agent.id, &agent.name)
+                            || is_direct_message_to_agent(message, &agent.id, &agent.name)
+                    })
+                    .collect()
+            }
+        };
+
+        if candidates.is_empty() {
+            return Ok(Vec::new());
+        }
+        candidates.sort_by_key(|message| message.id);
+
+        let pivot_index = match candidates.binary_search_by_key(&target_message_id, |message| message.id) {
+            Ok(found_index) => found_index,
+            Err(insert_index) => insert_index.min(candidates.len().saturating_sub(1)),
+        };
+        let half_window = clamped_limit / 2;
+        let initial_start = pivot_index.saturating_sub(half_window);
+        let window_end = (initial_start + clamped_limit).min(candidates.len());
+        let window_start = window_end.saturating_sub(clamped_limit);
+        let window_messages = candidates[window_start..window_end].to_vec();
+        self.hydrate_messages_locked(&connection, window_messages)
     }
 
     fn count_user_inbox_unread_in_workspace_locked(
@@ -9465,5 +9573,53 @@ pub(crate) mod tests {
             store.set_plugin_enabled("", true),
             Err(StoreError::Validation(_))
         ));
+    }
+
+    #[test]
+    fn test_list_messages_around_id_in_workspace_returns_centered_window() {
+        let store = Store::open_memory().unwrap();
+        let default_ws = store.default_workspace_id().unwrap();
+        store.create_channel("#general", "General room").unwrap();
+
+        let mut inserted_ids: Vec<i64> = Vec::new();
+        for index in 0..250 {
+            let payload = format!("history entry {}", index);
+            let record = store
+                .insert_message_in_workspace(
+                    &default_ws,
+                    "user",
+                    "#general",
+                    &payload,
+                    &MessageSendOptions::default(),
+                )
+                .unwrap();
+            inserted_ids.push(record.id);
+        }
+
+        let target_id = inserted_ids[9];
+        let window = store
+            .list_messages_around_id_in_workspace(
+                &default_ws,
+                UserMessageSearchScope::Channel("#general"),
+                target_id,
+                40,
+            )
+            .unwrap();
+        assert_eq!(window.len(), 40);
+        assert!(window.iter().any(|message| message.id == target_id));
+        assert_eq!(window.first().map(|message| message.id), Some(inserted_ids[0]));
+
+        let middle_id = inserted_ids[120];
+        let middle_window = store
+            .list_messages_around_id_in_workspace(
+                &default_ws,
+                UserMessageSearchScope::Channel("#general"),
+                middle_id,
+                40,
+            )
+            .unwrap();
+        assert_eq!(middle_window.len(), 40);
+        assert!(middle_window.iter().any(|message| message.id == middle_id));
+        assert_eq!(middle_window.first().map(|message| message.id), Some(inserted_ids[100]));
     }
 }

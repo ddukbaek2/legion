@@ -434,7 +434,10 @@ pub struct UpdateChannelReq {
 #[derive(Deserialize)]
 pub struct ChannelMemberActiveReq {
     pub agent: String,
-    pub active: bool,
+    #[serde(default)]
+    pub active: Option<bool>,
+    #[serde(default)]
+    pub mode: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -726,6 +729,8 @@ pub struct MessagesQuery {
     pub id: Option<i64>,
     #[serde(default)]
     pub q: Option<String>,
+    #[serde(default)]
+    pub around: Option<i64>,
     #[serde(default = "default_limit")]
     pub limit: i64,
     #[serde(default)]
@@ -872,7 +877,10 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/api/files/:id", get(api_get_file))
         .route(
             "/mcp",
-            post(api_mcp).layer(DefaultBodyLimit::max(MAX_FILE_BYTES * 2)),
+            post(api_mcp)
+                .get(api_mcp_sse)
+                .delete(api_mcp_delete)
+                .layer(DefaultBodyLimit::max(MAX_FILE_BYTES * 2)),
         )
         // User Dashboard endpoints (mandatory password auth)
         .route("/api/user/overview", get(user_overview))
@@ -2611,11 +2619,22 @@ async fn user_set_channel_member_active(
         Ok(ws_id) => ws_id,
         Err(error) => return store_error_json(error),
     };
-    match state.store.set_channel_member_active_in_workspace(
+    let resolved_mode = match request.mode.as_deref().map(str::trim).filter(|value| !value.is_empty()) {
+        Some(mode_str) => mode_str,
+        None => {
+            if request.active.unwrap_or(true) {
+                "active"
+            }
+            else {
+                "muted"
+            }
+        }
+    };
+    match state.store.set_channel_member_alert_mode_in_workspace(
         &workspace_id,
         &channel_name,
         &request.agent,
-        request.active,
+        resolved_mode,
     ) {
         Ok(info) => (StatusCode::OK, Json(serde_json::to_value(info).unwrap())),
         Err(error) => store_error_json(error),
@@ -2878,6 +2897,29 @@ async fn user_list_messages(
             &workspace_id,
             search_scope,
             search_query,
+            clamped_limit,
+        ) {
+            Ok(messages) => (StatusCode::OK, Json(serde_json::to_value(messages).unwrap())),
+            Err(error) => store_error_json(error),
+        };
+    }
+    if let Some(around_message_id) = query.around {
+        let context_scope = if query.inbox.unwrap_or(false) {
+            UserMessageSearchScope::Inbox
+        }
+        else if let Some(agent_name) = query.agent.as_deref().map(str::trim).filter(|value| !value.is_empty()) {
+            UserMessageSearchScope::AgentDm(agent_name)
+        }
+        else if let Some(channel_name) = query.channel.as_deref().map(str::trim).filter(|value| !value.is_empty()) {
+            UserMessageSearchScope::Channel(channel_name)
+        }
+        else {
+            UserMessageSearchScope::All
+        };
+        return match state.store.list_messages_around_id_in_workspace(
+            &workspace_id,
+            context_scope,
+            around_message_id,
             clamped_limit,
         ) {
             Ok(messages) => (StatusCode::OK, Json(serde_json::to_value(messages).unwrap())),
@@ -4061,6 +4103,7 @@ async fn user_wake(
         request.message.as_deref(),
         false,
         None,
+        None,
         false,
     )
     .await;
@@ -4508,6 +4551,12 @@ fn spawn_auto_wake_for_message_with_options(
             else {
                 None
             };
+            let explicit_targets = if outcome.call_targets.is_empty() {
+                None
+            }
+            else {
+                Some(&outcome.call_targets)
+            };
             let _ = dispatch_wake(
                 &state,
                 &workspace_id,
@@ -4520,6 +4569,7 @@ fn spawn_auto_wake_for_message_with_options(
                 None,
                 true,
                 call_filter,
+                explicit_targets,
                 outcome.explicit_call_all,
             )
             .await;
@@ -4537,6 +4587,7 @@ fn spawn_auto_wake_for_message_with_options(
                 None,
                 true,
                 None,
+                None,
                 outcome.explicit_call_all,
             )
             .await;
@@ -4553,6 +4604,7 @@ fn spawn_auto_wake_for_message_with_options(
                 outcome.message_id,
                 None,
                 true,
+                None,
                 None,
                 outcome.explicit_call_all,
             )
@@ -4574,6 +4626,7 @@ async fn dispatch_wake(
     note: Option<&str>,
     only_auto_wake: bool,
     call_targets_filter: Option<&HashSet<String>>,
+    explicit_call_targets: Option<&HashSet<String>>,
     explicit_call_all: bool,
 ) -> WakeReport {
     let _ = state.tx.send(0);
@@ -4644,6 +4697,18 @@ async fn dispatch_wake(
             {
                 continue;
             }
+            let is_mention_only = channel_map
+                .get(expected_channel)
+                .map_or(false, |channel| {
+                    channel.mention_only_members.iter().any(|name| name == &agent.name)
+                });
+            if only_auto_wake && is_mention_only {
+                let directly_mentioned = explicit_call_targets
+                    .map_or(false, |targets| targets.contains(&agent.name));
+                if !directly_mentioned {
+                    continue;
+                }
+            }
             if only_auto_wake {
                 if let Some(allowed_targets) = call_targets_filter {
                     if !allowed_targets.contains(&agent.name) {
@@ -4683,7 +4748,11 @@ async fn dispatch_wake(
                                 let member_muted = channel
                                     .inactive_members
                                     .iter()
-                                    .any(|name| name == &agent.name);
+                                    .any(|name| name == &agent.name)
+                                    || channel
+                                        .mention_only_members
+                                        .iter()
+                                        .any(|name| name == &agent.name);
                                 !member_muted
                                     && wake_mode_allows_channel(
                                         channel,
@@ -4867,26 +4936,48 @@ async fn api_mcp(
     headers: HeaderMap,
     Query(query): Query<TokenQuery>,
     Json(body): Json<Value>,
-) -> impl IntoResponse {
+) -> Response {
     let Some(agent) = resolve_agent(&state, &headers, query.token.as_deref()) else {
         return (
             StatusCode::UNAUTHORIZED,
             Json(json!({"error": "INVALID_TOKEN"})),
-        );
+        )
+            .into_response();
     };
 
     let rpc_id = body.get("id").cloned().unwrap_or(Value::Null);
     let method = body.get("method").and_then(|value| value.as_str()).unwrap_or("");
+    let session_id = headers
+        .get("mcp-session-id")
+        .and_then(|value| value.to_str().ok())
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| uuid::Uuid::new_v4().simple().to_string());
 
     let result = match method {
-        "initialize" => json!({
-            "protocolVersion": "2024-11-05",
-            "capabilities": { "tools": { "listChanged": true } },
-            "instructions": "Remote HTTP MCP is pull-only (no push wake); use vexillum mcp for real-time wake push. Sender/target/call/reply metadata is sent automatically, so never prepend [Role] or [A -> B] brackets to channel or direct msgs. Use reply_to or >#id, call or @name/@all, and [no-reply] when needed. send(files:[{name,text|base64,mime?}]) uploads inline files.",
-            "serverInfo": { "name": "legion", "version": env!("CARGO_PKG_VERSION") }
-        }),
-        "notifications/initialized" => {
-            return (StatusCode::ACCEPTED, Json(json!({})));
+        "initialize" => {
+            let requested_protocol = body
+                .get("params")
+                .and_then(|params| params.get("protocolVersion"))
+                .and_then(|value| value.as_str())
+                .unwrap_or("");
+            let negotiated_protocol = match requested_protocol {
+                "2025-06-18" => "2025-06-18",
+                "2025-03-26" => "2025-03-26",
+                "2024-11-05" => "2024-11-05",
+                _ => "2025-03-26",
+            };
+            json!({
+                "protocolVersion": negotiated_protocol,
+                "capabilities": { "tools": { "listChanged": true } },
+                "instructions": "Remote HTTP MCP supports Streamable HTTP (POST/GET/DELETE /mcp). Sender/target/call/reply metadata is sent automatically, so never prepend [Role] or [A -> B] brackets. Use reply_to or >#id, call or @name/@all, and [no-reply] when needed. send(file_ids:[...]) attaches pre-uploaded files and send(files:[{name,text|base64,mime?}]) uploads inline files. When generating images/video/audio in a web AI UI without binary access, append [LEGION_ASSET to=\"#channel\" name=\"asset\" msg=\"caption\"] in your response so the browser extension auto-uploads the generated media.",
+                "serverInfo": { "name": "legion", "version": env!("CARGO_PKG_VERSION") }
+            })
+        }
+        "ping" => json!({}),
+        method_name if method_name.starts_with("notifications/") => {
+            return StatusCode::ACCEPTED.into_response();
         }
         "tools/list" => mcp_tools_schema(),
         "tools/call" => {
@@ -4900,21 +4991,138 @@ async fn api_mcp(
             json!({ "content": content_blocks })
         }
         _ => {
-            return (
+            let mut error_response = (
                 StatusCode::OK,
                 Json(json!({
                     "jsonrpc": "2.0",
                     "id": rpc_id,
                     "error": { "code": -32601, "message": "Method not found" }
                 })),
-            );
+            )
+                .into_response();
+            if let Ok(header_value) = HeaderValue::from_str(&session_id) {
+                error_response.headers_mut().insert("mcp-session-id", header_value);
+            }
+            return error_response;
         }
     };
 
-    (
+    let mut response = (
         StatusCode::OK,
         Json(json!({ "jsonrpc": "2.0", "id": rpc_id, "result": result })),
     )
+        .into_response();
+    if let Ok(header_value) = HeaderValue::from_str(&session_id) {
+        response.headers_mut().insert("mcp-session-id", header_value);
+    }
+    response
+}
+
+async fn api_mcp_sse(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Query(query): Query<TokenQuery>,
+) -> Response {
+    let Some(agent) = resolve_agent(&state, &headers, query.token.as_deref()) else {
+        return (
+            StatusCode::UNAUTHORIZED,
+            Json(json!({"error": "INVALID_TOKEN"})),
+        )
+            .into_response();
+    };
+    let session_id = headers
+        .get("mcp-session-id")
+        .and_then(|value| value.to_str().ok())
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| uuid::Uuid::new_v4().simple().to_string());
+
+    let (sender, receiver) = tokio::sync::mpsc::channel::<Result<Bytes, std::io::Error>>(32);
+    let mut wake_receiver = state.wake_tx.subscribe();
+    let target_agent_id = agent.id.clone();
+    let target_agent_name = agent.name.clone();
+
+    tokio::spawn(async move {
+        let initial_comment = Bytes::from_static(b": connected\n\n");
+        if sender.send(Ok(initial_comment)).await.is_err() {
+            return;
+        }
+        let mut keepalive_interval = tokio::time::interval(Duration::from_secs(20));
+        keepalive_interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        loop {
+            tokio::select! {
+                _ = keepalive_interval.tick() => {
+                    if sender.send(Ok(Bytes::from_static(b": ping\n\n"))).await.is_err() {
+                        break;
+                    }
+                }
+                wake_result = wake_receiver.recv() => {
+                    match wake_result {
+                        Ok(wake_event) => {
+                            if wake_event.agent != target_agent_id && wake_event.agent != target_agent_name {
+                                continue;
+                            }
+                            let notification = json!({
+                                "jsonrpc": "2.0",
+                                "method": "notifications/message",
+                                "params": {
+                                    "level": "info",
+                                    "logger": "legion",
+                                    "data": wake_event
+                                }
+                            });
+                            let frame = format!("event: message\ndata: {}\n\n", notification);
+                            if sender.send(Ok(Bytes::from(frame))).await.is_err() {
+                                break;
+                            }
+                        }
+                        Err(broadcast::error::RecvError::Lagged(_)) => {
+                            continue;
+                        }
+                        Err(broadcast::error::RecvError::Closed) => {
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+    });
+
+    let stream = ChannelByteStream { receiver };
+    let mut response = Response::new(Body::from_stream(stream));
+    *response.status_mut() = StatusCode::OK;
+    response.headers_mut().insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("text/event-stream; charset=utf-8"),
+    );
+    response.headers_mut().insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static("no-cache"),
+    );
+    response.headers_mut().insert(
+        "x-accel-buffering",
+        HeaderValue::from_static("no"),
+    );
+    if let Ok(header_value) = HeaderValue::from_str(&session_id) {
+        response.headers_mut().insert("mcp-session-id", header_value);
+    }
+    response
+}
+
+async fn api_mcp_delete(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Query(query): Query<TokenQuery>,
+) -> Response {
+    let Some(_agent) = resolve_agent(&state, &headers, query.token.as_deref()) else {
+        return (
+            StatusCode::UNAUTHORIZED,
+            Json(json!({"error": "INVALID_TOKEN"})),
+        )
+            .into_response();
+    };
+    StatusCode::NO_CONTENT.into_response()
 }
 
 pub fn mcp_tools_schema() -> Value {
@@ -4941,6 +5149,11 @@ pub fn mcp_tools_schema() -> Value {
                                 },
                                 "required": ["name"]
                             }
+                        },
+                        "file_ids": {
+                            "type": "array",
+                            "description": "Pre-uploaded Legion file IDs to attach",
+                            "items": { "type": "string" }
                         },
                         "reply_to": {
                             "type": "integer",
@@ -5275,7 +5488,19 @@ fn handle_mcp_tool(state: &Arc<AppState>, agent: &AgentInfo, tool: &str, argumen
                 return text_content_blocks(response_text);
             }
 
-            let mut file_ids: Vec<String> = Vec::new();
+            let mut file_ids: Vec<String> = arguments
+                .get("file_ids")
+                .and_then(|value| value.as_array())
+                .map(|items| {
+                    items
+                        .iter()
+                        .filter_map(|item| item.as_str())
+                        .map(str::trim)
+                        .filter(|id_text| !id_text.is_empty())
+                        .map(str::to_string)
+                        .collect()
+                })
+                .unwrap_or_default();
             match arguments.get("files") {
                 None | Some(Value::Null) => {}
                 Some(Value::Array(items)) => {
@@ -9528,5 +9753,299 @@ mod tests {
         assert_eq!(list_after["plugins"][0]["enabled"], false);
 
         let _ = fs::remove_dir_all(&unique_dir);
+    }
+
+    #[tokio::test]
+    async fn test_http_user_messages_around_id_context_window() {
+        let (base_url, _state) = spawn_test_server(Some("around-secret".to_string()), None).await;
+        let client = Client::new();
+
+        let create_resp = client
+            .post(format!("{}/api/user/channels", base_url))
+            .bearer_auth("around-secret")
+            .json(&json!({ "name": "#archive-jump", "description": "Jump test" }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(create_resp.status(), StatusCode::OK);
+
+        let mut target_id = 0_i64;
+        for index in 0..80 {
+            let msg: Value = client
+                .post(format!("{}/api/user/messages", base_url))
+                .bearer_auth("around-secret")
+                .json(&json!({ "target": "#archive-jump", "payload": format!("row {}", index) }))
+                .send()
+                .await
+                .unwrap()
+                .json()
+                .await
+                .unwrap();
+            if index == 25 {
+                target_id = msg["id"].as_i64().unwrap();
+            }
+        }
+
+        let window_items: Vec<Value> = client
+            .get(format!(
+                "{}/api/user/messages?channel=%23archive-jump&around={}&limit=30",
+                base_url, target_id
+            ))
+            .bearer_auth("around-secret")
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(window_items.len(), 30);
+        assert!(window_items.iter().any(|item| item["id"].as_i64() == Some(target_id)));
+    }
+
+    #[tokio::test]
+    async fn test_remote_mcp_streamable_http_ping_protocol_and_file_ids() {
+        let (base_url, _state) = spawn_test_server(Some("mcp-ext-secret".to_string()), None).await;
+        let client = Client::new();
+
+        client
+            .post(format!("{}/api/user/channels", base_url))
+            .bearer_auth("mcp-ext-secret")
+            .json(&json!({ "name": "#media", "description": "Media room" }))
+            .send()
+            .await
+            .unwrap();
+        let created_agent: Value = client
+            .post(format!("{}/api/user/agents", base_url))
+            .bearer_auth("mcp-ext-secret")
+            .json(&json!({ "name": "gemini_web", "role": "designer" }))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let agent_token = created_agent["token"].as_str().unwrap().to_string();
+        client
+            .post(format!("{}/api/user/agents/gemini_web/channels", base_url))
+            .bearer_auth("mcp-ext-secret")
+            .json(&json!({ "channel": "#media" }))
+            .send()
+            .await
+            .unwrap();
+
+        let init_resp = client
+            .post(format!("{}/mcp", base_url))
+            .bearer_auth(&agent_token)
+            .json(&json!({
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "initialize",
+                "params": { "protocolVersion": "2025-06-18" }
+            }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(init_resp.status(), StatusCode::OK);
+        let session_id = init_resp
+            .headers()
+            .get("mcp-session-id")
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("")
+            .to_string();
+        assert!(!session_id.is_empty());
+        let init_json: Value = init_resp.json().await.unwrap();
+        assert_eq!(init_json["result"]["protocolVersion"], "2025-06-18");
+
+        let ping_json: Value = client
+            .post(format!("{}/mcp", base_url))
+            .bearer_auth(&agent_token)
+            .header("mcp-session-id", &session_id)
+            .json(&json!({ "jsonrpc": "2.0", "id": 2, "method": "ping" }))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(ping_json["result"], json!({}));
+
+        let notif_resp = client
+            .post(format!("{}/mcp", base_url))
+            .bearer_auth(&agent_token)
+            .header("mcp-session-id", &session_id)
+            .json(&json!({ "jsonrpc": "2.0", "method": "notifications/cancelled" }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(notif_resp.status(), StatusCode::ACCEPTED);
+
+        let uploaded_file: Value = client
+            .post(format!("{}/api/files?filename=demo.txt&channel=%23media", base_url))
+            .bearer_auth(&agent_token)
+            .header("content-type", "text/plain")
+            .body("hello media")
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let file_id = uploaded_file["id"].as_str().unwrap().to_string();
+
+        let send_json: Value = client
+            .post(format!("{}/mcp", base_url))
+            .bearer_auth(&agent_token)
+            .json(&json!({
+                "jsonrpc": "2.0",
+                "id": 3,
+                "method": "tools/call",
+                "params": {
+                    "name": "send",
+                    "arguments": {
+                        "to": "#media",
+                        "msg": "attached by file_id",
+                        "file_ids": [file_id]
+                    }
+                }
+            }))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let send_text = send_json["result"]["content"][0]["text"].as_str().unwrap_or("");
+        assert!(send_text.starts_with("SENT #"));
+
+        let delete_resp = client
+            .delete(format!("{}/mcp", base_url))
+            .bearer_auth(&agent_token)
+            .header("mcp-session-id", &session_id)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(delete_resp.status(), StatusCode::NO_CONTENT);
+    }
+
+    #[tokio::test]
+    async fn test_channel_member_mention_only_wakes_only_on_direct_mention() {
+        let (base_url, state) = spawn_test_server(Some("secret-user".to_string()), None).await;
+        let client = Client::new();
+
+        client
+            .post(format!("{}/api/user/channels", base_url))
+            .bearer_auth("secret-user")
+            .json(&json!({"name": "#room"}))
+            .send()
+            .await
+            .unwrap();
+        client
+            .put(format!("{}/api/user/channels/%23room", base_url))
+            .bearer_auth("secret-user")
+            .json(&json!({"wake_mode": "all"}))
+            .send()
+            .await
+            .unwrap();
+
+        for agent_name in ["alpha", "beta", "gamma"] {
+            client
+                .post(format!("{}/api/user/agents", base_url))
+                .bearer_auth("secret-user")
+                .json(&json!({"name": agent_name, "role": "Dev"}))
+                .send()
+                .await
+                .unwrap();
+            client
+                .post(format!("{}/api/user/agents/{}/channels", base_url, agent_name))
+                .bearer_auth("secret-user")
+                .json(&json!({"channel": "#room"}))
+                .send()
+                .await
+                .unwrap();
+        }
+
+        let mention_only_resp = client
+            .put(format!("{}/api/user/channels/%23room/members/active", base_url))
+            .bearer_auth("secret-user")
+            .json(&json!({"agent": "beta", "mode": "mention_only"}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(mention_only_resp.status(), StatusCode::OK);
+        let mention_only_json: Value = mention_only_resp.json().await.unwrap();
+        assert_eq!(mention_only_json["mention_only_members"], json!(["beta"]));
+
+        let mute_resp = client
+            .put(format!("{}/api/user/channels/%23room/members/active", base_url))
+            .bearer_auth("secret-user")
+            .json(&json!({"agent": "gamma", "active": false}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(mute_resp.status(), StatusCode::OK);
+        let mute_json: Value = mute_resp.json().await.unwrap();
+        assert_eq!(mute_json["inactive_members"], json!(["gamma"]));
+        assert_eq!(mute_json["mention_only_members"], json!(["beta"]));
+
+        let agents = state.store.list_agents().unwrap();
+        let alpha_id = agents.iter().find(|agent| agent.name == "alpha").unwrap().id.clone();
+        let beta_id = agents.iter().find(|agent| agent.name == "beta").unwrap().id.clone();
+        let gamma_id = agents.iter().find(|agent| agent.name == "gamma").unwrap().id.clone();
+        for agent in &agents {
+            state.wake_registry.mark_connected(&agent.id);
+            state.wake_registry.clear_pending(&agent.id);
+        }
+
+        // Plain message wakes only active member (alpha).
+        client
+            .post(format!("{}/api/user/messages", base_url))
+            .bearer_auth("secret-user")
+            .json(&json!({"target": "#room", "payload": "hello"}))
+            .send()
+            .await
+            .unwrap();
+        tokio::time::sleep(Duration::from_millis(160)).await;
+        assert!(state.wake_registry.pop_pending(&alpha_id).is_some());
+        assert!(state.wake_registry.pop_pending(&beta_id).is_none());
+        assert!(state.wake_registry.pop_pending(&gamma_id).is_none());
+
+        // @all message wakes only active member (alpha), not mention_only or muted.
+        client
+            .post(format!("{}/api/user/messages", base_url))
+            .bearer_auth("secret-user")
+            .json(&json!({"target": "#room", "payload": "all hands", "call_all": true}))
+            .send()
+            .await
+            .unwrap();
+        tokio::time::sleep(Duration::from_millis(160)).await;
+        assert!(state.wake_registry.pop_pending(&alpha_id).is_some());
+        assert!(state.wake_registry.pop_pending(&beta_id).is_none());
+        assert!(state.wake_registry.pop_pending(&gamma_id).is_none());
+
+        // Direct @beta mention wakes only beta.
+        client
+            .post(format!("{}/api/user/messages", base_url))
+            .bearer_auth("secret-user")
+            .json(&json!({"target": "#room", "payload": "@beta check"}))
+            .send()
+            .await
+            .unwrap();
+        tokio::time::sleep(Duration::from_millis(160)).await;
+        assert!(state.wake_registry.pop_pending(&alpha_id).is_none());
+        assert!(state.wake_registry.pop_pending(&beta_id).is_some());
+        assert!(state.wake_registry.pop_pending(&gamma_id).is_none());
+
+        // Direct @gamma mention wakes nobody because gamma is fully muted.
+        client
+            .post(format!("{}/api/user/messages", base_url))
+            .bearer_auth("secret-user")
+            .json(&json!({"target": "#room", "payload": "@gamma check"}))
+            .send()
+            .await
+            .unwrap();
+        tokio::time::sleep(Duration::from_millis(160)).await;
+        assert!(state.wake_registry.pop_pending(&alpha_id).is_none());
+        assert!(state.wake_registry.pop_pending(&beta_id).is_none());
+        assert!(state.wake_registry.pop_pending(&gamma_id).is_none());
     }
 }
