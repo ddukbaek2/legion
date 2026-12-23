@@ -83,6 +83,16 @@ pub struct SegmentStore {
 }
 
 impl SegmentStore {
+    fn lock_streams(&self) -> std::sync::MutexGuard<'_, HashMap<String, StreamState>> {
+        match self.streams.lock() {
+            Ok(guard) => guard,
+            Err(poisoned) => {
+                eprintln!("[legion] WARNING: recovered poisoned mutex (segment.streams)");
+                poisoned.into_inner()
+            }
+        }
+    }
+
     /// Creates an in-memory segment store for unit tests.
     #[cfg(test)]
     pub fn open_memory() -> Self {
@@ -138,7 +148,7 @@ impl SegmentStore {
 
     /// Assigns the next global message ID and appends a message frame to the stream's active segment.
     pub fn append(&self, stream_key: &str, mut message: StoredMessage) -> StoreResult<StoredMessage> {
-        let mut streams_guard = self.streams.lock().unwrap();
+        let mut streams_guard = self.lock_streams();
         let assigned_id = self.next_message_id.fetch_add(1, Ordering::SeqCst);
         message.id = assigned_id;
 
@@ -206,7 +216,7 @@ impl SegmentStore {
 
     /// Returns the count of non-system conversation messages in the given stream.
     pub fn stream_conversation_count(&self, stream_key: &str) -> i64 {
-        let streams_guard = self.streams.lock().unwrap();
+        let streams_guard = self.lock_streams();
         streams_guard
             .get(stream_key)
             .map(|state| state.conv_count as i64)
@@ -215,7 +225,7 @@ impl SegmentStore {
 
     /// Returns the highest message ID stored in the given stream, or 0 if empty.
     pub fn stream_max_id(&self, stream_key: &str) -> i64 {
-        let streams_guard = self.streams.lock().unwrap();
+        let streams_guard = self.lock_streams();
         streams_guard
             .get(stream_key)
             .map(|state| state.max_id)
@@ -230,7 +240,7 @@ impl SegmentStore {
         limit: Option<usize>,
     ) -> StoreResult<Vec<StoredMessage>> {
         let snapshot = {
-            let streams_guard = self.streams.lock().unwrap();
+            let streams_guard = self.lock_streams();
             streams_guard.get(stream_key).cloned()
         };
         let Some(state) = snapshot else {
@@ -290,7 +300,7 @@ impl SegmentStore {
     /// Reads every message from a single stream in ascending ID order.
     pub fn read_stream_all(&self, stream_key: &str) -> StoreResult<Vec<StoredMessage>> {
         let snapshot = {
-            let streams_guard = self.streams.lock().unwrap();
+            let streams_guard = self.lock_streams();
             streams_guard.get(stream_key).cloned()
         };
         let Some(state) = snapshot else {
@@ -322,7 +332,7 @@ impl SegmentStore {
             return Ok(Vec::new());
         }
         let snapshot = {
-            let streams_guard = self.streams.lock().unwrap();
+            let streams_guard = self.lock_streams();
             streams_guard.get(stream_key).cloned()
         };
         let Some(state) = snapshot else {
@@ -399,7 +409,7 @@ impl SegmentStore {
     /// Deletes a stream's in-memory cache and on-disk segment directory.
     pub fn delete_stream(&self, stream_key: &str) -> StoreResult<()> {
         {
-            let mut streams_guard = self.streams.lock().unwrap();
+            let mut streams_guard = self.lock_streams();
             streams_guard.remove(stream_key);
         }
         if let Some(ref disk_config) = self.disk {
@@ -418,7 +428,7 @@ impl SegmentStore {
         }
         let mut older_streams_to_scan: Vec<(String, Vec<SegmentMeta>)> = Vec::new();
         {
-            let streams_guard = self.streams.lock().unwrap();
+            let streams_guard = self.lock_streams();
             for (stream_key, stream_state) in streams_guard.iter() {
                 if stream_state.max_id < message_id {
                     continue;
@@ -471,7 +481,7 @@ impl SegmentStore {
         let min_target_id = *remaining.iter().min().unwrap_or(&0);
         let mut older_streams_to_scan: Vec<(String, Vec<SegmentMeta>)> = Vec::new();
         {
-            let streams_guard = self.streams.lock().unwrap();
+            let streams_guard = self.lock_streams();
             for (stream_key, stream_state) in streams_guard.iter() {
                 if stream_state.max_id < min_target_id {
                     continue;
@@ -517,7 +527,7 @@ impl SegmentStore {
 
     /// Returns all known stream keys sorted ascending.
     pub fn stream_keys(&self) -> Vec<String> {
-        let streams_guard = self.streams.lock().unwrap();
+        let streams_guard = self.lock_streams();
         let mut keys: Vec<String> = streams_guard.keys().cloned().collect();
         keys.sort();
         keys

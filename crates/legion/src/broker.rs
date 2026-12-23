@@ -73,6 +73,16 @@ pub struct WakeRegistry {
 }
 
 impl WakeRegistry {
+    fn lock_inner(&self) -> std::sync::MutexGuard<'_, WakeRegistryInner> {
+        match self.inner.lock() {
+            Ok(guard) => guard,
+            Err(poisoned) => {
+                eprintln!("[legion] WARNING: recovered poisoned mutex (broker.wake_registry)");
+                poisoned.into_inner()
+            }
+        }
+    }
+
     pub fn new() -> Self {
         Self {
             inner: Mutex::new(WakeRegistryInner::default()),
@@ -80,14 +90,14 @@ impl WakeRegistry {
     }
 
     pub fn mark_connected(&self, agent_id: &str) {
-        let mut guard = self.inner.lock().unwrap();
+        let mut guard = self.lock_inner();
         let count = guard.active_counts.entry(agent_id.to_string()).or_insert(0);
         *count += 1;
         guard.last_poll.insert(agent_id.to_string(), Instant::now());
     }
 
     pub fn mark_disconnected(&self, agent_id: &str) {
-        let mut guard = self.inner.lock().unwrap();
+        let mut guard = self.lock_inner();
         if let Some(count) = guard.active_counts.get_mut(agent_id) {
             if *count > 1 {
                 *count -= 1;
@@ -100,7 +110,7 @@ impl WakeRegistry {
     }
 
     pub fn is_connected(&self, agent_id: &str) -> bool {
-        let guard = self.inner.lock().unwrap();
+        let guard = self.lock_inner();
         if guard.active_counts.get(agent_id).copied().unwrap_or(0) > 0 {
             return true;
         }
@@ -111,7 +121,7 @@ impl WakeRegistry {
     }
 
     pub fn enqueue_if_connected(&self, agent_id: &str, event: WakeEvent) -> bool {
-        let mut guard = self.inner.lock().unwrap();
+        let mut guard = self.lock_inner();
         let active = guard.active_counts.get(agent_id).copied().unwrap_or(0) > 0;
         let recent = guard
             .last_poll
@@ -129,7 +139,7 @@ impl WakeRegistry {
     }
 
     pub fn pop_pending(&self, agent_id: &str) -> Option<WakeEvent> {
-        let mut guard = self.inner.lock().unwrap();
+        let mut guard = self.lock_inner();
         let queue = guard.pending.get_mut(agent_id)?;
         let item = queue.pop_front();
         if queue.is_empty() {
@@ -139,7 +149,7 @@ impl WakeRegistry {
     }
 
     pub fn clear_pending(&self, agent_id: &str) {
-        let mut guard = self.inner.lock().unwrap();
+        let mut guard = self.lock_inner();
         guard.pending.remove(agent_id);
     }
 
@@ -149,7 +159,7 @@ impl WakeRegistry {
         if old_trimmed.is_empty() || new_trimmed.is_empty() || old_trimmed == new_trimmed {
             return;
         }
-        let mut guard = self.inner.lock().unwrap();
+        let mut guard = self.lock_inner();
         for queue in guard.pending.values_mut() {
             for event in queue.iter_mut() {
                 if event.agent == old_trimmed {
@@ -190,7 +200,7 @@ impl WakeRegistry {
         call_targets: &[String],
         call_all: bool,
     ) -> u64 {
-        let mut guard = self.inner.lock().unwrap();
+        let mut guard = self.lock_inner();
         let entry = guard.debounce_states.entry(key.to_string()).or_default();
         let next_token = entry.token.wrapping_add(1);
         let first_event = entry.token == 0;
@@ -236,7 +246,7 @@ impl WakeRegistry {
         key: &str,
         token: u64,
     ) -> Option<DebounceOutcome> {
-        let mut guard = self.inner.lock().unwrap();
+        let mut guard = self.lock_inner();
         let matches = guard
             .debounce_states
             .get(key)
@@ -264,7 +274,7 @@ impl WakeRegistry {
     }
 
     pub fn remove_agent(&self, agent_id: &str) {
-        let mut guard = self.inner.lock().unwrap();
+        let mut guard = self.lock_inner();
         guard.active_counts.remove(agent_id);
         guard.last_poll.remove(agent_id);
         guard.pending.remove(agent_id);
@@ -5287,7 +5297,10 @@ fn base64_encode(input: &[u8]) -> String {
 
 fn base64_decode(raw: &str) -> Result<(Vec<u8>, Option<String>), String> {
     let trimmed = raw.trim();
-    let (data_mime, encoded) = if trimmed.len() >= 5 && trimmed[..5].eq_ignore_ascii_case("data:") {
+    let has_data_uri_prefix = trimmed
+        .get(..5)
+        .map_or(false, |prefix| prefix.eq_ignore_ascii_case("data:"));
+    let (data_mime, encoded) = if has_data_uri_prefix {
         let Some(marker_pos) = trimmed.find(";base64,") else {
             return Err("invalid base64 data URI".to_string());
         };
@@ -10094,5 +10107,12 @@ mod tests {
         assert!(state.wake_registry.pop_pending(&alpha_id).is_none());
         assert!(state.wake_registry.pop_pending(&beta_id).is_none());
         assert!(state.wake_registry.pop_pending(&gamma_id).is_none());
+    }
+
+    #[test]
+    fn test_base64_decode_multibyte_utf8_no_panic() {
+        assert!(base64_decode("가나다라").is_err());
+        assert!(base64_decode("a가나다").is_err());
+        assert!(base64_decode("1234가").is_err());
     }
 }
