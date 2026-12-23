@@ -1,6 +1,7 @@
 [workspace]
 resolver = "2"
 members = ["crates/legion", "crates/vexillum", "crates/recension"]
+exclude = ["apps/tablet"]
 
 [workspace.package]
 version = "0.3.11"

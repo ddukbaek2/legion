@@ -1,0 +1,444 @@
+<!doctype html>
+<html lang="ko">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Tablet — Legion Desktop Client</title>
+    <style>
+      :root {
+        color-scheme: dark;
+        --background: #121113;
+        --surface: #1c1a1f;
+        --surface-hover: #25222a;
+        --border: #312c37;
+        --border-accent: rgba(212, 175, 55, 0.36);
+        --text-primary: #f4f1ea;
+        --text-secondary: #a89fb0;
+        --accent: #b91c2c;
+        --accent-hover: #9f1625;
+        --gold: #d4af37;
+        --danger: #fb7185;
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      html,
+      body {
+        margin: 0;
+        padding: 0;
+        min-height: 100%;
+        background: radial-gradient(circle at top center, rgba(185, 28, 44, 0.14), transparent 52%), var(--background);
+        color: var(--text-primary);
+        font-family: "Segoe UI", "Malgun Gothic", system-ui, -apple-system, sans-serif;
+        font-size: 14px;
+        line-height: 1.5;
+      }
+
+      body {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 28px 20px;
+      }
+
+      .launcher-shell {
+        width: 100%;
+        max-width: 560px;
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: 14px;
+        padding: 28px;
+        box-shadow: 0 22px 54px rgba(0, 0, 0, 0.55);
+      }
+
+      .launcher-header {
+        display: flex;
+        align-items: center;
+        gap: 14px;
+        margin-bottom: 24px;
+      }
+
+      .emblem-frame {
+        width: 48px;
+        height: 48px;
+        border-radius: 12px;
+        border: 1px solid var(--border-accent);
+        background: #19080e;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        flex-shrink: 0;
+      }
+
+      .emblem-frame svg {
+        width: 34px;
+        height: 34px;
+        display: block;
+      }
+
+      .launcher-title {
+        margin: 0;
+        font-size: 22px;
+        font-weight: 700;
+        letter-spacing: 0.2px;
+        color: var(--text-primary);
+      }
+
+      .launcher-subtitle {
+        margin: 2px 0 0;
+        font-size: 13px;
+        color: var(--text-secondary);
+      }
+
+      .section-heading {
+        margin: 0 0 10px;
+        font-size: 12px;
+        font-weight: 600;
+        letter-spacing: 0.4px;
+        color: var(--text-secondary);
+        text-transform: uppercase;
+      }
+
+      .server-list {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        margin-bottom: 22px;
+      }
+
+      .server-card {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        background: rgba(255, 255, 255, 0.025);
+        border: 1px solid var(--border);
+        border-radius: 10px;
+        padding: 12px 14px;
+        cursor: pointer;
+        transition: background-color 0.14s ease, border-color 0.14s ease;
+      }
+
+      .server-card:hover {
+        background: var(--surface-hover);
+        border-color: var(--border-accent);
+      }
+
+      .server-info {
+        min-width: 0;
+        flex: 1;
+      }
+
+      .server-name {
+        font-weight: 600;
+        color: var(--text-primary);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+
+      .server-url {
+        font-size: 12px;
+        color: var(--text-secondary);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+
+      .server-actions {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        flex-shrink: 0;
+      }
+
+      .empty-servers {
+        border: 1px dashed var(--border);
+        border-radius: 10px;
+        padding: 14px;
+        color: var(--text-secondary);
+        font-size: 13px;
+        text-align: center;
+        margin-bottom: 22px;
+      }
+
+      .hidden {
+        display: none;
+      }
+
+      .connect-form {
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+        border-top: 1px solid var(--border);
+        padding-top: 20px;
+      }
+
+      .field-group {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+      }
+
+      .field-group label {
+        font-size: 12px;
+        font-weight: 600;
+        color: var(--text-secondary);
+      }
+
+      .field-group input {
+        width: 100%;
+        height: 40px;
+        padding: 0 12px;
+        border-radius: 8px;
+        border: 1px solid var(--border);
+        background: #141217;
+        color: var(--text-primary);
+        font-size: 14px;
+        outline: none;
+        transition: border-color 0.14s ease;
+      }
+
+      .field-group input:focus {
+        border-color: var(--gold);
+      }
+
+      .error-banner {
+        border: 1px solid rgba(251, 113, 133, 0.45);
+        background: rgba(190, 18, 60, 0.16);
+        color: var(--danger);
+        border-radius: 8px;
+        padding: 9px 12px;
+        font-size: 13px;
+      }
+
+      .button-primary,
+      .button-secondary,
+      .button-danger {
+        height: 36px;
+        padding: 0 14px;
+        border-radius: 8px;
+        font-size: 13px;
+        font-weight: 600;
+        cursor: pointer;
+        border: 1px solid transparent;
+        transition: background-color 0.14s ease, border-color 0.14s ease;
+      }
+
+      .button-primary {
+        background: var(--accent);
+        color: #ffffff;
+      }
+
+      .button-primary:hover {
+        background: var(--accent-hover);
+      }
+
+      .button-primary.full-width {
+        height: 42px;
+        font-size: 14px;
+      }
+
+      .button-secondary {
+        background: rgba(255, 255, 255, 0.06);
+        border-color: var(--border);
+        color: var(--text-primary);
+      }
+
+      .button-secondary:hover {
+        background: rgba(255, 255, 255, 0.11);
+      }
+
+      .button-danger {
+        background: transparent;
+        border-color: rgba(251, 113, 133, 0.35);
+        color: var(--danger);
+      }
+
+      .button-danger:hover {
+        background: rgba(190, 18, 60, 0.18);
+      }
+
+      .launcher-footer {
+        margin-top: 20px;
+        font-size: 12px;
+        color: var(--text-secondary);
+        text-align: center;
+      }
+    </style>
+  </head>
+  <body>
+    <main class="launcher-shell">
+      <header class="launcher-header">
+        <div class="emblem-frame" aria-hidden="true">
+          <svg viewBox="0 0 512 512" xmlns="http://www.w3.org/2000/svg">
+            <rect x="0" y="0" width="512" height="512" rx="96" fill="#19080e" />
+            <path d="M72.7 363.2L77.7 362.0L88.4 355.2C97.1 349.4 104.1 339.5 108.3 330.1C118.1 308.1 111.3 286.2 112.9 263.4C114.4 241.9 120.5 221.4 129.2 201.7C159.0 134.8 238.7 105.1 306.9 116.3C324.6 119.2 342.0 125.9 357.9 134.1C363.2 136.8 368.1 140.7 373.3 143.1C392.1 125.5 413.9 112.0 439.3 105.9C438.1 105.1 435.7 101.2 434.3 99.8L421.9 90.8C399.5 76.2 375.3 65.0 349.5 57.7C251.0 30.0 127.9 73.4 88.9 173.9C78.5 200.6 71.0 229.4 73.0 258.3C74.2 275.3 79.4 292.4 79.7 309.3C79.9 320.1 80.1 331.2 78.3 341.8C77.1 349.2 73.2 356.1 72.7 363.2Z" fill="#d21d33" />
+            <path d="M121.9 282.1C130.2 281.1 138.6 279.2 146.7 277.1C149.8 256.5 152.0 238.0 162.4 219.1C187.9 173.2 242.9 148.1 294.2 156.5C313.1 159.6 328.8 167.7 345.8 175.6C353.0 167.2 361.7 159.6 367.6 150.4C362.1 147.7 356.8 143.4 351.2 140.5C333.9 131.5 315.3 126.5 296.2 123.3C231.3 112.7 161.3 151.1 134.6 211.1C126.5 229.2 122.7 248.5 121.3 268.1C121.0 272.6 122.3 277.9 121.9 282.1Z" fill="#dda337" />
+            <path d="M144.7 368.6C174.9 368.8 201.3 364.8 230.2 356.2C225.1 339.6 223.8 323.1 231.2 306.9C225.6 299.6 220.4 294.4 218.8 284.8C215.4 263.9 233.8 244.6 254.3 244.3C260.6 244.2 266.0 246.8 271.8 248.6C301.9 233.7 332.5 218.2 362.9 203.7C359.8 201.5 356.8 196.1 353.5 193.4C342.8 184.4 330.7 177.1 317.7 172.0C256.5 148.2 183.6 179.9 161.8 242.6C156.0 259.2 153.3 278.7 156.2 296.2C158.2 308.6 163.0 322.9 162.1 335.4C161.3 347.6 148.9 358.1 144.7 368.6Z" fill="#f2c357" />
+          </svg>
+        </div>
+        <div>
+          <h1 class="launcher-title">Tablet</h1>
+          <p class="launcher-subtitle">Legion 전용 데스크톱 클라이언트 — Chrome과 완전 독립 실행</p>
+        </div>
+      </header>
+
+      <h2 class="section-heading">저장된 서버</h2>
+      <div id="serverListContainer" class="server-list hidden"></div>
+      <div id="emptyServersNotice" class="empty-servers">저장된 서버가 없습니다. 아래에서 Legion 서버 주소를 입력해 접속하세요.</div>
+
+      <form id="connectServerForm" class="connect-form">
+        <div class="field-group">
+          <label for="serverNameInput">서버 이름 (선택)</label>
+          <input id="serverNameInput" type="text" placeholder="바닐라펀치 운영" autocomplete="off" />
+        </div>
+        <div class="field-group">
+          <label for="serverUrlInput">서버 주소</label>
+          <input id="serverUrlInput" type="url" placeholder="https://legion.vanillapunch.com" autocomplete="off" required />
+        </div>
+        <div id="errorBanner" class="error-banner hidden"></div>
+        <button type="submit" class="button-primary full-width">접속</button>
+      </form>
+
+      <p class="launcher-footer">트레이 아이콘 우클릭 → '서버 전환...'으로 언제든 이 화면으로 돌아올 수 있습니다.</p>
+    </main>
+
+    <script>
+      const serverListContainer = document.getElementById('serverListContainer');
+      const emptyServersNotice = document.getElementById('emptyServersNotice');
+      const connectServerForm = document.getElementById('connectServerForm');
+      const serverNameInput = document.getElementById('serverNameInput');
+      const serverUrlInput = document.getElementById('serverUrlInput');
+      const errorBanner = document.getElementById('errorBanner');
+
+      function showErrorMessage(messageText) {
+        if (!messageText) {
+          errorBanner.textContent = '';
+          errorBanner.classList.add('hidden');
+          return;
+        }
+        errorBanner.textContent = messageText;
+        errorBanner.classList.remove('hidden');
+      }
+
+      function invokeTauriCommand(commandName, payload) {
+        if (!window.__TAURI__ || !window.__TAURI__.core || typeof window.__TAURI__.core.invoke !== 'function') {
+          throw new Error('Tauri IPC bridge is unavailable.');
+        }
+        return window.__TAURI__.core.invoke(commandName, payload || {});
+      }
+
+      async function connectToServer(serverName, serverUrl) {
+        showErrorMessage('');
+        try {
+          await invokeTauriCommand('connect_server', {
+            name: serverName,
+            url: serverUrl
+          });
+        }
+        catch (connectError) {
+          const errorText = typeof connectError === 'string'
+            ? connectError
+            : (connectError && connectError.message ? connectError.message : '서버 접속에 실패했습니다.');
+          showErrorMessage(errorText);
+        }
+      }
+
+      function renderServerBookmarks(servers) {
+        serverListContainer.replaceChildren();
+        if (!Array.isArray(servers) || servers.length === 0) {
+          serverListContainer.classList.add('hidden');
+          emptyServersNotice.classList.remove('hidden');
+          return;
+        }
+        serverListContainer.classList.remove('hidden');
+        emptyServersNotice.classList.add('hidden');
+
+        for (let index = 0; index < servers.length; index += 1) {
+          const bookmark = servers[index];
+          const cardElement = document.createElement('div');
+          cardElement.className = 'server-card';
+          cardElement.addEventListener('click', () => {
+            connectToServer(bookmark.name || '', bookmark.url || '');
+          });
+
+          const infoColumn = document.createElement('div');
+          infoColumn.className = 'server-info';
+
+          const nameElement = document.createElement('div');
+          nameElement.className = 'server-name';
+          nameElement.textContent = bookmark.name || bookmark.url;
+
+          const urlElement = document.createElement('div');
+          urlElement.className = 'server-url';
+          urlElement.textContent = bookmark.url;
+
+          infoColumn.appendChild(nameElement);
+          infoColumn.appendChild(urlElement);
+
+          const actionsColumn = document.createElement('div');
+          actionsColumn.className = 'server-actions';
+
+          const openButton = document.createElement('button');
+          openButton.type = 'button';
+          openButton.className = 'button-secondary';
+          openButton.textContent = '접속';
+          openButton.addEventListener('click', (event) => {
+            event.stopPropagation();
+            connectToServer(bookmark.name || '', bookmark.url || '');
+          });
+
+          const deleteButton = document.createElement('button');
+          deleteButton.type = 'button';
+          deleteButton.className = 'button-danger';
+          deleteButton.textContent = '삭제';
+          deleteButton.addEventListener('click', async (event) => {
+            event.stopPropagation();
+            showErrorMessage('');
+            try {
+              const updatedConfig = await invokeTauriCommand('remove_server', {
+                url: bookmark.url
+              });
+              renderServerBookmarks(updatedConfig.servers || []);
+            }
+            catch (removeError) {
+              showErrorMessage(String(removeError));
+            }
+          });
+
+          actionsColumn.appendChild(openButton);
+          actionsColumn.appendChild(deleteButton);
+
+          cardElement.appendChild(infoColumn);
+          cardElement.appendChild(actionsColumn);
+          serverListContainer.appendChild(cardElement);
+        }
+      }
+
+      async function loadInitialConfig() {
+        try {
+          const appConfig = await invokeTauriCommand('get_app_config');
+          renderServerBookmarks(appConfig.servers || []);
+          if (appConfig.last_server_url && !serverUrlInput.value) {
+            serverUrlInput.value = appConfig.last_server_url;
+          }
+        }
+        catch (loadError) {
+          showErrorMessage(String(loadError));
+        }
+      }
+
+      connectServerForm.addEventListener('submit', async (event) => {
+        event.preventDefault();
+        const rawName = serverNameInput.value.trim();
+        const rawUrl = serverUrlInput.value.trim();
+        await connectToServer(rawName, rawUrl);
+      });
+
+      loadInitialConfig();
+    </script>
+  </body>
+</html>
