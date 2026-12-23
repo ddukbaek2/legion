@@ -6032,6 +6032,10 @@ catch (ignoredError) {
   }
 
   function closeMentionAutocomplete() {
+    const popupHidden = !mentionPopup || mentionPopup.classList.contains('hidden');
+    if (!activeMentionTrigger && activeMentionItems.length === 0 && popupHidden) {
+      return;
+    }
     activeMentionTrigger = null;
     activeMentionItems = [];
     activeMentionIndex = 0;
@@ -6571,11 +6575,25 @@ catch (ignoredError) {
     feedSubtitle.classList.remove('hidden');
   }
 
+  async function fetchWithTimeout(requestUrl, fetchOptions, timeoutMilliseconds) {
+    const abortController = new AbortController();
+    const timeoutTimer = setTimeout(() => {
+      abortController.abort();
+    }, timeoutMilliseconds);
+    const mergedOptions = Object.assign({}, fetchOptions || {}, { signal: abortController.signal });
+    try {
+      return await fetch(requestUrl, mergedOptions);
+    }
+    finally {
+      clearTimeout(timeoutTimer);
+    }
+  }
+
   async function loadChannelMessages(channelName) {
     if (!channelName) {
       return;
     }
-    const response = await fetch('/api/user/messages?limit=300&channel=' + encodeURIComponent(channelName), { headers: buildAuthOnlyHeaders() });
+    const response = await fetchWithTimeout('/api/user/messages?limit=300&channel=' + encodeURIComponent(channelName), { headers: buildAuthOnlyHeaders() }, 12000);
     if (response.ok) {
       cachedChannelMessages = await response.json();
       if (activeScope === 'channel' && activeChannel === channelName) {
@@ -6588,7 +6606,7 @@ catch (ignoredError) {
     if (!agentName) {
       return;
     }
-    const response = await fetch('/api/user/messages?limit=300&agent=' + encodeURIComponent(agentName), { headers: buildAuthOnlyHeaders() });
+    const response = await fetchWithTimeout('/api/user/messages?limit=300&agent=' + encodeURIComponent(agentName), { headers: buildAuthOnlyHeaders() }, 12000);
     if (response.ok) {
       cachedDmMessages = await response.json();
       if (activeScope === 'dm' && activeDmAgent === agentName) {
@@ -6598,7 +6616,7 @@ catch (ignoredError) {
   }
 
   async function loadInboxMessages() {
-    const response = await fetch('/api/user/messages?limit=300&inbox=1', { headers: buildAuthOnlyHeaders() });
+    const response = await fetchWithTimeout('/api/user/messages?limit=300&inbox=1', { headers: buildAuthOnlyHeaders() }, 12000);
     if (response.ok) {
       cachedInboxMessages = await response.json();
       if (activeScope === 'inbox') {
@@ -7632,7 +7650,7 @@ catch (ignoredError) {
     };
     currentEventSource.onmessage = () => {
       clearTimeout(refreshTimer);
-      refreshTimer = setTimeout(refreshAll, 140);
+      refreshTimer = setTimeout(refreshAll, 280);
     };
     currentEventSource.onerror = () => {
       eventStreamConnected = false;
@@ -11321,6 +11339,7 @@ catch (ignoredError) {
 
       isSendingMessage = true;
       composerSendBtn.disabled = true;
+      let shouldTriggerRefresh = false;
       try {
         const uploadedFileIds = [];
         for (const fileItem of pendingFiles) {
@@ -11342,7 +11361,11 @@ catch (ignoredError) {
           call_all: activeScope === 'channel' ? composerCallAll : false,
           no_reply: composerNoReply
         };
-        const sendResponse = await fetch('/api/user/messages', { method: 'POST', headers: buildHeaders(), body: JSON.stringify(messageBody) });
+        const sendResponse = await fetchWithTimeout(
+          '/api/user/messages',
+          { method: 'POST', headers: buildHeaders(), body: JSON.stringify(messageBody) },
+          15000
+        );
         const sendData = await sendResponse.json();
         if (!sendResponse.ok) {
           showStatusError(sendData.error || ('HTTP ' + sendResponse.status));
@@ -11359,15 +11382,25 @@ catch (ignoredError) {
         composerCallAll = false;
         composerNoReply = false;
         renderComposerCallOptions();
-        await refreshAll();
-        if (forceScrollToBottomOnNextRender) {
-          forceScrollToBottomOnNextRender = false;
-          scrollLogsToBottomSettled(currentLogViewKey);
-        }
+        shouldTriggerRefresh = true;
+      }
+      catch (sendError) {
+        const sendErrorMessage = (sendError && sendError.name === 'AbortError')
+          ? 'Request timed out'
+          : (sendError && sendError.message ? sendError.message : 'Message send failed');
+        showStatusError(sendErrorMessage);
       }
       finally {
         isSendingMessage = false;
         composerSendBtn.disabled = false;
+      }
+      if (shouldTriggerRefresh) {
+        refreshAll().then(() => {
+          if (forceScrollToBottomOnNextRender) {
+            forceScrollToBottomOnNextRender = false;
+            scrollLogsToBottomSettled(currentLogViewKey);
+          }
+        });
       }
     });
     logsElement.addEventListener('touchstart', cancelSettledBottomScroll, { passive: true });

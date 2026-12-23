@@ -4,7 +4,7 @@ members = ["crates/legion", "crates/vexillum", "crates/recension"]
 exclude = ["apps/tablet"]
 
 [workspace.package]
-version = "0.3.12"
+version = "0.3.13"
 edition = "2021"
 
 [profile.release]

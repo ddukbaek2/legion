@@ -548,7 +548,7 @@ impl Store {
     fn is_supported_gen7_schema_version(version: &str) -> bool {
         matches!(
             version.trim(),
-            "0.3.6" | "0.3.7" | "0.3.8" | "0.3.9" | "0.3.10" | "0.3.11" | CURRENT_SCHEMA_VERSION
+            "0.3.6" | "0.3.7" | "0.3.8" | "0.3.9" | "0.3.10" | "0.3.11" | "0.3.12" | CURRENT_SCHEMA_VERSION
         )
     }
 
@@ -4821,14 +4821,12 @@ impl Store {
         let clamped_limit = limit.clamp(0, 50_000) as usize;
         let connection = self.lock_connection();
         let workspace_id = self.resolve_workspace_id_locked(&connection, Some(raw_workspace_id))?;
-        let mut combined = self.collect_workspace_messages_locked(&connection, &workspace_id)?;
-        if after_id > 0 {
-            combined.retain(|message| message.id > after_id);
-        }
-        if combined.len() > clamped_limit {
-            let drain_count = combined.len() - clamped_limit;
-            combined.drain(0..drain_count);
-        }
+        let combined = self.collect_workspace_recent_messages_locked(
+            &connection,
+            &workspace_id,
+            clamped_limit,
+            after_id,
+        )?;
         self.hydrate_messages_locked(&connection, combined)
     }
 
@@ -4904,6 +4902,106 @@ impl Store {
     pub fn list_all_messages(&self, limit: usize) -> StoreResult<Vec<MessageRecord>> {
         let workspace_id = self.default_workspace_id()?;
         self.list_all_messages_in_workspace(&workspace_id, limit)
+    }
+
+    fn collect_workspace_recent_messages_locked(
+        &self,
+        connection: &Connection,
+        workspace_id: &str,
+        limit: usize,
+        after_id: i64,
+    ) -> StoreResult<Vec<StoredMessage>> {
+        if limit == 0 {
+            return Ok(Vec::new());
+        }
+        let default_ws_id = self.default_workspace_id_locked(connection).unwrap_or_default();
+        let is_default_ws = workspace_id == default_ws_id;
+        let (ws_agent_ids, ws_channel_ids) =
+            self.workspace_entity_sets_locked(connection, workspace_id)?;
+        let shared_tail_limit = limit.max(500);
+        let mut combined = Vec::new();
+        for stream_key in self.segments.stream_keys() {
+            if stream_key == STREAM_DM {
+                let mut stream_messages = if after_id > 0 {
+                    self.segments.read_stream_after(&stream_key, after_id, None)?
+                }
+                else {
+                    self.segments.read_stream_tail(&stream_key, shared_tail_limit)?
+                };
+                let filter_dm = |message: &StoredMessage| -> bool {
+                    let sender_in_ws = message
+                        .sender_id
+                        .as_deref()
+                        .map_or(false, |sid| ws_agent_ids.contains(sid));
+                    let target_in_ws = message
+                        .target_id
+                        .as_deref()
+                        .map_or(false, |tid| ws_agent_ids.contains(tid));
+                    let legacy_untagged =
+                        message.sender_id.is_none() && message.target_id.is_none() && is_default_ws;
+                    sender_in_ws || target_in_ws || legacy_untagged
+                };
+                let mut matched_dm: Vec<StoredMessage> = stream_messages
+                    .drain(..)
+                    .filter(|message| filter_dm(message))
+                    .collect();
+                if after_id <= 0
+                    && matched_dm.len() < limit
+                    && self.segments.stream_conversation_count(&stream_key) > 500
+                {
+                    let all_dm_messages = self.segments.read_stream_all(&stream_key)?;
+                    matched_dm = all_dm_messages
+                        .into_iter()
+                        .filter(|message| filter_dm(message))
+                        .collect();
+                }
+                combined.extend(matched_dm);
+            }
+            else if stream_key == STREAM_BROADCAST || stream_key == STREAM_MISC {
+                let mut stream_messages = if after_id > 0 {
+                    self.segments.read_stream_after(&stream_key, after_id, None)?
+                }
+                else {
+                    self.segments.read_stream_tail(&stream_key, shared_tail_limit)?
+                };
+                let filter_shared = |message: &StoredMessage| -> bool {
+                    message
+                        .sender_id
+                        .as_deref()
+                        .map_or(is_default_ws, |sid| ws_agent_ids.contains(sid))
+                };
+                let mut matched_shared: Vec<StoredMessage> = stream_messages
+                    .drain(..)
+                    .filter(|message| filter_shared(message))
+                    .collect();
+                if after_id <= 0
+                    && matched_shared.len() < limit
+                    && self.segments.stream_conversation_count(&stream_key) > 500
+                {
+                    let all_shared_messages = self.segments.read_stream_all(&stream_key)?;
+                    matched_shared = all_shared_messages
+                        .into_iter()
+                        .filter(|message| filter_shared(message))
+                        .collect();
+                }
+                combined.extend(matched_shared);
+            }
+            else if ws_channel_ids.contains(&stream_key) {
+                let channel_messages = if after_id > 0 {
+                    self.segments.read_stream_after(&stream_key, after_id, None)?
+                }
+                else {
+                    self.segments.read_stream_tail(&stream_key, limit)?
+                };
+                combined.extend(channel_messages);
+            }
+        }
+        combined.sort_by_key(|message| message.id);
+        if combined.len() > limit {
+            let drain_count = combined.len() - limit;
+            combined.drain(0..drain_count);
+        }
+        Ok(combined)
     }
 
     fn collect_workspace_messages_locked(

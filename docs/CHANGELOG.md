@@ -2,6 +2,19 @@
 
 이 문서는 `legion` 서버 · `vexillum` 클라이언트 · `recension` 마이그레이터의 주요 변경 이력을 버전별로 기록합니다. (버전은 워크스페이스 락스텝 기준으로 동일하게 관리됩니다.)
 
+## [0.3.13] - 2026-12-24
+
+> 메시지 전송 직후 전송 버튼이 `refreshAll()` 완료까지 비활성화 상태로 멈추던 버그 수정, 클라이언트 요청 타임아웃 및 SSE 디바운스 완화, `/api/user/overview`의 전체 스트림 디스크 풀스캔 제거(인메모리 tail 조회 최적화)를 반영했습니다. (DB 스키마 세대는 `Gen 7` 그대로 유지됩니다.)
+
+### 대시보드 UI · UX (`web.html`)
+- **전송 버튼 즉시 해제**: `POST /api/user/messages` 성공 직후 `refreshAll()` 완료를 기다리지 않고 전송 버튼(`composerSendBtn`) 잠금을 즉시 해제해 연속 입력 시 전송 버튼이 비활성화 상태로 멈추던 버그를 수정했습니다.
+- **요청 타임아웃 & 입력 반응성 개선**: 메시지 전송(`15초`) 및 채널/DM/수신함 조회(`12초`)에 `fetchWithTimeout`을 적용하고, 전송 실패 시 `catch`에서 오류를 표시하며, SSE `onmessage` 디바운스(`280ms`) 완화와 `closeMentionAutocomplete()` 조기 반환을 추가했습니다.
+
+### 서버 성능 (`legion`)
+- **`recent_logs_in_workspace` 인메모리 tail 조회 최적화**: `collect_workspace_recent_messages_locked()`를 추가해 최근 메시지 200건 조회 시 전체 스트림 디스크 스캔 대신 인메모리 `read_stream_tail`만 읽도록 최적화했습니다. (공유 스트림에서 결과가 `limit` 미만이고 메시지가 500건을 초과할 때만 전체 조회 폴백)
+
+---
+
 ## [0.3.12] - 2026-12-24
 
 > 멀티바이트 UTF-8 검색 패닉(HTTP 502) 및 `Mutex` 오염 연쇄 장애 해결, 대시보드 실시간 SSE(`/api/user/events`) 복원 및 `user_overview` 블로킹 분리, `refreshAll()` 동시 요청 제어 및 파일 디스크립터 한도 상향, 채널 내보내기(CSV 포함) 수정, 채팅 깜빡임·분할선 호버 밀림 제거, 상대 시간 표시, Chrome 확장 안정화 및 데스크톱 클라이언트(`Tablet`) 초판을 반영했습니다. (DB 스키마 세대는 `Gen 7` 그대로 유지됩니다.)
