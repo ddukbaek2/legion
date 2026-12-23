@@ -1602,7 +1602,8 @@ catch (ignoredError) {
             <div class="modal-field">
               <label data-i18n="label_time_format">시간 표시 형식</label>
               <div class="segment-group">
-                <button type="button" class="segment-btn active" data-time-format="24h" data-i18n="time_format_24h">24시간</button>
+                <button type="button" class="segment-btn active" data-time-format="relative" data-i18n="time_format_relative">상대 시간</button>
+                <button type="button" class="segment-btn" data-time-format="24h" data-i18n="time_format_24h">24시간</button>
                 <button type="button" class="segment-btn" data-time-format="24h_sec" data-i18n="time_format_24h_sec">초 포함</button>
                 <button type="button" class="segment-btn" data-time-format="12h" data-i18n="time_format_12h">12시간</button>
               </div>
@@ -2429,6 +2430,7 @@ catch (ignoredError) {
       searching_messages: '전체 메시지에서 검색하는 중...',
       err_channel_name_numeric_only: '채널 이름은 숫자로만 구성할 수 없습니다. (메시지 번호와 구분)',
       label_time_format: '시간 표시 형식',
+      time_format_relative: '상대 시간',
       time_format_24h: '24시간',
       time_format_24h_sec: '초 포함',
       time_format_12h: '12시간',
@@ -2773,6 +2775,7 @@ catch (ignoredError) {
       searching_messages: 'Searching full message history...',
       err_channel_name_numeric_only: 'Channel name cannot consist only of digits (reserved for message IDs).',
       label_time_format: 'Time Format',
+      time_format_relative: 'Relative',
       time_format_24h: '24-hour',
       time_format_24h_sec: 'With seconds',
       time_format_12h: '12-hour',
@@ -2943,6 +2946,7 @@ catch (ignoredError) {
   let currentEventSource = null;
   let refreshTimer = null;
   let pollInterval = null;
+  let relativeTimeInterval = null;
   let lastSuccessfulAt = null;
   let settingsOpen = false;
   let cropTargetKind = '';
@@ -3035,7 +3039,7 @@ catch (ignoredError) {
     compact_replies: true,
     show_system_messages: true,
     show_message_ids: true,
-    time_format: '24h',
+    time_format: 'relative',
     send_key: 'enter'
   });
 
@@ -3544,12 +3548,87 @@ catch (ignoredError) {
     return parsedDate.toLocaleString(localeCode, { hour12: false });
   }
 
-  function formatShortTime(isoText) {
+  function formatFullDateTimeTooltip(isoText) {
     const parsedDate = new Date(isoText);
-    if (Number.isNaN(parsedDate.getTime())) {
+    const parsedTimestamp = parsedDate.getTime();
+    if (Number.isNaN(parsedTimestamp)) {
       return '';
     }
-    const timeFormatMode = conversationDisplayPreferences.time_format || '24h';
+    const fullYear = parsedDate.getFullYear();
+    const monthNumber = parsedDate.getMonth() + 1;
+    const dayNumber = parsedDate.getDate();
+    const hoursNumber = parsedDate.getHours();
+    const minutesNumber = parsedDate.getMinutes();
+    const yearText = String(fullYear);
+    const monthText = String(monthNumber).padStart(2, '0');
+    const dayText = String(dayNumber).padStart(2, '0');
+    const hourText = String(hoursNumber).padStart(2, '0');
+    const minuteText = String(minutesNumber).padStart(2, '0');
+    let formattedText = yearText + '-' + monthText + '-' + dayText + ' ' + hourText + ':' + minuteText;
+    if (conversationDisplayPreferences.time_format === '24h_sec') {
+      const secondsNumber = parsedDate.getSeconds();
+      const secondText = String(secondsNumber).padStart(2, '0');
+      formattedText = formattedText + ':' + secondText;
+    }
+    return formattedText;
+  }
+
+  function formatRelativeTime(parsedDate) {
+    const nowTimestamp = Date.now();
+    const targetTimestamp = parsedDate.getTime();
+    const elapsedMilliseconds = Math.max(0, nowTimestamp - targetTimestamp);
+    const elapsedSeconds = Math.floor(elapsedMilliseconds / 1000);
+    if (elapsedSeconds < 60) {
+      return currentLanguage === 'ko' ? '방금 전' : 'just now';
+    }
+    const elapsedMinutes = Math.floor(elapsedSeconds / 60);
+    if (elapsedMinutes < 60) {
+      if (currentLanguage === 'ko') {
+        return String(elapsedMinutes) + '분 전';
+      }
+      return String(elapsedMinutes) + 'm ago';
+    }
+    const elapsedHours = Math.floor(elapsedMinutes / 60);
+    if (elapsedHours < 24) {
+      if (currentLanguage === 'ko') {
+        return String(elapsedHours) + '시간 전';
+      }
+      return String(elapsedHours) + 'h ago';
+    }
+    const elapsedDays = Math.floor(elapsedHours / 24);
+    if (elapsedDays === 1) {
+      return currentLanguage === 'ko' ? '하루 전' : '1d ago';
+    }
+    if (elapsedDays < 30) {
+      if (currentLanguage === 'ko') {
+        return String(elapsedDays) + '일 전';
+      }
+      return String(elapsedDays) + 'd ago';
+    }
+    if (elapsedDays < 365) {
+      const elapsedMonths = Math.floor(elapsedDays / 30);
+      if (currentLanguage === 'ko') {
+        return String(elapsedMonths) + '개월 전';
+      }
+      return String(elapsedMonths) + 'mo ago';
+    }
+    const elapsedYears = Math.floor(elapsedDays / 365);
+    if (currentLanguage === 'ko') {
+      return String(elapsedYears) + '년 전';
+    }
+    return String(elapsedYears) + 'y ago';
+  }
+
+  function formatShortTime(isoText) {
+    const parsedDate = new Date(isoText);
+    const parsedTimestamp = parsedDate.getTime();
+    if (Number.isNaN(parsedTimestamp)) {
+      return '';
+    }
+    const timeFormatMode = conversationDisplayPreferences.time_format || 'relative';
+    if (timeFormatMode === 'relative') {
+      return formatRelativeTime(parsedDate);
+    }
     if (timeFormatMode === '24h_sec') {
       return String(parsedDate.getHours()).padStart(2, '0') + ':' + String(parsedDate.getMinutes()).padStart(2, '0') + ':' + String(parsedDate.getSeconds()).padStart(2, '0');
     }
@@ -3565,6 +3644,24 @@ catch (ignoredError) {
       return String(hours12) + ':' + minutesStr + ' ' + meridiemEn;
     }
     return String(parsedDate.getHours()).padStart(2, '0') + ':' + String(parsedDate.getMinutes()).padStart(2, '0');
+  }
+
+  function refreshRelativeTimeLabels() {
+    const timeFormatMode = conversationDisplayPreferences.time_format || 'relative';
+    if (timeFormatMode !== 'relative') {
+      return;
+    }
+    const timeElements = document.querySelectorAll('.msg-time[data-created-at]');
+    for (const timeElement of timeElements) {
+      const createdAtValue = timeElement.getAttribute('data-created-at');
+      if (!createdAtValue) {
+        continue;
+      }
+      const nextText = formatShortTime(createdAtValue);
+      if (nextText && timeElement.textContent !== nextText) {
+        timeElement.textContent = nextText;
+      }
+    }
   }
 
   function formatBytes(byteCount) {
@@ -5078,7 +5175,7 @@ catch (ignoredError) {
       conversationDisplayPreferences.compact_replies !== false ? '1' : '0',
       conversationDisplayPreferences.show_system_messages !== false ? '1' : '0',
       conversationDisplayPreferences.show_message_ids !== false ? '1' : '0',
-      conversationDisplayPreferences.time_format || '24h',
+      conversationDisplayPreferences.time_format || 'relative',
       colorTintEnabled ? '1' : '0'
     ].join(':');
     const serverSearchSig = [
@@ -5203,7 +5300,9 @@ catch (ignoredError) {
         }
         const systemTimeSpan = document.createElement('span');
         systemTimeSpan.className = 'msg-time';
+        systemTimeSpan.setAttribute('data-created-at', messageRecord.created_at || '');
         systemTimeSpan.textContent = formatShortTime(messageRecord.created_at);
+        systemTimeSpan.title = formatFullDateTimeTooltip(messageRecord.created_at);
         systemRow.appendChild(systemTimeSpan);
         if (shouldShowMessageIds && messageRecord.id) {
           const systemIdSpan = document.createElement('span');
@@ -5280,7 +5379,9 @@ catch (ignoredError) {
 
         const timeSpan = document.createElement('span');
         timeSpan.className = 'msg-time';
+        timeSpan.setAttribute('data-created-at', messageRecord.created_at || '');
         timeSpan.textContent = formatShortTime(messageRecord.created_at);
+        timeSpan.title = formatFullDateTimeTooltip(messageRecord.created_at);
         headElement.appendChild(timeSpan);
         if (shouldShowMessageIds && messageRecord.id) {
           const messageIdSpan = document.createElement('span');
@@ -5609,6 +5710,7 @@ catch (ignoredError) {
     const metaElement = document.createElement('div');
     metaElement.className = 'file-meta';
     metaElement.textContent = fileRecord.uploader + ' ' + formatBytes(fileRecord.size_bytes) + ' ' + formatShortTime(fileRecord.created_at);
+    metaElement.title = formatFullDateTimeTooltip(fileRecord.created_at);
     cardElement.appendChild(metaElement);
 
     if (mediaKind === 'image') {
@@ -7464,6 +7566,10 @@ catch (ignoredError) {
       clearInterval(pollInterval);
       pollInterval = null;
     }
+    if (relativeTimeInterval) {
+      clearInterval(relativeTimeInterval);
+      relativeTimeInterval = null;
+    }
     revokeAllMediaCaches();
     let statusData = null;
     try {
@@ -7507,6 +7613,10 @@ catch (ignoredError) {
       clearInterval(pollInterval);
     }
     pollInterval = setInterval(refreshAll, 8000);
+    if (relativeTimeInterval) {
+      clearInterval(relativeTimeInterval);
+    }
+    relativeTimeInterval = setInterval(refreshRelativeTimeLabels, 30000);
     checkServerUpdateStatus(false);
   }
 
@@ -8674,7 +8784,9 @@ catch (ignoredError) {
       showMessageIdsInput.checked = conversationDisplayPreferences.show_message_ids !== false;
     }
     document.querySelectorAll('[data-time-format]').forEach((buttonElement) => {
-      buttonElement.classList.toggle('active', buttonElement.getAttribute('data-time-format') === (conversationDisplayPreferences.time_format || '24h'));
+      const buttonFormat = buttonElement.getAttribute('data-time-format');
+      const currentFormat = conversationDisplayPreferences.time_format || 'relative';
+      buttonElement.classList.toggle('active', buttonFormat === currentFormat);
     });
     document.querySelectorAll('[data-send-key-mode]').forEach((buttonElement) => {
       buttonElement.classList.toggle('active', buttonElement.getAttribute('data-send-key-mode') === (conversationDisplayPreferences.send_key || 'enter'));
@@ -9910,7 +10022,7 @@ catch (ignoredError) {
     }
     document.querySelectorAll('[data-time-format]').forEach((buttonElement) => {
       buttonElement.addEventListener('click', () => {
-        const selectedFormat = buttonElement.getAttribute('data-time-format') || '24h';
+        const selectedFormat = buttonElement.getAttribute('data-time-format') || 'relative';
         conversationDisplayPreferences.time_format = selectedFormat;
         localStorage.setItem('legion_conversation_display_v1', JSON.stringify(conversationDisplayPreferences));
         syncDisplayControlsState();
