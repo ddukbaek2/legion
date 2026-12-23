@@ -5,6 +5,8 @@ const STORAGE_KEYS = {
   autoFill: "legionAutoFill",
   autoSubmit: "legionAutoSubmit",
   autoUploadAssets: "legionAutoUploadAssets",
+  freshChatMode: "legionFreshChatMode",
+  freshChatTarget: "legionFreshChatTarget",
   boundTabId: "legionBoundTabId",
   boundTabTitle: "legionBoundTabTitle",
   boundTabOrigin: "legionBoundTabOrigin",
@@ -42,6 +44,12 @@ function getLocalizedStrings() {
       autoFillLabel: "깨우기 수신 시 AI 입력창 자동 채우기",
       autoSubmitLabel: "자동 채우기 후 전송 버튼 자동 클릭",
       autoUploadAssetsLabel: "AI 생성 에셋 자동 업로드 ([LEGION_ASSET])",
+      freshChatModeLabel: "자동 새 채팅 모드 (세션 오염 방지)",
+      freshChatModeOffOption: "사용 안 함",
+      freshChatModeAfterAssetOption: "에셋 생성 후 다음 깨우기 시 새 채팅",
+      freshChatModeAlwaysOption: "매 깨우기마다 새 채팅",
+      freshChatTargetLabel: "새 채팅 대상 노트북(폴더) 이름 또는 URL",
+      bindFreshChatTarget: "현재 URL",
       boundTabLabel: "대상 AI 탭",
       autoDetectTab: "자동 선택 (현재 열려 있는 AI 탭)",
       bindCurrentTab: "현재 AI 탭 연결",
@@ -75,6 +83,12 @@ function getLocalizedStrings() {
     autoFillLabel: "Auto-fill web AI composer on wake",
     autoSubmitLabel: "Auto-click send button after fill",
     autoUploadAssetsLabel: "Auto-upload AI generated assets ([LEGION_ASSET])",
+    freshChatModeLabel: "Auto Fresh Chat Mode (avoid tool pollution)",
+    freshChatModeOffOption: "Off",
+    freshChatModeAfterAssetOption: "After media upload on next wake",
+    freshChatModeAlwaysOption: "Always start fresh chat per wake",
+    freshChatTargetLabel: "Fresh Chat Notebook/Folder Name or URL",
+    bindFreshChatTarget: "Current URL",
     boundTabLabel: "Target AI Tab",
     autoDetectTab: "Auto-detect active supported AI tab",
     bindCurrentTab: "Bind Current AI Tab",
@@ -221,6 +235,8 @@ async function refreshPopupFromStorage(labels) {
     [STORAGE_KEYS.autoFill]: true,
     [STORAGE_KEYS.autoSubmit]: false,
     [STORAGE_KEYS.autoUploadAssets]: true,
+    [STORAGE_KEYS.freshChatMode]: "off",
+    [STORAGE_KEYS.freshChatTarget]: "",
     [STORAGE_KEYS.boundTabId]: null,
     [STORAGE_KEYS.boundTabTitle]: "",
     [STORAGE_KEYS.boundTabOrigin]: "",
@@ -236,6 +252,8 @@ async function refreshPopupFromStorage(labels) {
   const autoFillCheckbox = document.getElementById("autoFillCheckbox");
   const autoSubmitCheckbox = document.getElementById("autoSubmitCheckbox");
   const autoUploadAssetsCheckbox = document.getElementById("autoUploadAssetsCheckbox");
+  const freshChatModeSelect = document.getElementById("freshChatModeSelect");
+  const freshChatTargetInput = document.getElementById("freshChatTargetInput");
   const boundTabValue = document.getElementById("boundTabValue");
   const statusBadge = document.getElementById("statusBadge");
   const identityCard = document.getElementById("identityCard");
@@ -258,6 +276,12 @@ async function refreshPopupFromStorage(labels) {
   }
   if (autoUploadAssetsCheckbox) {
     autoUploadAssetsCheckbox.checked = storageState[STORAGE_KEYS.autoUploadAssets] !== false;
+  }
+  if (freshChatModeSelect) {
+    freshChatModeSelect.value = storageState[STORAGE_KEYS.freshChatMode] || "off";
+  }
+  if (freshChatTargetInput) {
+    freshChatTargetInput.value = storageState[STORAGE_KEYS.freshChatTarget] || "";
   }
 
   if (boundTabValue) {
@@ -320,6 +344,12 @@ function applyLocalizedLabels(labels) {
     autoFillLabel: labels.autoFillLabel,
     autoSubmitLabel: labels.autoSubmitLabel,
     autoUploadAssetsLabel: labels.autoUploadAssetsLabel,
+    freshChatModeLabel: labels.freshChatModeLabel,
+    freshChatModeOffOption: labels.freshChatModeOffOption,
+    freshChatModeAfterAssetOption: labels.freshChatModeAfterAssetOption,
+    freshChatModeAlwaysOption: labels.freshChatModeAlwaysOption,
+    freshChatTargetLabel: labels.freshChatTargetLabel,
+    bindFreshChatTargetButton: labels.bindFreshChatTarget,
     boundTabLabel: labels.boundTabLabel,
     bindCurrentTabButton: labels.bindCurrentTab,
     clearBoundTabButton: labels.clearBoundTab,
@@ -406,6 +436,38 @@ document.addEventListener("DOMContentLoaded", async function handlePopupReady() 
     });
   }
 
+  const bindFreshChatTargetButton = document.getElementById("bindFreshChatTargetButton");
+  if (bindFreshChatTargetButton) {
+    bindFreshChatTargetButton.addEventListener("click", async function handleBindFreshChatTarget() {
+      const activeTabs = await chrome.tabs.query({
+        active: true,
+        currentWindow: true
+      });
+      if (activeTabs.length === 0 || !activeTabs[0].url) {
+        setErrorMessage(labels.unsupportedTabError);
+        return;
+      }
+      const activeTab = activeTabs[0];
+      let parsedTabUrl = null;
+      try {
+        parsedTabUrl = new URL(activeTab.url);
+      }
+      catch (urlError) {
+        setErrorMessage(labels.unsupportedTabError);
+        return;
+      }
+      if (!SUPPORTED_AI_HOSTS.includes(parsedTabUrl.hostname)) {
+        setErrorMessage(labels.unsupportedTabError);
+        return;
+      }
+      const freshChatTargetInput = document.getElementById("freshChatTargetInput");
+      if (freshChatTargetInput) {
+        freshChatTargetInput.value = activeTab.url;
+      }
+      setErrorMessage("");
+    });
+  }
+
   const saveSettingsButton = document.getElementById("saveSettingsButton");
   if (saveSettingsButton) {
     saveSettingsButton.addEventListener("click", async function handleSaveSettings() {
@@ -415,6 +477,8 @@ document.addEventListener("DOMContentLoaded", async function handlePopupReady() 
       const autoFillCheckbox = document.getElementById("autoFillCheckbox");
       const autoSubmitCheckbox = document.getElementById("autoSubmitCheckbox");
       const autoUploadAssetsCheckbox = document.getElementById("autoUploadAssetsCheckbox");
+      const freshChatModeSelect = document.getElementById("freshChatModeSelect");
+      const freshChatTargetInput = document.getElementById("freshChatTargetInput");
 
       const parsedOrigin = parseServerOriginPattern(serverHostInput ? serverHostInput.value : "");
       if (!parsedOrigin) {
@@ -437,6 +501,8 @@ document.addEventListener("DOMContentLoaded", async function handlePopupReady() 
       const isAutoFill = autoFillCheckbox ? Boolean(autoFillCheckbox.checked) : true;
       const isAutoSubmit = autoSubmitCheckbox ? Boolean(autoSubmitCheckbox.checked) : false;
       const isAutoUploadAssets = autoUploadAssetsCheckbox ? Boolean(autoUploadAssetsCheckbox.checked) : true;
+      const freshChatMode = freshChatModeSelect ? freshChatModeSelect.value : "off";
+      const freshChatTarget = freshChatTargetInput ? freshChatTargetInput.value.trim() : "";
 
       await chrome.storage.local.set({
         [STORAGE_KEYS.serverHost]: parsedOrigin.normalizedHost,
@@ -445,6 +511,8 @@ document.addEventListener("DOMContentLoaded", async function handlePopupReady() 
         [STORAGE_KEYS.autoFill]: isAutoFill,
         [STORAGE_KEYS.autoSubmit]: isAutoSubmit,
         [STORAGE_KEYS.autoUploadAssets]: isAutoUploadAssets,
+        [STORAGE_KEYS.freshChatMode]: freshChatMode,
+        [STORAGE_KEYS.freshChatTarget]: freshChatTarget,
         [STORAGE_KEYS.lastError]: ""
       });
 

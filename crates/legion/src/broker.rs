@@ -5178,6 +5178,12 @@ pub fn mcp_tools_schema() -> Value {
                         }
                     },
                     "required": ["to", "msg"]
+                },
+                "annotations": {
+                    "readOnlyHint": false,
+                    "destructiveHint": false,
+                    "idempotentHint": false,
+                    "openWorldHint": false
                 }
             },
             {
@@ -5195,12 +5201,24 @@ pub fn mcp_tools_schema() -> Value {
                         "limit": { "type": "integer", "description": "Max rows" },
                         "before": { "type": "integer", "description": "Before msg id" }
                     }
+                },
+                "annotations": {
+                    "readOnlyHint": true,
+                    "destructiveHint": false,
+                    "idempotentHint": false,
+                    "openWorldHint": false
                 }
             },
             {
                 "name": "channel",
                 "description": "Show my role, channels & shared peers.",
-                "inputSchema": { "type": "object", "properties": {} }
+                "inputSchema": { "type": "object", "properties": {} },
+                "annotations": {
+                    "readOnlyHint": true,
+                    "destructiveHint": false,
+                    "idempotentHint": true,
+                    "openWorldHint": false
+                }
             },
             {
                 "name": "file",
@@ -5211,6 +5229,12 @@ pub fn mcp_tools_schema() -> Value {
                         "id": { "type": "string", "description": "File id" }
                     },
                     "required": ["id"]
+                },
+                "annotations": {
+                    "readOnlyHint": true,
+                    "destructiveHint": false,
+                    "idempotentHint": true,
+                    "openWorldHint": false
                 }
             }
         ]
@@ -9855,6 +9879,29 @@ mod tests {
         assert!(!session_id.is_empty());
         let init_json: Value = init_resp.json().await.unwrap();
         assert_eq!(init_json["result"]["protocolVersion"], "2025-06-18");
+
+        let tools_json: Value = client
+            .post(format!("{}/mcp", base_url))
+            .bearer_auth(&agent_token)
+            .header("mcp-session-id", &session_id)
+            .json(&json!({ "jsonrpc": "2.0", "id": 10, "method": "tools/list" }))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let tools_list = tools_json["result"]["tools"].as_array().unwrap();
+        for tool_item in tools_list {
+            let tool_name = tool_item["name"].as_str().unwrap_or("");
+            let is_read_only = tool_item["annotations"]["readOnlyHint"].as_bool();
+            if tool_name == "send" {
+                assert_eq!(is_read_only, Some(false));
+            }
+            else {
+                assert_eq!(is_read_only, Some(true));
+            }
+        }
 
         let ping_json: Value = client
             .post(format!("{}/mcp", base_url))

@@ -28,7 +28,8 @@ pub fn mcp_tools_schema() -> Value {
                         "options": { "type": "object", "description": "Extra opts" }
                     },
                     "required": ["to", "msg"]
-                }
+                },
+                "annotations": { "readOnlyHint": false }
             },
             {
                 "name": "read",
@@ -45,12 +46,14 @@ pub fn mcp_tools_schema() -> Value {
                         "limit": { "type": "integer", "description": "Max rows" },
                         "before": { "type": "integer", "description": "Before msg id" }
                     }
-                }
+                },
+                "annotations": { "readOnlyHint": true }
             },
             {
                 "name": "channel",
                 "description": "My role, channels & peers.",
-                "inputSchema": { "type": "object", "properties": {} }
+                "inputSchema": { "type": "object", "properties": {} },
+                "annotations": { "readOnlyHint": true }
             },
             {
                 "name": "file",
@@ -62,7 +65,8 @@ pub fn mcp_tools_schema() -> Value {
                         "save_to": { "type": "string", "description": "Save path" }
                     },
                     "required": ["id"]
-                }
+                },
+                "annotations": { "readOnlyHint": true }
             }
         ]
     })
@@ -651,7 +655,11 @@ mod tests {
         assert!(send_props.contains_key("call_all"));
         assert!(send_props.contains_key("no_reply"));
         assert!(send_props.contains_key("options"));
-        assert!(schema.to_string().len() < 1600);
+        assert_eq!(tools[0]["annotations"]["readOnlyHint"], false);
+        assert_eq!(tools[1]["annotations"]["readOnlyHint"], true);
+        assert_eq!(tools[2]["annotations"]["readOnlyHint"], true);
+        assert_eq!(tools[3]["annotations"]["readOnlyHint"], true);
+        assert!(schema.to_string().len() < 1800);
     }
 
     #[test]

@@ -2927,6 +2927,18 @@ catch (ignoredError) {
   let editingAgentSelectedColor = '';
   let editingChannelSelectedColor = '';
   let renderedSignature = '';
+  let lastRenderedStaticSignature = '';
+  let lastRenderedMessageIds = [];
+  let lastRenderedPrefixFileCount = 0;
+  let lastRenderedTailState = {
+    groupElement: null,
+    sender: '',
+    target: '',
+    timestampMs: 0,
+    messageId: 0,
+    replyToId: 0
+  };
+  let renderedFilesArchiveSignature = '';
   let currentLogViewKey = 'all||';
   let currentEventSource = null;
   let refreshTimer = null;
@@ -5075,7 +5087,19 @@ catch (ignoredError) {
       serverMessageSearchState.queryText,
       serverMessageSearchState.records.length
     ].join(':');
-    const nextSignature = viewKey + '|' + filterText + '|' + serverSearchSig + '|' + channelColorSig + '|' + agentColorSig + '|' + currentUserAvatarUpdatedAt + '|' + visibleLogs.length + '|' + firstMessageId + '|' + lastMessageId + '|' + currentLanguage + '|' + displayPrefSig;
+    const filesSignatureParts = [];
+    let totalAttachedFileCount = 0;
+    for (const record of visibleLogs) {
+      if (Array.isArray(record.files) && record.files.length > 0) {
+        totalAttachedFileCount += record.files.length;
+        const lastFileEntry = record.files[record.files.length - 1];
+        const lastFileId = lastFileEntry && lastFileEntry.id ? lastFileEntry.id : '';
+        filesSignatureParts.push(String(record.id) + ':' + String(record.files.length) + ':' + lastFileId);
+      }
+    }
+    const filesChangeSig = String(totalAttachedFileCount) + ':' + filesSignatureParts.join(',');
+    const staticSignature = viewKey + '|' + filterText + '|' + serverSearchSig + '|' + channelColorSig + '|' + agentColorSig + '|' + currentUserAvatarUpdatedAt + '|' + currentLanguage + '|' + displayPrefSig + '|' + (viewingArchivedJumpWindow ? '1' : '0');
+    const nextSignature = staticSignature + '|' + visibleLogs.length + '|' + firstMessageId + '|' + lastMessageId + '|' + filesChangeSig;
     if (nextSignature === renderedSignature) {
       return;
     }
@@ -5083,6 +5107,30 @@ catch (ignoredError) {
     const previousSeenBottomId = lastSeenBottomMessageIdByView.get(viewKey) || 0;
     const wasNearBottom = (logsElement.scrollHeight - logsElement.scrollTop - logsElement.clientHeight) < 100;
     const scopeChanged = viewKey !== currentLogViewKey;
+    const canCheckPrefix = renderedSignature !== ''
+      && !scopeChanged
+      && visibleLogs.length > lastRenderedMessageIds.length
+      && lastRenderedMessageIds.length > 0
+      && staticSignature === lastRenderedStaticSignature
+      && logsElement.children.length > 0;
+    let canIncrementalAppend = canCheckPrefix;
+    let prefixAttachedFileCount = 0;
+    if (canIncrementalAppend) {
+      for (let index = 0; index < lastRenderedMessageIds.length; index += 1) {
+        const currentRecord = visibleLogs[index];
+        if (!currentRecord || Number(currentRecord.id) !== lastRenderedMessageIds[index]) {
+          canIncrementalAppend = false;
+          break;
+        }
+        if (Array.isArray(currentRecord.files)) {
+          prefixAttachedFileCount += currentRecord.files.length;
+        }
+      }
+      if (prefixAttachedFileCount !== lastRenderedPrefixFileCount) {
+        canIncrementalAppend = false;
+      }
+    }
+
     currentLogViewKey = viewKey;
     renderedSignature = nextSignature;
 
@@ -5093,10 +5141,20 @@ catch (ignoredError) {
       const emptyLabelKey = isServerSearchLoading ? 'searching_messages' : 'empty_messages';
       logsElement.innerHTML = '<div class="empty-logs-state">' + escapeHtml(t(emptyLabelKey)) + '</div>';
       newMsgPill.classList.add('hidden');
+      lastRenderedStaticSignature = '';
+      lastRenderedMessageIds = [];
+      lastRenderedPrefixFileCount = 0;
+      lastRenderedTailState = {
+        groupElement: null,
+        sender: '',
+        target: '',
+        timestampMs: 0,
+        messageId: 0,
+        replyToId: 0
+      };
       return;
     }
 
-    logsElement.replaceChildren();
     const replyIconMarkup = svgIconMarkup('ico-reply', true);
     const infoIconMarkup = svgIconMarkup('ico-menu', true);
     const lightEffective = isLightModeEffective();
@@ -5106,8 +5164,22 @@ catch (ignoredError) {
     let lastTimestamp = 0;
     let previousRenderedMessageId = 0;
     let previousRenderedReplyToId = 0;
+    let recordsToRender = visibleLogs;
 
-    for (const messageRecord of visibleLogs) {
+    if (canIncrementalAppend) {
+      lastGroup = lastRenderedTailState.groupElement;
+      lastSender = lastRenderedTailState.sender;
+      lastTarget = lastRenderedTailState.target;
+      lastTimestamp = lastRenderedTailState.timestampMs;
+      previousRenderedMessageId = lastRenderedTailState.messageId;
+      previousRenderedReplyToId = lastRenderedTailState.replyToId;
+      recordsToRender = visibleLogs.slice(lastRenderedMessageIds.length);
+    }
+    else {
+      logsElement.replaceChildren();
+    }
+
+    for (const messageRecord of recordsToRender) {
       if (messageRecord.sender === 'system') {
         lastGroup = null;
         lastSender = '';
@@ -5353,6 +5425,20 @@ catch (ignoredError) {
       }
       lastGroup.appendChild(itemElement);
     }
+
+    lastRenderedStaticSignature = staticSignature;
+    lastRenderedMessageIds = visibleLogs.map((record) => {
+      return Number(record.id);
+    });
+    lastRenderedPrefixFileCount = totalAttachedFileCount;
+    lastRenderedTailState = {
+      groupElement: lastGroup,
+      sender: lastSender,
+      target: lastTarget,
+      timestampMs: lastTimestamp,
+      messageId: previousRenderedMessageId,
+      replyToId: previousRenderedReplyToId
+    };
 
     if (scopeChanged || forceScrollToBottomOnNextRender) {
       const shouldSettleScroll = forceScrollToBottomOnNextRender;
@@ -5722,6 +5808,18 @@ catch (ignoredError) {
   function renderFilesArchive() {
     updateFilesTabLabel();
     const visibleFiles = filterVisibleFiles();
+    const filesArchiveSignature = (activeWorkspaceId || 'default')
+      + '|' + activeScope
+      + '|' + (activeChannel || '')
+      + '|' + (activeDmAgent || '')
+      + '|' + currentLanguage
+      + '|' + visibleFiles.map((fileRecord) => {
+        return fileRecord.id + ':' + fileRecord.name + ':' + String(fileRecord.size_bytes);
+      }).join(',');
+    if (filesArchiveSignature === renderedFilesArchiveSignature) {
+      return;
+    }
+    renderedFilesArchiveSignature = filesArchiveSignature;
     filesGrid.replaceChildren();
     if (!visibleFiles.length) {
       filesGrid.innerHTML = '<div class="hint">' + escapeHtml(t('empty_files')) + '</div>';
@@ -6371,7 +6469,6 @@ catch (ignoredError) {
     if (response.ok) {
       cachedChannelMessages = await response.json();
       if (activeScope === 'channel' && activeChannel === channelName) {
-        renderedSignature = '';
         renderLogs();
       }
     }
@@ -6385,7 +6482,6 @@ catch (ignoredError) {
     if (response.ok) {
       cachedDmMessages = await response.json();
       if (activeScope === 'dm' && activeDmAgent === agentName) {
-        renderedSignature = '';
         renderLogs();
       }
     }
@@ -6396,7 +6492,6 @@ catch (ignoredError) {
     if (response.ok) {
       cachedInboxMessages = await response.json();
       if (activeScope === 'inbox') {
-        renderedSignature = '';
         renderLogs();
       }
     }

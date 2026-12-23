@@ -68,6 +68,25 @@
           <span id="autoUploadAssetsLabel"></span>
         </label>
 
+        <label class="field-label" for="freshChatModeSelect" id="freshChatModeLabel"></label>
+        <select id="freshChatModeSelect" class="text-input">
+          <option value="off" id="freshChatModeOffOption"></option>
+          <option value="after_asset" id="freshChatModeAfterAssetOption"></option>
+          <option value="always" id="freshChatModeAlwaysOption"></option>
+        </select>
+
+        <label class="field-label" for="freshChatTargetInput" id="freshChatTargetLabel"></label>
+        <div class="token-row">
+          <input
+            id="freshChatTargetInput"
+            class="text-input"
+            type="text"
+            placeholder="바닐라펀치 리전 / Notebook URL"
+            autocomplete="off"
+          />
+          <button id="bindFreshChatTargetButton" class="secondary-button compact-button" type="button"></button>
+        </div>
+
         <div class="tab-binding-box">
           <div class="tab-binding-header">
             <span id="boundTabLabel" class="muted-label"></span>
