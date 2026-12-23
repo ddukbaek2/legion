@@ -1,10 +1,13 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+use reqwest::Client;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use std::fs;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
+use std::time::Duration;
 use tauri::image::Image;
 use tauri::menu::{CheckMenuItemBuilder, MenuBuilder, MenuItemBuilder, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
@@ -18,6 +21,7 @@ const DEFAULT_WINDOW_WIDTH: f64 = 1380.0;
 const DEFAULT_WINDOW_HEIGHT: f64 = 880.0;
 const MAIN_WINDOW_LABEL: &str = "main";
 const TRAY_ICON_BYTES: &[u8] = include_bytes!("../icons/icon.png");
+const DESKTOP_SHELL_INIT_SCRIPT: &str = include_str!("titlebar.js");
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct ServerBookmark {
@@ -72,6 +76,7 @@ struct SharedState {
     config_path: PathBuf,
     config: Mutex<TabletConfig>,
     active_origin: Mutex<Option<String>>,
+    pending_bootstrap_password: Mutex<Option<(String, String)>>,
     is_quitting: AtomicBool,
 }
 
@@ -114,6 +119,13 @@ fn is_internal_launcher_url(parsed_url: &Url) -> bool {
         return true;
     }
     false
+}
+
+fn is_window_on_launcher(window: &WebviewWindow) -> bool {
+    match window.url() {
+        Ok(current_url) => is_internal_launcher_url(&current_url),
+        Err(_) => false,
+    }
 }
 
 fn launcher_url() -> Url {
@@ -225,27 +237,84 @@ fn should_allow_in_app_navigation(
 }
 
 #[tauri::command]
-fn get_app_config(state: tauri::State<'_, SharedState>) -> TabletConfig {
-    state.config.lock().unwrap().clone()
+fn get_app_config(
+    window: WebviewWindow,
+    state: tauri::State<'_, SharedState>,
+) -> Result<TabletConfig, String> {
+    if !is_window_on_launcher(&window) {
+        return Err("FORBIDDEN".to_string());
+    }
+    Ok(state.config.lock().unwrap().clone())
 }
 
 #[tauri::command]
-fn connect_server(
+async fn connect_server(
     app_handle: AppHandle,
+    window: WebviewWindow,
     state: tauri::State<'_, SharedState>,
-    name: String,
     url: String,
+    password: Option<String>,
 ) -> Result<TabletConfig, String> {
+    if !is_window_on_launcher(&window) {
+        return Err("FORBIDDEN".to_string());
+    }
+
     let normalized_url = normalize_server_url(&url)?;
     let parsed_url = Url::parse(&normalized_url)
         .map_err(|parse_error| format!("URL 파싱 오류: {}", parse_error))?;
-    let trimmed_name = name.trim().to_string();
-    let display_name = if trimmed_name.is_empty() {
-        parsed_url.host_str().unwrap_or("Legion").to_string()
+    let origin_key = extract_origin_key(&parsed_url);
+
+    let http_client = Client::builder()
+        .timeout(Duration::from_secs(8))
+        .build()
+        .map_err(|client_error| format!("HTTP 클라이언트 초기화 실패: {}", client_error))?;
+
+    let status_endpoint = format!("{}/api/auth/status", normalized_url);
+    let status_response = http_client
+        .get(&status_endpoint)
+        .send()
+        .await
+        .map_err(|request_error| format!("서버에 연결할 수 없습니다: {}", request_error))?;
+    if !status_response.status().is_success() {
+        return Err(format!(
+            "서버 응답 오류 (HTTP {})",
+            status_response.status().as_u16()
+        ));
     }
-    else {
-        trimmed_name
-    };
+    let status_json: Value = status_response
+        .json()
+        .await
+        .map_err(|json_error| format!("서버 상태 응답 해석 실패: {}", json_error))?;
+    let fetched_name = status_json
+        .get("legion_name")
+        .and_then(|value| value.as_str())
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| parsed_url.host_str().unwrap_or("Legion").to_string());
+
+    let trimmed_password = password
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_string);
+
+    if let Some(ref candidate_password) = trimmed_password {
+        let overview_endpoint = format!("{}/api/user/overview", normalized_url);
+        let auth_response = http_client
+            .get(&overview_endpoint)
+            .bearer_auth(candidate_password)
+            .send()
+            .await
+            .map_err(|request_error| format!("로그인 확인 요청 실패: {}", request_error))?;
+        let auth_status = auth_response.status();
+        if auth_status == reqwest::StatusCode::UNAUTHORIZED || auth_status == reqwest::StatusCode::FORBIDDEN {
+            return Err("비밀번호가 올바르지 않습니다.".to_string());
+        }
+        if !auth_status.is_success() {
+            return Err(format!("로그인 확인 실패 (HTTP {})", auth_status.as_u16()));
+        }
+    }
 
     let updated_config = {
         let mut config_guard = state.config.lock().unwrap();
@@ -254,13 +323,11 @@ fn connect_server(
             .iter_mut()
             .find(|item| item.url == normalized_url)
         {
-            if !display_name.is_empty() {
-                existing.name = display_name.clone();
-            }
+            existing.name = fetched_name.clone();
         }
         else {
             config_guard.servers.push(ServerBookmark {
-                name: display_name.clone(),
+                name: fetched_name.clone(),
                 url: normalized_url.clone(),
             });
         }
@@ -272,7 +339,11 @@ fn connect_server(
 
     {
         let mut origin_guard = state.active_origin.lock().unwrap();
-        *origin_guard = Some(extract_origin_key(&parsed_url));
+        *origin_guard = Some(origin_key.clone());
+    }
+    {
+        let mut password_guard = state.pending_bootstrap_password.lock().unwrap();
+        *password_guard = trimmed_password.map(|secret_value| (origin_key, secret_value));
     }
 
     if let Some(main_window) = app_handle.get_webview_window(MAIN_WINDOW_LABEL) {
@@ -290,9 +361,13 @@ fn connect_server(
 
 #[tauri::command]
 fn remove_server(
+    window: WebviewWindow,
     state: tauri::State<'_, SharedState>,
     url: String,
 ) -> Result<TabletConfig, String> {
+    if !is_window_on_launcher(&window) {
+        return Err("FORBIDDEN".to_string());
+    }
     let trimmed_url = url.trim().trim_end_matches('/');
     let updated_config = {
         let mut config_guard = state.config.lock().unwrap();
@@ -304,6 +379,68 @@ fn remove_server(
     };
     save_config_to_disk(&state.config_path, &updated_config)?;
     Ok(updated_config)
+}
+
+#[tauri::command]
+fn tablet_window_drag(window: WebviewWindow) {
+    let _ = window.start_dragging();
+}
+
+#[tauri::command]
+fn tablet_window_minimize(window: WebviewWindow) {
+    let _ = window.minimize();
+}
+
+#[tauri::command]
+fn tablet_window_toggle_maximize(window: WebviewWindow) -> bool {
+    let currently_maximized = window.is_maximized().unwrap_or(false);
+    if currently_maximized {
+        let _ = window.unmaximize();
+        return false;
+    }
+    let _ = window.maximize();
+    true
+}
+
+#[tauri::command]
+fn tablet_window_close(window: WebviewWindow, state: tauri::State<'_, SharedState>) {
+    persist_window_geometry(&window, &state);
+    let _ = window.hide();
+}
+
+#[tauri::command]
+fn tablet_window_is_maximized(window: WebviewWindow) -> bool {
+    window.is_maximized().unwrap_or(false)
+}
+
+#[tauri::command]
+fn tablet_open_server_switcher(window: WebviewWindow) {
+    let _ = window.set_title("Tablet");
+    let _ = window.navigate(launcher_url());
+    let _ = window.unminimize();
+    let _ = window.show();
+    let _ = window.set_focus();
+}
+
+#[tauri::command]
+fn tablet_take_bootstrap_password(
+    window: WebviewWindow,
+    state: tauri::State<'_, SharedState>,
+) -> Option<String> {
+    let Ok(current_url) = window.url() else {
+        return None;
+    };
+    let current_origin = extract_origin_key(&current_url);
+    let mut password_guard = state.pending_bootstrap_password.lock().unwrap();
+    let matches_origin = password_guard
+        .as_ref()
+        .map_or(false, |(expected_origin, _)| expected_origin == &current_origin);
+    if matches_origin {
+        password_guard.take().map(|(_, password_value)| password_value)
+    }
+    else {
+        None
+    }
 }
 
 fn setup_system_tray(app_handle: &AppHandle, initial_always_on_top: bool) -> tauri::Result<()> {
@@ -404,7 +541,14 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             get_app_config,
             connect_server,
-            remove_server
+            remove_server,
+            tablet_window_drag,
+            tablet_window_minimize,
+            tablet_window_toggle_maximize,
+            tablet_window_close,
+            tablet_window_is_maximized,
+            tablet_open_server_switcher,
+            tablet_take_bootstrap_password
         ])
         .setup(|app| {
             let config_directory = app
@@ -453,6 +597,7 @@ fn main() {
                 config_path,
                 config: Mutex::new(loaded_config),
                 active_origin: Mutex::new(initial_origin),
+                pending_bootstrap_password: Mutex::new(None),
                 is_quitting: AtomicBool::new(false),
             });
 
@@ -472,6 +617,10 @@ fn main() {
             .inner_size(initial_width, initial_height)
             .min_inner_size(420.0, 560.0)
             .background_color(Color(18, 17, 19, 255))
+            .decorations(false)
+            .shadow(true)
+            .disable_drag_drop_handler()
+            .initialization_script(DESKTOP_SHELL_INIT_SCRIPT)
             .zoom_hotkeys_enabled(true)
             .visible(false)
             .on_navigation(move |target_url| {
