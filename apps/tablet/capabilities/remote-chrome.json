@@ -2,16 +2,31 @@
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "remote-chrome",
   "description": "Allow active Legion origin inside main window to control Tablet custom titlebar chrome",
+  "local": false,
   "windows": [
     "main"
   ],
   "remote": {
     "urls": [
-      "https://*",
-      "http://*"
+      "https://*/*",
+      "http://*/*",
+      "https://*:*/*",
+      "http://*:*/*"
     ]
   },
   "permissions": [
-    "core:default"
+    "core:default",
+    "core:window:allow-start-dragging",
+    "core:window:allow-minimize",
+    "core:window:allow-toggle-maximize",
+    "core:window:allow-close",
+    "core:window:allow-is-maximized",
+    "allow-tablet-window-drag",
+    "allow-tablet-window-minimize",
+    "allow-tablet-window-toggle-maximize",
+    "allow-tablet-window-close",
+    "allow-tablet-window-is-maximized",
+    "allow-tablet-open-server-switcher",
+    "allow-tablet-take-bootstrap-password"
   ]
 }

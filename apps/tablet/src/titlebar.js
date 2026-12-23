@@ -8,10 +8,13 @@
   window.__TABLET_SHELL_INITIALIZED__ = true;
 
   function invokeShellCommand(commandName, payload) {
-    if (!window.__TAURI__ || !window.__TAURI__.core || typeof window.__TAURI__.core.invoke !== "function") {
-      return Promise.resolve(null);
+    if (window.__TAURI__ && window.__TAURI__.core && typeof window.__TAURI__.core.invoke === "function") {
+      return window.__TAURI__.core.invoke(commandName, payload || {});
     }
-    return window.__TAURI__.core.invoke(commandName, payload || {});
+    if (window.__TAURI_INTERNALS__ && typeof window.__TAURI_INTERNALS__.invoke === "function") {
+      return window.__TAURI_INTERNALS__.invoke(commandName, payload || {});
+    }
+    return Promise.resolve(null);
   }
 
   function createSvgMarkup(pathData, viewBox) {
@@ -52,7 +55,7 @@
     const styleElement = document.createElement("style");
     styleElement.id = "tablet-integrated-titlebar-style";
     styleElement.textContent = [
-      "header.topbar { padding-right: 0 !important; user-select: none; -webkit-user-select: none; }",
+      "header.topbar { padding-right: 0 !important; user-select: none; -webkit-user-select: none; cursor: default; }",
       "header.topbar .header-right { gap: 8px; }",
       ".tablet-win-controls { display: inline-flex; align-items: stretch; align-self: stretch; flex-shrink: 0; margin-left: 4px; border-left: 1px solid var(--border, rgba(255,255,255,0.12)); }",
       ".tablet-win-btn { appearance: none; border: none; background: transparent; color: var(--muted, #b4adb9); width: 42px; min-width: 42px; min-height: 36px; padding: 0; margin: 0; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; border-radius: 0; transition: background-color 0.12s ease, color 0.12s ease; }",
@@ -89,18 +92,18 @@
       if (isInteractiveTarget(mouseEvent.target)) {
         return;
       }
-      invokeShellCommand("tablet_window_drag");
-    });
-    barElement.addEventListener("dblclick", function handleTitlebarDoubleClick(mouseEvent) {
-      if (isInteractiveTarget(mouseEvent.target)) {
+      if (mouseEvent.detail === 2) {
+        invokeShellCommand("tablet_window_toggle_maximize").then(function updateIcon(isMax) {
+          if (typeof isMax === "boolean") {
+            maximizedState = isMax;
+            syncAllMaximizeIcons();
+          }
+        });
         return;
       }
-      invokeShellCommand("tablet_window_toggle_maximize").then(function updateIcon(isMax) {
-        if (typeof isMax === "boolean") {
-          maximizedState = isMax;
-          syncAllMaximizeIcons();
-        }
-      });
+      if (mouseEvent.detail === 1) {
+        invokeShellCommand("tablet_window_drag");
+      }
     });
   }
 

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-tablet-window-drag"
+description = "Enables the tablet_window_drag command without any pre-configured scope."
+commands.allow = ["tablet_window_drag"]
+
+[[permission]]
+identifier = "deny-tablet-window-drag"
+description = "Denies the tablet_window_drag command without any pre-configured scope."
+commands.deny = ["tablet_window_drag"]

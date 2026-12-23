@@ -618,6 +618,7 @@ fn main() {
             .min_inner_size(420.0, 560.0)
             .background_color(Color(18, 17, 19, 255))
             .decorations(false)
+            .resizable(true)
             .shadow(true)
             .disable_drag_drop_handler()
             .initialization_script(DESKTOP_SHELL_INIT_SCRIPT)

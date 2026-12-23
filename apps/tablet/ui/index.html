@@ -50,6 +50,7 @@
         background: rgba(22, 20, 25, 0.92);
         user-select: none;
         -webkit-user-select: none;
+        cursor: default;
         flex-shrink: 0;
       }
 
@@ -434,10 +435,13 @@
       }
 
       function invokeTauriCommand(commandName, payload) {
-        if (!window.__TAURI__ || !window.__TAURI__.core || typeof window.__TAURI__.core.invoke !== 'function') {
-          throw new Error('Tauri IPC bridge is unavailable.');
+        if (window.__TAURI__ && window.__TAURI__.core && typeof window.__TAURI__.core.invoke === 'function') {
+          return window.__TAURI__.core.invoke(commandName, payload || {});
         }
-        return window.__TAURI__.core.invoke(commandName, payload || {});
+        if (window.__TAURI_INTERNALS__ && typeof window.__TAURI_INTERNALS__.invoke === 'function') {
+          return window.__TAURI_INTERNALS__.invoke(commandName, payload || {});
+        }
+        throw new Error('Tauri IPC bridge is unavailable.');
       }
 
       async function syncMaximizeButtonIcon() {
@@ -559,19 +563,19 @@
         }
       }
 
-      integratedTitlebar.addEventListener('mousedown', (event) => {
+      integratedTitlebar.addEventListener('mousedown', async (event) => {
         if (event.button !== 0 || event.target.closest('.window-controls')) {
           return;
         }
-        invokeTauriCommand('tablet_window_drag');
-      });
-
-      integratedTitlebar.addEventListener('dblclick', async (event) => {
-        if (event.target.closest('.window-controls')) {
+        if (event.detail === 2) {
+          const isMaximized = await invokeTauriCommand('tablet_window_toggle_maximize');
+          windowMaximizeBtn.innerHTML = isMaximized ? ICON_RESTORE : ICON_MAXIMIZE;
+          windowMaximizeBtn.title = isMaximized ? '이전 크기로 복원' : '최대화';
           return;
         }
-        const isMaximized = await invokeTauriCommand('tablet_window_toggle_maximize');
-        windowMaximizeBtn.innerHTML = isMaximized ? ICON_RESTORE : ICON_MAXIMIZE;
+        if (event.detail === 1) {
+          invokeTauriCommand('tablet_window_drag');
+        }
       });
 
       windowMinimizeBtn.addEventListener('click', () => {

@@ -7,6 +7,21 @@
   ],
   "permissions": [
     "core:default",
-    "opener:default"
+    "opener:default",
+    "core:window:allow-start-dragging",
+    "core:window:allow-minimize",
+    "core:window:allow-toggle-maximize",
+    "core:window:allow-close",
+    "core:window:allow-is-maximized",
+    "allow-get-app-config",
+    "allow-connect-server",
+    "allow-remove-server",
+    "allow-tablet-window-drag",
+    "allow-tablet-window-minimize",
+    "allow-tablet-window-toggle-maximize",
+    "allow-tablet-window-close",
+    "allow-tablet-window-is-maximized",
+    "allow-tablet-open-server-switcher",
+    "allow-tablet-take-bootstrap-password"
   ]
 }
