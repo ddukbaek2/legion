@@ -52,6 +52,8 @@ const SEND_BUTTON_TIMEOUT_MILLISECONDS = 6000;
 const IMAGE_LOAD_TIMEOUT_MILLISECONDS = 4000;
 const ASSET_SCAN_DEBOUNCE_MILLISECONDS = 800;
 const ASSET_GENERATION_RETRY_MILLISECONDS = 1000;
+const INITIAL_HYDRATION_GUARD_MILLISECONDS = 5000;
+const ROUTE_SWITCH_HYDRATION_GUARD_MILLISECONDS = 4000;
 const INLINE_BLOB_LIMIT_BYTES = 10 * 1024 * 1024;
 const BLOB_RELAY_CHUNK_BYTES = 4 * 1024 * 1024;
 const MIN_MEDIA_DIMENSION_PIXELS = 128;
@@ -70,6 +72,8 @@ const seenDirectiveFingerprints = new Set();
 const inFlightFingerprints = new Set();
 let assetScanDebounceTimerIdentifier = null;
 let isAssetScanRunning = false;
+let hydrationGuardUntilTimestamp = Date.now() + INITIAL_HYDRATION_GUARD_MILLISECONDS;
+let lastObservedPathname = window.location.pathname;
 
 /**
  * Sleeps for the specified duration in milliseconds.
@@ -921,18 +925,71 @@ async function collectMediaFromTurn(turnRootElement) {
 }
 
 /**
- * Computes a stable fingerprint for a turn directive plus its discovered media keys.
+ * Computes a stable, URL-independent fingerprint for a conversation turn directive.
  * @param {object} directive
- * @param {Array<object>} discoveredMedia
+ * @param {number} turnIndex
+ * @param {string} turnText
  * @returns {string}
  */
-function buildTurnFingerprint(directive, discoveredMedia) {
-  const sourceKeysText = discoveredMedia
-    .map(function pickKey(item) {
-      return item.sourceKey;
-    })
-    .join("|");
-  return computeStableHash(`${directive.rawDirective}::${sourceKeysText}`);
+function buildTurnFingerprint(directive, turnIndex, turnText) {
+  const conversationPath = `${window.location.origin}${window.location.pathname}`;
+  const normalizedTurnText = String(turnText || "").replace(/\s+/g, " ").trim().slice(0, 320);
+  return computeStableHash(`${conversationPath}::turn:${turnIndex}::${directive.rawDirective}::${normalizedTurnText}`);
+}
+
+/**
+ * Returns true if the pathname represents a root or new-chat screen.
+ * @param {string} pathname
+ * @returns {boolean}
+ */
+function isRootNewChatPath(pathname) {
+  const normalizedPath = String(pathname || "").replace(/\/+$/, "");
+  switch (normalizedPath) {
+    case "":
+    case "/":
+    case "/app":
+    case "/new":
+    case "/chat": {
+      return true;
+    }
+    default: {
+      return false;
+    }
+  }
+}
+
+/**
+ * Arms a temporary hydration guard when switching between existing SPA conversations.
+ */
+function syncRouteHydrationGuard() {
+  const currentPathname = window.location.pathname;
+  if (currentPathname === lastObservedPathname) {
+    return;
+  }
+  const switchedBetweenExistingChats = !isRootNewChatPath(lastObservedPathname) && !isAiCurrentlyGenerating();
+  lastObservedPathname = currentPathname;
+  if (switchedBetweenExistingChats) {
+    hydrationGuardUntilTimestamp = Date.now() + ROUTE_SWITCH_HYDRATION_GUARD_MILLISECONDS;
+  }
+}
+
+/**
+ * Marks all currently rendered [LEGION_ASSET ...] directives as seen without uploading.
+ */
+function seedVisibleTurnsIntoSeenSet() {
+  const assistantTurns = findAssistantTurnElements();
+  for (let turnIndex = 0; turnIndex < assistantTurns.length; turnIndex += 1) {
+    const turnRootElement = assistantTurns[turnIndex];
+    const turnText = turnRootElement.textContent || "";
+    if (!turnText.includes("[LEGION_ASSET")) {
+      continue;
+    }
+    const directives = parseLegionAssetDirectives(turnText);
+    for (let directiveIndex = 0; directiveIndex < directives.length; directiveIndex += 1) {
+      const fingerprint = buildTurnFingerprint(directives[directiveIndex], turnIndex, turnText);
+      seenDirectiveFingerprints.add(fingerprint);
+    }
+  }
 }
 
 /**
@@ -1071,23 +1128,7 @@ async function uploadTurnAssetsForDirective(directive, discoveredMedia, fingerpr
  * @returns {Promise<void>}
  */
 async function seedInitialDirectiveFingerprints() {
-  const assistantTurns = findAssistantTurnElements();
-  for (let turnIndex = 0; turnIndex < assistantTurns.length; turnIndex += 1) {
-    const turnRootElement = assistantTurns[turnIndex];
-    const turnText = turnRootElement.textContent || "";
-    if (!turnText.includes("[LEGION_ASSET")) {
-      continue;
-    }
-    const directives = parseLegionAssetDirectives(turnText);
-    if (directives.length === 0) {
-      continue;
-    }
-    const discoveredMedia = await collectMediaFromTurn(turnRootElement);
-    for (let directiveIndex = 0; directiveIndex < directives.length; directiveIndex += 1) {
-      const fingerprint = buildTurnFingerprint(directives[directiveIndex], discoveredMedia);
-      seenDirectiveFingerprints.add(fingerprint);
-    }
-  }
+  seedVisibleTurnsIntoSeenSet();
 }
 
 /**
@@ -1098,8 +1139,14 @@ async function scanForNewAssetDirectives() {
   if (isAssetScanRunning) {
     return;
   }
+  syncRouteHydrationGuard();
   if (isAiCurrentlyGenerating()) {
+    hydrationGuardUntilTimestamp = 0;
     scheduleAssetScan(ASSET_GENERATION_RETRY_MILLISECONDS);
+    return;
+  }
+  if (Date.now() < hydrationGuardUntilTimestamp) {
+    seedVisibleTurnsIntoSeenSet();
     return;
   }
   isAssetScanRunning = true;
@@ -1115,12 +1162,15 @@ async function scanForNewAssetDirectives() {
       if (directives.length === 0) {
         continue;
       }
+      const directive = directives[directives.length - 1];
+      const fingerprint = buildTurnFingerprint(directive, turnIndex, turnText);
+      if (seenDirectiveFingerprints.has(fingerprint) || inFlightFingerprints.has(fingerprint)) {
+        continue;
+      }
       const discoveredMedia = await collectMediaFromTurn(turnRootElement);
       if (discoveredMedia.length === 0) {
         continue;
       }
-      const directive = directives[directives.length - 1];
-      const fingerprint = buildTurnFingerprint(directive, discoveredMedia);
       await uploadTurnAssetsForDirective(directive, discoveredMedia, fingerprint);
     }
   }
@@ -1171,6 +1221,7 @@ chrome.runtime.onMessage.addListener(function handleContentMessage(message, send
       return false;
     }
     case "LEGION_WAKE": {
+      hydrationGuardUntilTimestamp = 0;
       const promptText = typeof message.promptText === "string" ? message.promptText : "";
       pendingWakeQueue.push({
         promptText: promptText,
