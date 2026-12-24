@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-tablet-open-external-url"
+description = "Enables the tablet_open_external_url command without any pre-configured scope."
+commands.allow = ["tablet_open_external_url"]
+
+[[permission]]
+identifier = "deny-tablet-open-external-url"
+description = "Denies the tablet_open_external_url command without any pre-configured scope."
+commands.deny = ["tablet_open_external_url"]

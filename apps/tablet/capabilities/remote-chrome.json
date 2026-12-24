@@ -27,6 +27,7 @@
     "allow-tablet-window-close",
     "allow-tablet-window-is-maximized",
     "allow-tablet-window-reload",
+    "allow-tablet-open-external-url",
     "allow-tablet-open-server-switcher",
     "allow-tablet-take-bootstrap-password"
   ]
