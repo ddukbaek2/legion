@@ -1,6 +1,6 @@
 use chrono::Local;
-use std::fs::{self, OpenOptions};
-use std::io::Write;
+use std::fs::{self, File, OpenOptions};
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::panic;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, Once, OnceLock};
@@ -284,6 +284,67 @@ pub fn summarize_log_file(data_dir: &str) -> LogFileSummary {
     summarize_log_file_at(&path)
 }
 
+pub fn read_recent_log_lines_at(
+    log_path: &Path,
+    max_lines: usize,
+    level_filter: Option<&str>,
+) -> (u64, Vec<String>) {
+    let clamped_lines = max_lines.clamp(1, 500);
+    let Ok(mut file) = File::open(log_path) else {
+        return (0, Vec::new());
+    };
+    let file_size = match file.metadata() {
+        Ok(metadata) => metadata.len(),
+        Err(_) => return (0, Vec::new()),
+    };
+    const TAIL_READ_BYTES: u64 = 262_144;
+    let seek_offset = file_size.saturating_sub(TAIL_READ_BYTES);
+    if file.seek(SeekFrom::Start(seek_offset)).is_err() {
+        return (file_size, Vec::new());
+    }
+    let mut buffer = Vec::new();
+    if file.read_to_end(&mut buffer).is_err() {
+        return (file_size, Vec::new());
+    }
+    let lossy_text = String::from_utf8_lossy(&buffer);
+    let mut raw_lines: Vec<&str> = lossy_text.lines().collect();
+    if seek_offset > 0 && !raw_lines.is_empty() {
+        raw_lines.remove(0);
+    }
+
+    let normalized_filter = level_filter
+        .map(str::trim)
+        .map(str::to_ascii_lowercase)
+        .unwrap_or_else(|| "all".to_string());
+    let mut matched: Vec<String> = Vec::new();
+    for line in raw_lines {
+        let keep = match normalized_filter.as_str() {
+            "error" => line.contains("] [ERROR] ") || line.contains("] [FATAL] "),
+            "warn" => line.contains("] [WARN] "),
+            "slow" => line.contains("] [slow] "),
+            _ => true,
+        };
+        if keep {
+            matched.push(line.to_string());
+        }
+    }
+    if matched.len() > clamped_lines {
+        let drop_count = matched.len() - clamped_lines;
+        matched.drain(0..drop_count);
+    }
+    (file_size, matched)
+}
+
+pub fn read_recent_log_lines(
+    data_dir: &str,
+    max_lines: usize,
+    level_filter: Option<&str>,
+) -> (PathBuf, u64, Vec<String>) {
+    let path = server_log_path(data_dir);
+    let (file_size, lines) = read_recent_log_lines_at(&path, max_lines, level_filter);
+    (path, file_size, lines)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -339,6 +400,35 @@ mod tests {
         if summary.error_count > 0 {
             assert!(summary.last_error_line.is_some());
         }
+
+        let _ = fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn test_read_recent_log_lines_filters_levels() {
+        let suffix = Uuid::new_v4().to_string();
+        let temp_dir = std::env::temp_dir().join(format!("legion_log_tail_test_{}", suffix));
+        let log_path = temp_dir.join("legion.log");
+        let logger = FileLogger::new(log_path.clone(), 1024 * 1024, 2);
+
+        logger.write_line("INFO", "startup", "server booted");
+        logger.write_line("WARN", "slow", "GET /api/user/overview status=200 duration_ms=900");
+        logger.write_line("ERROR", "http", "GET /api/fail status=500");
+        logger.write_line("FATAL", "panic", "boom");
+
+        let (size_bytes, all_lines) = read_recent_log_lines_at(&log_path, 50, Some("all"));
+        assert!(size_bytes > 0);
+        assert_eq!(all_lines.len(), 4);
+
+        let (_, error_lines) = read_recent_log_lines_at(&log_path, 50, Some("error"));
+        assert_eq!(error_lines.len(), 2);
+
+        let (_, slow_lines) = read_recent_log_lines_at(&log_path, 50, Some("slow"));
+        assert_eq!(slow_lines.len(), 1);
+        assert!(slow_lines[0].contains("/api/user/overview"));
+
+        let (_, limited_lines) = read_recent_log_lines_at(&log_path, 2, None);
+        assert_eq!(limited_lines.len(), 2);
 
         let _ = fs::remove_dir_all(&temp_dir);
     }

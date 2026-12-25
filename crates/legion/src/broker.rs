@@ -153,6 +153,17 @@ impl WakeRegistry {
         guard.pending.remove(agent_id);
     }
 
+    pub fn active_connection_count(&self) -> (usize, usize) {
+        let guard = self.lock_inner();
+        let connected_unique_agents = guard
+            .active_counts
+            .values()
+            .filter(|count| **count > 0)
+            .count();
+        let total_active_wait_streams: usize = guard.active_counts.values().sum();
+        (connected_unique_agents, total_active_wait_streams)
+    }
+
     pub fn rename_pending_target(&self, old_target: &str, new_target: &str) {
         let old_trimmed = old_target.trim();
         let new_trimmed = new_target.trim();
@@ -312,6 +323,7 @@ pub struct AppState {
     pub bind_addr: Option<String>,
     pub key_file: Option<PathBuf>,
     pub update_in_progress: Arc<AtomicBool>,
+    pub metrics: Arc<crate::metrics::ServerMetrics>,
 }
 
 #[derive(Deserialize)]
@@ -1036,12 +1048,25 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/api/user/plugins/:id", put(user_toggle_plugin))
         .route("/api/user/update/check", get(user_check_update))
         .route("/api/user/update/apply", post(user_apply_update))
-        .layer(middleware::from_fn(request_logging_middleware))
+        .route("/api/user/server-stats", get(user_server_stats))
+        .route("/api/user/server-logs", get(user_server_logs))
+        .route(
+            "/api/user/server-logs/download",
+            get(user_download_server_logs),
+        )
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            request_logging_middleware,
+        ))
         .layer(CorsLayer::permissive())
         .with_state(state)
 }
 
-async fn request_logging_middleware(request: Request, next: Next) -> Response {
+async fn request_logging_middleware(
+    State(state): State<Arc<AppState>>,
+    request: Request,
+    next: Next,
+) -> Response {
     let method = request.method().clone();
     let uri_text = request.uri().to_string();
     let sanitized_uri = crate::logging::sanitize_uri(&uri_text);
@@ -1061,6 +1086,13 @@ async fn request_logging_middleware(request: Request, next: Next) -> Response {
 
     let elapsed_ms = started_at.elapsed().as_millis();
     let status_code = response.status().as_u16();
+    state.metrics.record_request(
+        method.as_str(),
+        &path,
+        status_code,
+        elapsed_ms as u64,
+        is_long_poll,
+    );
     let is_optional_asset_miss = status_code == 404
         && (path.starts_with("/api/user/provider-icon/") || path.ends_with("/avatar"));
 
@@ -1199,6 +1231,7 @@ pub async fn run_server(
         bind_addr: Some(bind.to_string()),
         key_file: key_file.map(PathBuf::from),
         update_in_progress: Arc::new(AtomicBool::new(false)),
+        metrics: Arc::new(crate::metrics::ServerMetrics::new()),
     });
     let app = build_router(state);
 
@@ -1982,8 +2015,10 @@ async fn user_events(
 
     let (sender, receiver) = tokio::sync::mpsc::channel::<Result<Bytes, std::io::Error>>(32);
     let mut event_receiver = state.tx.subscribe();
+    let sse_guard = state.metrics.track_sse_connection();
 
     tokio::spawn(async move {
+        let _active_sse_guard = sse_guard;
         let initial_comment = Bytes::from_static(b": connected\n\n");
         if sender.send(Ok(initial_comment)).await.is_err() {
             return;
@@ -2949,6 +2984,206 @@ async fn user_remove_channel_member(
             StatusCode::OK.into_response()
         }
         Err(error) => store_error_status(error),
+    }
+}
+
+#[derive(Deserialize)]
+struct ServerLogsQuery {
+    #[serde(default)]
+    limit: Option<usize>,
+    #[serde(default)]
+    level: Option<String>,
+}
+
+async fn user_server_stats(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+) -> impl IntoResponse {
+    if !check_user_auth(&state, &headers) {
+        return (
+            StatusCode::UNAUTHORIZED,
+            Json(json!({"error": "UNAUTHORIZED"})),
+        );
+    }
+    let state_clone = state.clone();
+    let blocking_result = tokio::task::spawn_blocking(move || -> Value {
+        let process_snapshot = state_clone.metrics.collect_process_metrics();
+        let (total_requests, error_5xx_count, slow_request_count, avg_latency_ms, p95_latency_ms, recent_slow) =
+            state_clone.metrics.latency_summary();
+        let sse_clients = state_clone.metrics.active_sse_clients();
+        let (wake_connected_agents, wake_wait_streams) =
+            state_clone.wake_registry.active_connection_count();
+        let segment_stats = state_clone.store.segment_memory_stats();
+        let top_channels = state_clone
+            .store
+            .channel_storage_breakdown(&segment_stats)
+            .unwrap_or_default();
+        let (workspace_count, agent_count, channel_count) = state_clone
+            .store
+            .server_entity_counts()
+            .unwrap_or((0, 0, 0));
+        let (db_bytes, files_bytes, files_count, logs_bytes, logs_file_count, other_bytes) =
+            state_clone
+                .metrics
+                .collect_disk_storage(state_clone.data_dir.as_deref());
+        let channels_bytes = segment_stats.total_bytes;
+        let total_bytes = db_bytes
+            .saturating_add(channels_bytes)
+            .saturating_add(files_bytes)
+            .saturating_add(logs_bytes)
+            .saturating_add(other_bytes);
+        let log_summary = state_clone
+            .data_dir
+            .as_deref()
+            .and_then(|dir| dir.to_str())
+            .map(crate::logging::summarize_log_file);
+        let (_is_service, service_kind) = crate::ops::detect_service_kind();
+
+        json!({
+            "version": env!("CARGO_PKG_VERSION"),
+            "bind_addr": state_clone.bind_addr.clone().unwrap_or_default(),
+            "data_dir": state_clone
+                .data_dir
+                .as_ref()
+                .map(|dir| dir.display().to_string())
+                .unwrap_or_default(),
+            "service_kind": service_kind,
+            "process": process_snapshot,
+            "memory_cache": {
+                "stream_count": segment_stats.stream_count,
+                "segment_count": segment_stats.segment_count,
+                "indexed_messages": segment_stats.indexed_messages,
+                "tail_cached_messages": segment_stats.tail_cached_messages
+            },
+            "connections": {
+                "sse_clients": sse_clients,
+                "wake_connected_agents": wake_connected_agents,
+                "wake_wait_streams": wake_wait_streams
+            },
+            "requests": {
+                "total": total_requests,
+                "error_5xx": error_5xx_count,
+                "slow_count": slow_request_count,
+                "avg_latency_ms": avg_latency_ms,
+                "p95_latency_ms": p95_latency_ms,
+                "recent_slow": recent_slow
+            },
+            "storage": {
+                "total_bytes": total_bytes,
+                "db_bytes": db_bytes,
+                "channels_bytes": channels_bytes,
+                "files_bytes": files_bytes,
+                "files_count": files_count,
+                "logs_bytes": logs_bytes,
+                "logs_file_count": logs_file_count,
+                "other_bytes": other_bytes,
+                "top_channels": top_channels
+            },
+            "entities": {
+                "workspaces": workspace_count,
+                "agents": agent_count,
+                "channels": channel_count
+            },
+            "logs": {
+                "exists": log_summary.as_ref().map(|summary| summary.exists).unwrap_or(false),
+                "size_bytes": log_summary.as_ref().map(|summary| summary.size_bytes).unwrap_or(0),
+                "error_count": log_summary.as_ref().map(|summary| summary.error_count).unwrap_or(0),
+                "warn_count": log_summary.as_ref().map(|summary| summary.warn_count).unwrap_or(0),
+                "last_error_line": log_summary.as_ref().and_then(|summary| summary.last_error_line.clone())
+            }
+        })
+    })
+    .await;
+
+    match blocking_result {
+        Ok(stats_json) => (StatusCode::OK, Json(stats_json)),
+        Err(join_error) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({"error": format!("server stats task failed: {}", join_error)})),
+        ),
+    }
+}
+
+async fn user_server_logs(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Query(query): Query<ServerLogsQuery>,
+) -> impl IntoResponse {
+    if !check_user_auth(&state, &headers) {
+        return (
+            StatusCode::UNAUTHORIZED,
+            Json(json!({"error": "UNAUTHORIZED"})),
+        );
+    }
+    let data_dir_string = state
+        .data_dir
+        .as_ref()
+        .and_then(|dir| dir.to_str())
+        .unwrap_or("")
+        .to_string();
+    let max_lines = query.limit.unwrap_or(150).clamp(1, 500);
+    let level_filter = query.level.clone();
+    let blocking_result = tokio::task::spawn_blocking(move || -> Value {
+        if data_dir_string.is_empty() {
+            return json!({
+                "path": "",
+                "size_bytes": 0,
+                "lines": []
+            });
+        }
+        let (log_path, size_bytes, lines) = crate::logging::read_recent_log_lines(
+            &data_dir_string,
+            max_lines,
+            level_filter.as_deref(),
+        );
+        json!({
+            "path": log_path.display().to_string(),
+            "size_bytes": size_bytes,
+            "lines": lines
+        })
+    })
+    .await;
+
+    match blocking_result {
+        Ok(logs_json) => (StatusCode::OK, Json(logs_json)),
+        Err(join_error) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({"error": format!("server logs task failed: {}", join_error)})),
+        ),
+    }
+}
+
+async fn user_download_server_logs(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+) -> Response {
+    if !check_user_auth(&state, &headers) {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    let Some(data_dir_str) = state.data_dir.as_ref().and_then(|dir| dir.to_str()).map(str::to_string) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let blocking_result = tokio::task::spawn_blocking(move || -> Result<Vec<u8>, std::io::Error> {
+        let log_path = crate::logging::server_log_path(&data_dir_str);
+        fs::read(&log_path)
+    })
+    .await;
+
+    match blocking_result {
+        Ok(Ok(bytes)) => {
+            let mut response = (StatusCode::OK, bytes).into_response();
+            response.headers_mut().insert(
+                header::CONTENT_TYPE,
+                HeaderValue::from_static("text/plain; charset=utf-8"),
+            );
+            response.headers_mut().insert(
+                header::CONTENT_DISPOSITION,
+                HeaderValue::from_static("attachment; filename=\"legion.log\""),
+            );
+            response
+        }
+        Ok(Err(_)) => StatusCode::NOT_FOUND.into_response(),
+        Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
     }
 }
 
@@ -6072,6 +6307,7 @@ mod tests {
             bind_addr: None,
             key_file: None,
             update_in_progress: Arc::new(AtomicBool::new(false)),
+            metrics: Arc::new(crate::metrics::ServerMetrics::new()),
         });
         let router = build_router(state.clone());
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -9966,6 +10202,7 @@ mod tests {
             bind_addr: Some("127.0.0.1:0".to_string()),
             key_file: None,
             update_in_progress: Arc::new(AtomicBool::new(false)),
+            metrics: Arc::new(crate::metrics::ServerMetrics::new()),
         });
         let router = build_router(state);
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -10457,5 +10694,42 @@ mod tests {
             .and_then(|value| value.to_str().ok())
             .unwrap_or("");
         assert!(content_type.contains("text/event-stream"));
+    }
+
+    #[tokio::test]
+    async fn test_http_user_server_stats_and_logs() {
+        let (base_url, _state) = spawn_test_server(Some("secret-user".to_string()), None).await;
+        let client = Client::new();
+
+        let unauthorized_stats = client
+            .get(format!("{}/api/user/server-stats", base_url))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(unauthorized_stats.status(), StatusCode::UNAUTHORIZED);
+
+        let stats_response = client
+            .get(format!("{}/api/user/server-stats", base_url))
+            .bearer_auth("secret-user")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(stats_response.status(), StatusCode::OK);
+        let stats_json: Value = stats_response.json().await.unwrap();
+        assert_eq!(stats_json["version"], env!("CARGO_PKG_VERSION"));
+        assert!(stats_json["process"]["pid"].as_u64().unwrap_or(0) > 0);
+        assert!(stats_json["storage"]["top_channels"].is_array());
+        assert!(stats_json["connections"]["sse_clients"].is_number());
+        assert!(stats_json["requests"]["total"].is_number());
+
+        let logs_response = client
+            .get(format!("{}/api/user/server-logs?level=all&limit=20", base_url))
+            .bearer_auth("secret-user")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(logs_response.status(), StatusCode::OK);
+        let logs_json: Value = logs_response.json().await.unwrap();
+        assert!(logs_json["lines"].is_array());
     }
 }

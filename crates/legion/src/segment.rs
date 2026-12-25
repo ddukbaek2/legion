@@ -600,6 +600,62 @@ impl SegmentStore {
         keys.sort();
         keys
     }
+
+    /// Returns a zero-I/O snapshot of in-memory index/cache usage and per-stream disk sizes.
+    pub fn memory_stats(&self) -> SegmentMemoryStats {
+        let streams_guard = self.lock_streams();
+        let mut segment_count: usize = 0;
+        let mut total_bytes: u64 = 0;
+        let mut indexed_messages: usize = 0;
+        let mut tail_cached_messages: usize = 0;
+        let mut per_stream: Vec<StreamStorageEntry> = Vec::with_capacity(streams_guard.len());
+
+        for (stream_key, state) in streams_guard.iter() {
+            let stream_segment_count = state.segments.len();
+            let stream_disk_bytes: u64 = state
+                .segments
+                .iter()
+                .map(|segment| segment.size_bytes)
+                .sum();
+            segment_count += stream_segment_count;
+            total_bytes = total_bytes.saturating_add(stream_disk_bytes);
+            indexed_messages += state.index.len();
+            tail_cached_messages += state.tail_cache.len();
+            per_stream.push(StreamStorageEntry {
+                stream_key: stream_key.clone(),
+                message_count: state.conv_count,
+                segment_count: stream_segment_count,
+                disk_bytes: stream_disk_bytes,
+            });
+        }
+
+        SegmentMemoryStats {
+            stream_count: streams_guard.len(),
+            segment_count,
+            total_bytes,
+            indexed_messages,
+            tail_cached_messages,
+            per_stream,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct StreamStorageEntry {
+    pub stream_key: String,
+    pub message_count: usize,
+    pub segment_count: usize,
+    pub disk_bytes: u64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct SegmentMemoryStats {
+    pub stream_count: usize,
+    pub segment_count: usize,
+    pub total_bytes: u64,
+    pub indexed_messages: usize,
+    pub tail_cached_messages: usize,
+    pub per_stream: Vec<StreamStorageEntry>,
 }
 
 fn format_segment_filename(number: u32) -> String {

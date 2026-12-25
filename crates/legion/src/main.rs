@@ -1,6 +1,7 @@
 mod broker;
 mod db;
 mod logging;
+mod metrics;
 mod ops;
 mod segment;
 

@@ -1,4 +1,6 @@
-use crate::segment::{MessageIndexEntry, SegmentStore, StoredMessage, DEFAULT_SEGMENT_MAX_BYTES};
+use crate::segment::{
+    MessageIndexEntry, SegmentMemoryStats, SegmentStore, StoredMessage, DEFAULT_SEGMENT_MAX_BYTES,
+};
 use aes_gcm::aead::{Aead, AeadCore, KeyInit, OsRng, Payload};
 use aes_gcm::{Aes256Gcm, Key, Nonce};
 use chrono::{DateTime, Local, NaiveDate, NaiveDateTime, TimeZone, Utc};
@@ -265,6 +267,16 @@ pub struct FileInfo {
     pub mime_type: String,
     pub size_bytes: i64,
     pub created_at: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ChannelStorageSummary {
+    pub name: String,
+    pub message_count: usize,
+    pub segment_bytes: u64,
+    pub file_count: usize,
+    pub file_bytes: u64,
+    pub total_bytes: u64,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -6717,6 +6729,113 @@ impl Store {
         self.persistence
             .as_ref()
             .and_then(|p| p.db_path.parent().map(|dir| dir.join("icons")))
+    }
+
+    pub fn segment_memory_stats(&self) -> SegmentMemoryStats {
+        self.segments.memory_stats()
+    }
+
+    pub fn server_entity_counts(&self) -> StoreResult<(usize, usize, usize)> {
+        let connection = self.lock_connection();
+        let workspaces: i64 = connection.query_row("SELECT COUNT(*) FROM workspaces", [], |row| row.get(0))?;
+        let agents: i64 = connection.query_row("SELECT COUNT(*) FROM agents", [], |row| row.get(0))?;
+        let channels: i64 = connection.query_row("SELECT COUNT(*) FROM channels", [], |row| row.get(0))?;
+        Ok((
+            workspaces.max(0) as usize,
+            agents.max(0) as usize,
+            channels.max(0) as usize,
+        ))
+    }
+
+    pub fn channel_storage_breakdown(
+        &self,
+        segment_stats: &SegmentMemoryStats,
+    ) -> StoreResult<Vec<ChannelStorageSummary>> {
+        let connection = self.lock_connection();
+        let mut channel_names: HashMap<String, String> = HashMap::new();
+        {
+            let mut statement = connection.prepare("SELECT id, name FROM channels")?;
+            let rows = statement.query_map([], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            })?;
+            for row_result in rows {
+                let (channel_id, channel_name) = row_result?;
+                channel_names.insert(channel_id, channel_name);
+            }
+        }
+
+        let mut file_stats_by_name: HashMap<String, (usize, u64)> = HashMap::new();
+        {
+            let mut statement = connection.prepare(
+                "SELECT channel, COUNT(*), COALESCE(SUM(size_bytes), 0)
+                 FROM files
+                 WHERE message_id IS NOT NULL
+                 GROUP BY channel",
+            )?;
+            let rows = statement.query_map([], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, i64>(1)?,
+                    row.get::<_, i64>(2)?,
+                ))
+            })?;
+            for row_result in rows {
+                let (channel_name, count, bytes) = row_result?;
+                file_stats_by_name.insert(channel_name, (count.max(0) as usize, bytes.max(0) as u64));
+            }
+        }
+
+        let mut breakdown_map: HashMap<String, ChannelStorageSummary> = HashMap::new();
+        for stream_entry in &segment_stats.per_stream {
+            let display_name = match stream_entry.stream_key.as_str() {
+                "_dm" => "DM".to_string(),
+                "_broadcast" => "Broadcast".to_string(),
+                "_misc" => "Misc".to_string(),
+                other_key => channel_names
+                    .get(other_key)
+                    .cloned()
+                    .unwrap_or_else(|| other_key.to_string()),
+            };
+            let entry = breakdown_map
+                .entry(display_name.clone())
+                .or_insert_with(|| ChannelStorageSummary {
+                    name: display_name,
+                    message_count: 0,
+                    segment_bytes: 0,
+                    file_count: 0,
+                    file_bytes: 0,
+                    total_bytes: 0,
+                });
+            entry.message_count += stream_entry.message_count;
+            entry.segment_bytes = entry.segment_bytes.saturating_add(stream_entry.disk_bytes);
+            entry.total_bytes = entry.segment_bytes.saturating_add(entry.file_bytes);
+        }
+
+        for (channel_name, (file_count, file_bytes)) in file_stats_by_name {
+            let entry = breakdown_map
+                .entry(channel_name.clone())
+                .or_insert_with(|| ChannelStorageSummary {
+                    name: channel_name,
+                    message_count: 0,
+                    segment_bytes: 0,
+                    file_count: 0,
+                    file_bytes: 0,
+                    total_bytes: 0,
+                });
+            entry.file_count += file_count;
+            entry.file_bytes = entry.file_bytes.saturating_add(file_bytes);
+            entry.total_bytes = entry.segment_bytes.saturating_add(entry.file_bytes);
+        }
+
+        let mut items: Vec<ChannelStorageSummary> = breakdown_map.into_values().collect();
+        items.sort_by(|left, right| {
+            right
+                .total_bytes
+                .cmp(&left.total_bytes)
+                .then_with(|| left.name.cmp(&right.name))
+        });
+        items.truncate(15);
+        Ok(items)
     }
 
     pub fn probe_schema_version_on_disk(
