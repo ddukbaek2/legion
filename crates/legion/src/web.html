@@ -131,6 +131,8 @@ catch (ignoredError) {
     --shadow-modal: light-dark(0 18px 44px rgba(18, 17, 19, 0.18), 0 22px 54px rgba(0, 0, 0, 0.62));
     --scrollbar-thumb: light-dark(rgba(78, 74, 82, 0.24), rgba(232, 229, 234, 0.2));
     --scrollbar-thumb-hover: light-dark(rgba(78, 74, 82, 0.42), rgba(232, 229, 234, 0.36));
+    --state-hover-veil: light-dark(rgba(20, 18, 20, 0.065), rgba(255, 255, 255, 0.08));
+    --state-press-veil: light-dark(rgba(20, 18, 20, 0.13), rgba(255, 255, 255, 0.15));
     --card-pad: 7px 10px;
     --card-gap: 2px;
     --pane-pad: 8px;
@@ -183,89 +185,101 @@ catch (ignoredError) {
     --icon-color: light-dark(#565159, #b8b2bd);
     --sender-agent: light-dark(#161418, #f4f1f6);
     --sender-user: light-dark(#a31628, #e6b852);
+    --chip-bg: light-dark(#ebe7e0, #2b2730);
+    --channel-pill-bg: light-dark(#f3e9ea, #312126);
+    --channel-pill-border: light-dark(rgba(194, 139, 28, 0.34), rgba(226, 180, 72, 0.36));
+    --channel-pill-text: light-dark(#8f1222, #f5d88a);
     --link-color: light-dark(#a31628, #e8bf5e);
     --link-hover: light-dark(#780e1b, #f5d88a);
     --info-text: light-dark(#241f22, #f2ece4);
   }
 
   html[data-color-theme="classic"] {
-    --bg: light-dark(#f6f7fa, #111318);
-    --panel: light-dark(#ffffff, #171a22);
-    --sidebar-agents: light-dark(#eceff5, #151821);
-    --sidebar-channels: light-dark(#f2f4f9, #12151d);
-    --card: light-dark(#ffffff, #1d212c);
-    --card-hover: light-dark(rgba(15, 23, 42, 0.055), rgba(255, 255, 255, 0.06));
-    --card-selected: light-dark(#ffffff, #293044);
-    --elevated: light-dark(#ffffff, #222634);
-    --elevated-hover: light-dark(#eef1f7, #2c3142);
-    --input-bg: light-dark(#f0f2f7, #191d27);
-    --statusbar: light-dark(#eceff5, #0f1116);
-    --surface-glass: light-dark(rgba(246, 247, 250, 0.92), rgba(23, 26, 34, 0.92));
-    --code-bg: light-dark(#f0f2f7, #141720);
-    --media-bg: light-dark(#e5e8f0, #0c0e13);
-    --border: light-dark(rgba(15, 23, 42, 0.1), rgba(226, 232, 240, 0.1));
-    --border-strong: light-dark(rgba(15, 23, 42, 0.2), rgba(226, 232, 240, 0.2));
-    --text: light-dark(#1e2433, #e6e8f0);
-    --text-strong: light-dark(#0f172a, #ffffff);
-    --muted: light-dark(#5a6478, #949cb0);
-    --accent: light-dark(#2563eb, #3b82f6);
-    --accent-hover: light-dark(#1d4ed8, #5496ff);
-    --accent-secondary: light-dark(#0284c7, #38bdf8);
+    --bg: light-dark(#f8f9fb, #101216);
+    --panel: light-dark(#ffffff, #171a20);
+    --sidebar-agents: light-dark(#edeff3, #14171d);
+    --sidebar-channels: light-dark(#f3f5f8, #12151a);
+    --card: light-dark(#ffffff, #1d2129);
+    --card-hover: light-dark(rgba(16, 22, 34, 0.055), rgba(255, 255, 255, 0.06));
+    --card-selected: light-dark(#ffffff, #252b37);
+    --elevated: light-dark(#ffffff, #212630);
+    --elevated-hover: light-dark(#eef1f5, #2b313e);
+    --input-bg: light-dark(#f0f2f6, #181c23);
+    --statusbar: light-dark(#ebedf2, #0e1014);
+    --surface-glass: light-dark(rgba(248, 249, 251, 0.92), rgba(23, 26, 32, 0.92));
+    --code-bg: light-dark(#f0f2f6, #14171d);
+    --media-bg: light-dark(#e4e7ee, #0b0d11);
+    --border: light-dark(rgba(16, 22, 34, 0.105), rgba(226, 232, 242, 0.1));
+    --border-strong: light-dark(rgba(16, 22, 34, 0.21), rgba(226, 232, 242, 0.2));
+    --text: light-dark(#1d222c, #e5e9f0);
+    --text-strong: light-dark(#0f131a, #ffffff);
+    --muted: light-dark(#5b6372, #959eae);
+    --accent: light-dark(#2b4c7e, #4f7bd8);
+    --accent-hover: light-dark(#1f3a63, #6690e6);
+    --accent-secondary: light-dark(#8b6f47, #d4b483);
     --on-accent: #ffffff;
-    --accent-soft: light-dark(rgba(37, 99, 235, 0.1), rgba(59, 130, 246, 0.2));
-    --on-accent-soft: light-dark(#1d4ed8, #bfdbfe);
-    --accent-border: light-dark(rgba(37, 99, 235, 0.42), rgba(96, 165, 250, 0.48));
-    --focus-ring: light-dark(#475569, #94a3b8);
-    --focus-ring-soft: light-dark(rgba(71, 85, 105, 0.15), rgba(148, 163, 184, 0.2));
-    --selected-bg: light-dark(#ffffff, #293044);
-    --on-selected: light-dark(#0f172a, #ffffff);
-    --hover-bg: light-dark(rgba(15, 23, 42, 0.055), rgba(255, 255, 255, 0.06));
-    --icon-color: light-dark(#475269, #adb5c7);
-    --sender-agent: light-dark(#0f172a, #f1f5f9);
-    --sender-user: light-dark(#1d4ed8, #7dd3fc);
-    --link-color: light-dark(#2563eb, #60a5fa);
-    --link-hover: light-dark(#1e40af, #93c5fd);
-    --info-text: light-dark(#1e293b, #e2e8f0);
+    --accent-soft: light-dark(rgba(43, 76, 126, 0.1), rgba(79, 123, 216, 0.2));
+    --on-accent-soft: light-dark(#1f3a63, #c4d7ff);
+    --accent-border: light-dark(rgba(139, 111, 71, 0.42), rgba(212, 180, 131, 0.45));
+    --focus-ring: light-dark(#475166, #94a0b8);
+    --focus-ring-soft: light-dark(rgba(71, 81, 102, 0.15), rgba(148, 160, 184, 0.2));
+    --selected-bg: light-dark(#ffffff, #252b37);
+    --on-selected: light-dark(#0f131a, #ffffff);
+    --hover-bg: light-dark(rgba(16, 22, 34, 0.055), rgba(255, 255, 255, 0.06));
+    --icon-color: light-dark(#4b5364, #aeb6c7);
+    --sender-agent: light-dark(#12161e, #f2f4f8);
+    --sender-user: light-dark(#244270, #d4b483);
+    --chip-bg: light-dark(#e6e9f0, #242935);
+    --channel-pill-bg: light-dark(#eaf0f8, #1e283b);
+    --channel-pill-border: light-dark(rgba(43, 76, 126, 0.28), rgba(122, 164, 240, 0.34));
+    --channel-pill-text: light-dark(#1f3a63, #bfd6ff);
+    --link-color: light-dark(#2b4c7e, #7aa4f0);
+    --link-hover: light-dark(#1b3459, #a4c2f7);
+    --info-text: light-dark(#1e2430, #ece8df);
   }
 
   html[data-color-theme="emerald"] {
-    --bg: light-dark(#f5f8f6, #0f1412);
-    --panel: light-dark(#ffffff, #151c19);
-    --sidebar-agents: light-dark(#e7efe9, #131b17);
-    --sidebar-channels: light-dark(#eff5f1, #111714);
-    --card: light-dark(#ffffff, #1a2420);
-    --card-hover: light-dark(rgba(11, 28, 21, 0.055), rgba(255, 255, 255, 0.06));
-    --card-selected: light-dark(#ffffff, #24362f);
-    --elevated: light-dark(#ffffff, #1e2a25);
-    --elevated-hover: light-dark(#ebf3ee, #283831);
-    --input-bg: light-dark(#eef4f0, #16201c);
-    --statusbar: light-dark(#e8f0eb, #0d1210);
-    --surface-glass: light-dark(rgba(245, 248, 246, 0.92), rgba(21, 28, 25, 0.92));
-    --code-bg: light-dark(#edf3ef, #121916);
-    --media-bg: light-dark(#e1ebe5, #0a0f0d);
-    --border: light-dark(rgba(12, 42, 30, 0.1), rgba(210, 240, 226, 0.1));
-    --border-strong: light-dark(rgba(12, 42, 30, 0.2), rgba(210, 240, 226, 0.2));
-    --text: light-dark(#162821, #e5efe9);
-    --text-strong: light-dark(#0a1913, #ffffff);
-    --muted: light-dark(#4e695e, #90a89d);
-    --accent: light-dark(#047857, #059669);
-    --accent-hover: light-dark(#065f46, #10b981);
-    --accent-secondary: light-dark(#0d9488, #2dd4bf);
+    --bg: light-dark(#f8f9f7, #101412);
+    --panel: light-dark(#ffffff, #171c19);
+    --sidebar-agents: light-dark(#ecefe9, #141916);
+    --sidebar-channels: light-dark(#f3f5f1, #121614);
+    --card: light-dark(#ffffff, #1d2320);
+    --card-hover: light-dark(rgba(16, 24, 20, 0.055), rgba(255, 255, 255, 0.06));
+    --card-selected: light-dark(#ffffff, #25302a);
+    --elevated: light-dark(#ffffff, #202723);
+    --elevated-hover: light-dark(#eef1ec, #29332d);
+    --input-bg: light-dark(#f0f2ee, #181e1b);
+    --statusbar: light-dark(#eaede7, #0e1210);
+    --surface-glass: light-dark(rgba(248, 249, 247, 0.92), rgba(23, 28, 25, 0.92));
+    --code-bg: light-dark(#f0f2ee, #141916);
+    --media-bg: light-dark(#e4e8e1, #0a0e0c);
+    --border: light-dark(rgba(16, 24, 20, 0.105), rgba(224, 236, 229, 0.1));
+    --border-strong: light-dark(rgba(16, 24, 20, 0.21), rgba(224, 236, 229, 0.2));
+    --text: light-dark(#1d2420, #e5ebe7);
+    --text-strong: light-dark(#0f1512, #ffffff);
+    --muted: light-dark(#5a655f, #94a29a);
+    --accent: light-dark(#1b5e4b, #2d8a6e);
+    --accent-hover: light-dark(#144a3b, #39a383);
+    --accent-secondary: light-dark(#b07d3b, #d8a760);
     --on-accent: #ffffff;
-    --accent-soft: light-dark(rgba(4, 120, 87, 0.1), rgba(5, 150, 105, 0.2));
-    --on-accent-soft: light-dark(#065f46, #a7f3d0);
-    --accent-border: light-dark(rgba(4, 120, 87, 0.42), rgba(45, 212, 191, 0.45));
-    --focus-ring: light-dark(#3f5c50, #88a89a);
-    --focus-ring-soft: light-dark(rgba(63, 92, 80, 0.15), rgba(136, 168, 154, 0.2));
-    --selected-bg: light-dark(#ffffff, #24362f);
-    --on-selected: light-dark(#0a1913, #ffffff);
-    --hover-bg: light-dark(rgba(11, 28, 21, 0.055), rgba(255, 255, 255, 0.06));
-    --icon-color: light-dark(#3b574b, #9eb8ad);
-    --sender-agent: light-dark(#0c1f18, #eef7f3);
-    --sender-user: light-dark(#047857, #5eead4);
-    --link-color: light-dark(#047857, #5eead4);
-    --link-hover: light-dark(#064e3b, #99f6e4);
-    --info-text: light-dark(#0f2b21, #d8f3e6);
+    --accent-soft: light-dark(rgba(27, 94, 75, 0.1), rgba(45, 138, 110, 0.2));
+    --on-accent-soft: light-dark(#144a3b, #b6e6d5);
+    --accent-border: light-dark(rgba(176, 125, 59, 0.42), rgba(216, 167, 96, 0.45));
+    --focus-ring: light-dark(#485850, #92a89c);
+    --focus-ring-soft: light-dark(rgba(72, 88, 80, 0.15), rgba(146, 168, 156, 0.2));
+    --selected-bg: light-dark(#ffffff, #25302a);
+    --on-selected: light-dark(#0f1512, #ffffff);
+    --hover-bg: light-dark(rgba(16, 24, 20, 0.055), rgba(255, 255, 255, 0.06));
+    --icon-color: light-dark(#495950, #a9bab0);
+    --sender-agent: light-dark(#121a16, #f1f5f2);
+    --sender-user: light-dark(#16503f, #d8a760);
+    --chip-bg: light-dark(#e7ece6, #232c27);
+    --channel-pill-bg: light-dark(#e8f2ee, #1a2d26);
+    --channel-pill-border: light-dark(rgba(27, 94, 75, 0.28), rgba(216, 167, 96, 0.34));
+    --channel-pill-text: light-dark(#144a3b, #e3c28b);
+    --link-color: light-dark(#1b5e4b, #62c4a6);
+    --link-hover: light-dark(#113e31, #8cd9c0);
+    --info-text: light-dark(#1d2722, #efe8dc);
   }
 
   /* Style theme: modern rounded vs Material sharp */
@@ -458,13 +472,21 @@ catch (ignoredError) {
     gap: 6px;
   }
   :where(button:hover:not(:disabled)) { background: var(--accent-hover); filter: none; }
+  :where(button:active:not(:disabled)) { background-image: linear-gradient(var(--state-press-veil), var(--state-press-veil)); transform: scale(0.97); }
   :where(button:disabled) { opacity: 0.45; cursor: default; }
+  @media (prefers-reduced-motion: reduce) {
+    :where(button:active:not(:disabled)),
+    .icon-btn-sm.auto-toggle-btn:active:not(:disabled) { transform: none; }
+  }
   button.ghost { background: transparent; border-color: var(--border-strong); color: var(--text); }
-  button.ghost:hover:not(:disabled) { background: var(--hover-bg); filter: none; }
+  button.ghost:hover:not(:disabled) { background-color: var(--hover-bg); background-image: none; filter: none; }
+  button.ghost:active:not(:disabled) { background-color: var(--hover-bg); background-image: linear-gradient(var(--state-press-veil), var(--state-press-veil)); }
   button.secondary { background: var(--elevated); border-color: var(--border); color: var(--text); padding: 6px 12px; font-size: 0.92em; }
-  button.secondary:hover:not(:disabled) { background: var(--elevated-hover); filter: none; }
+  button.secondary:hover:not(:disabled) { background-color: var(--elevated-hover); background-image: none; filter: none; }
+  button.secondary:active:not(:disabled) { background-color: var(--elevated-hover); background-image: linear-gradient(var(--state-press-veil), var(--state-press-veil)); }
   button.danger { background: transparent; border-color: rgba(251, 113, 133, 0.45); color: var(--danger); padding: 6px 12px; font-size: 0.92em; }
-  button.danger:hover:not(:disabled) { background: var(--danger-bg); border-color: var(--danger); filter: none; }
+  button.danger:hover:not(:disabled) { background-color: var(--danger-bg); background-image: none; border-color: var(--danger); filter: none; }
+  button.danger:active:not(:disabled) { background-color: var(--danger-bg); background-image: linear-gradient(var(--state-press-veil), var(--state-press-veil)); border-color: var(--danger); }
 
   .icon-btn, .icon-btn-sm {
     padding: 0;
@@ -476,21 +498,54 @@ catch (ignoredError) {
     align-items: center;
     justify-content: center;
     flex-shrink: 0;
+    transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease, transform 0.08s ease;
   }
   html[data-style="sharp"] .icon-btn, html[data-style="sharp"] .icon-btn-sm { border-radius: var(--radius-xs); }
   .icon-btn { width: 32px; min-block-size: 32px; min-inline-size: 32px; }
   .icon-btn-sm { width: 26px; min-block-size: 26px; min-inline-size: 26px; }
-  .icon-btn:hover:not(:disabled):not(.primary), .icon-btn-sm:hover:not(:disabled):not(.primary) { background: var(--hover-bg); color: var(--text-strong); filter: none; }
+  .icon-btn:hover:not(:disabled):not(.primary):not(.auto-toggle-btn):not(.active),
+  .icon-btn-sm:hover:not(:disabled):not(.primary):not(.auto-toggle-btn):not(.active) { background-color: var(--hover-bg); background-image: none; color: var(--text-strong); filter: none; }
+  .icon-btn:active:not(:disabled):not(.primary):not(.auto-toggle-btn):not(.active),
+  .icon-btn-sm:active:not(:disabled):not(.primary):not(.auto-toggle-btn):not(.active) { background-color: var(--hover-bg); background-image: linear-gradient(var(--state-press-veil), var(--state-press-veil)); color: var(--text-strong); }
   .icon-btn.primary, .icon-btn-sm.primary { background: var(--accent); color: var(--on-accent); }
-  .icon-btn.primary:hover:not(:disabled), .icon-btn-sm.primary:hover:not(:disabled) { background: var(--accent-hover); color: var(--on-accent); filter: none; }
-  .icon-btn.active, .icon-btn-sm.active { background: var(--selected-bg); color: var(--on-selected); }
-  .icon-btn-sm.danger-hover:hover:not(:disabled), .icon-btn.danger-hover:hover:not(:disabled) { background: var(--danger-bg); color: var(--danger); }
+  .icon-btn.primary:hover:not(:disabled), .icon-btn-sm.primary:hover:not(:disabled) { background-color: var(--accent-hover); background-image: none; color: var(--on-accent); filter: none; }
+  .icon-btn.active, .icon-btn-sm.active { background-color: var(--selected-bg); color: var(--on-selected); }
+  .icon-btn.active:hover:not(:disabled), .icon-btn-sm.active:hover:not(:disabled) { background-color: var(--selected-bg); background-image: linear-gradient(var(--state-hover-veil), var(--state-hover-veil)); color: var(--on-selected); }
+  .icon-btn-sm.danger-hover:hover:not(:disabled), .icon-btn.danger-hover:hover:not(:disabled) { background-color: var(--danger-bg); background-image: none; color: var(--danger); }
 
-  /* Distinct bright wake bolt colors for every active mode */
-  .icon-btn-sm.auto-toggle-btn.wake-all { background: var(--wake-all-bg); color: var(--wake-all-fg); }
-  .icon-btn-sm.auto-toggle-btn.wake-user { background: var(--wake-user-bg); color: var(--wake-user-fg); }
-  .icon-btn-sm.auto-toggle-btn.wake-speakers { background: var(--wake-speakers-bg); color: var(--wake-speakers-fg); }
-  .icon-btn-sm.auto-toggle-btn.wake-call { background: var(--wake-call-bg); color: var(--wake-call-fg); }
+  /* Distinct bright wake bolt colors with state-preserving hover/pressed feedback */
+  .icon-btn-sm.auto-toggle-btn:not(.wake-all):not(.wake-user):not(.wake-speakers):not(.wake-call):hover:not(:disabled) {
+    background-color: var(--hover-bg);
+    background-image: none;
+    border-color: var(--border);
+    color: var(--text-strong);
+  }
+  .icon-btn-sm.auto-toggle-btn:not(.wake-all):not(.wake-user):not(.wake-speakers):not(.wake-call):active:not(:disabled) {
+    background-color: var(--hover-bg);
+    background-image: linear-gradient(var(--state-press-veil), var(--state-press-veil));
+    border-color: var(--border-strong);
+    transform: scale(0.92);
+  }
+  .icon-btn-sm.auto-toggle-btn.wake-all { background-color: var(--wake-all-bg); color: var(--wake-all-fg); }
+  .icon-btn-sm.auto-toggle-btn.wake-user { background-color: var(--wake-user-bg); color: var(--wake-user-fg); }
+  .icon-btn-sm.auto-toggle-btn.wake-speakers { background-color: var(--wake-speakers-bg); color: var(--wake-speakers-fg); }
+  .icon-btn-sm.auto-toggle-btn.wake-call { background-color: var(--wake-call-bg); color: var(--wake-call-fg); }
+  .icon-btn-sm.auto-toggle-btn.wake-all:hover:not(:disabled),
+  .icon-btn-sm.auto-toggle-btn.wake-user:hover:not(:disabled),
+  .icon-btn-sm.auto-toggle-btn.wake-speakers:hover:not(:disabled),
+  .icon-btn-sm.auto-toggle-btn.wake-call:hover:not(:disabled) {
+    background-image: linear-gradient(var(--state-hover-veil), var(--state-hover-veil));
+    border-color: color-mix(in oklab, currentColor 42%, transparent);
+    filter: none;
+  }
+  .icon-btn-sm.auto-toggle-btn.wake-all:active:not(:disabled),
+  .icon-btn-sm.auto-toggle-btn.wake-user:active:not(:disabled),
+  .icon-btn-sm.auto-toggle-btn.wake-speakers:active:not(:disabled),
+  .icon-btn-sm.auto-toggle-btn.wake-call:active:not(:disabled) {
+    background-image: linear-gradient(var(--state-press-veil), var(--state-press-veil));
+    border-color: color-mix(in oklab, currentColor 58%, transparent);
+    transform: scale(0.92);
+  }
 
   @supports not (accent-color: auto) {
     input[type="range"] { -webkit-appearance: none; appearance: none; }
@@ -624,17 +679,20 @@ catch (ignoredError) {
     position: relative;
     transition: background-color 0.12s ease, border-color 0.12s ease, opacity 0.12s ease;
   }
-  .card:hover { background: var(--card-hover); border-color: transparent; }
-  .card.selected { background: var(--card-selected); border-color: var(--border-strong); color: var(--on-selected); box-shadow: var(--shadow-card); }
-  .card.selected:hover { background: var(--card-selected); }
+  .card:hover { background-color: var(--card-hover); background-image: none; border-color: transparent; }
+  .card:active:not(:has(button:active)) { background-image: linear-gradient(var(--state-press-veil), var(--state-press-veil)); }
+  .card.selected { background-color: var(--card-selected); background-image: none; border-color: var(--border-strong); color: var(--on-selected); box-shadow: var(--shadow-card); }
+  .card.selected:hover { background-color: var(--card-selected); background-image: linear-gradient(var(--state-hover-veil), var(--state-hover-veil)); }
   .card.selected::before { content: ''; position: absolute; left: 0; top: 6px; bottom: 6px; width: 3px; border-radius: 2px; background: linear-gradient(180deg, var(--accent), var(--accent-secondary)); }
-  .card.has-custom-color { background: color-mix(in oklab, var(--item-color) 10%, transparent); }
-  .card.has-custom-color::before { content: ''; position: absolute; left: 0; top: 6px; bottom: 6px; width: 3px; border-radius: 2px; background: var(--item-color); }
-  .card.has-custom-color:hover { background: color-mix(in oklab, var(--item-color) 16%, transparent); }
-  .card.has-custom-color.selected { background: color-mix(in oklab, var(--item-color) 22%, transparent); }
-  html[data-color-tint="off"] .card.has-custom-color { background: transparent; }
-  html[data-color-tint="off"] .card.has-custom-color:hover { background: var(--hover-bg); }
-  html[data-color-tint="off"] .card.has-custom-color.selected { background: var(--card-selected); }
+  .card.has-custom-color { background-color: color-mix(in oklab, var(--item-color) 11%, transparent); background-image: none; }
+  .card.has-custom-color::before { content: ''; position: absolute; left: 0; top: 6px; bottom: 6px; width: 3px; border-radius: 2px; background: var(--item-color); box-shadow: inset 0 0 0 0.5px var(--border-strong); }
+  .card.has-custom-color:hover { background-color: color-mix(in oklab, var(--item-color) 14%, transparent); background-image: linear-gradient(var(--state-hover-veil), var(--state-hover-veil)); border-color: var(--border); }
+  .card.has-custom-color.selected { background-color: color-mix(in oklab, var(--item-color) 20%, var(--card-selected)); background-image: none; border-color: color-mix(in oklab, var(--item-color) 42%, var(--border-strong)); box-shadow: var(--shadow-card); }
+  .card.has-custom-color.selected:hover { background-color: color-mix(in oklab, var(--item-color) 22%, var(--card-selected)); background-image: linear-gradient(var(--state-hover-veil), var(--state-hover-veil)); }
+  html[data-color-tint="off"] .card.has-custom-color { background-color: transparent; background-image: none; }
+  html[data-color-tint="off"] .card.has-custom-color:hover { background-color: var(--hover-bg); background-image: none; border-color: transparent; }
+  html[data-color-tint="off"] .card.has-custom-color.selected { background-color: var(--card-selected); background-image: none; border-color: var(--border-strong); }
+  html[data-color-tint="off"] .card.has-custom-color.selected:hover { background-color: var(--card-selected); background-image: linear-gradient(var(--state-hover-veil), var(--state-hover-veil)); }
   html[data-status-bar="off"] .status-bar { display: none !important; }
   .card.is-inactive { opacity: 0.56; }
   @media (forced-colors: active) {
@@ -708,8 +766,10 @@ catch (ignoredError) {
   .feed-controls { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; flex-shrink: 0; max-width: 100%; }
   .feed-tabs { display: inline-flex; border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 2px; gap: 2px; background: var(--input-bg); max-width: 100%; }
   .tab-btn { min-block-size: 28px; background: transparent; border: none; border-radius: var(--radius-xs); color: var(--muted); padding: 4px 12px; font-size: 0.9em; font-weight: 500; white-space: nowrap; }
-  .tab-btn:hover { background: var(--hover-bg); color: var(--text-strong); filter: none; }
-  .tab-btn.active { background: var(--card-selected); color: var(--on-selected); box-shadow: var(--shadow-card), inset 0 0 0 1px var(--border-strong); font-weight: 600; }
+  .tab-btn.tab-icon-btn { min-inline-size: 32px; padding: 4px 8px; }
+  .tab-btn:hover:not(.active) { background-color: var(--hover-bg); background-image: none; color: var(--text-strong); filter: none; }
+  .tab-btn.active { background-color: var(--card-selected); color: var(--on-selected); box-shadow: var(--shadow-card), inset 0 0 0 1px var(--border-strong); font-weight: 600; }
+  .tab-btn.active:hover:not(:disabled) { background-color: var(--card-selected); background-image: linear-gradient(var(--state-hover-veil), var(--state-hover-veil)); color: var(--on-selected); filter: none; }
 
   .export-wrap { position: relative; }
   .export-menu {
@@ -787,10 +847,12 @@ catch (ignoredError) {
   .file-actions { display: flex; gap: 4px; align-items: center; flex-wrap: wrap; }
 
   .files-view { flex: 1; overflow-y: auto; padding: 16px 24px; display: flex; flex-direction: column; gap: 12px; }
-  .file-filter-bar { display: flex; gap: 6px; flex-wrap: wrap; }
+  .file-filter-bar { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
   .file-filter-bar .tab-btn { border: 1px solid var(--border); border-radius: var(--radius-sm); }
+  .files-view-count { margin-left: auto; }
   .files-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 10px; }
   .members-view { flex: 1; overflow-y: auto; padding: 16px 24px; display: flex; flex-direction: column; gap: 12px; }
+  .members-view-header { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
   .members-toolbar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
   .members-toolbar select { min-width: 180px; flex: 0 1 280px; }
   .members-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 10px; }
@@ -824,8 +886,9 @@ catch (ignoredError) {
     display: inline-flex;
     align-items: center;
   }
-  .composer-opt-btn:hover:not(:disabled) { background: var(--hover-bg); color: var(--text-strong); filter: none; }
-  .composer-opt-btn.active { background: var(--selected-bg); border-color: var(--accent); color: var(--on-selected); }
+  .composer-opt-btn:hover:not(:disabled):not(.active) { background-color: var(--hover-bg); background-image: none; color: var(--text-strong); filter: none; }
+  .composer-opt-btn.active { background-color: var(--selected-bg); border-color: var(--accent); color: var(--on-selected); }
+  .composer-opt-btn.active:hover:not(:disabled) { background-color: var(--selected-bg); background-image: linear-gradient(var(--state-hover-veil), var(--state-hover-veil)); border-color: var(--accent); color: var(--on-selected); filter: none; }
 
   form.composer { position: relative; padding: 8px 24px 14px; background: var(--bg); flex-shrink: 0; }
   .mention-popup { position: absolute; left: 24px; right: 24px; bottom: calc(100% + 2px); max-height: 220px; overflow-y: auto; background: var(--elevated); border: 1px solid var(--border-strong); border-radius: var(--radius-md); padding: 5px; box-shadow: var(--shadow-modal); z-index: 45; display: flex; flex-direction: column; gap: 2px; }
@@ -843,38 +906,44 @@ catch (ignoredError) {
 
   .appearance-preview-box { border: 1px solid var(--border-strong); border-radius: var(--radius-md); background: var(--bg); padding: 12px 14px; display: flex; flex-direction: column; gap: 5px; }
   .agent-fields-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
-  .workspace-cards-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 10px; }
-  .workspace-card { background: var(--card); border: 1px solid var(--border); border-radius: var(--radius-md); padding: 11px; display: flex; flex-direction: column; gap: 8px; cursor: pointer; transition: border-color 0.12s ease, background-color 0.12s ease; }
-  .workspace-card:hover { background: var(--card-hover); border-color: var(--border-strong); }
-  .workspace-card.active { border-color: var(--accent-secondary); background: var(--card-selected); box-shadow: var(--shadow-card); }
-  .workspace-card-head { display: flex; align-items: center; gap: 9px; min-width: 0; }
-  .workspace-card-meta { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
-  .workspace-card-name { font-weight: 600; color: var(--text-strong); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .workspace-card-desc { font-size: 0.84em; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .workspace-card-actions { display: flex; align-items: center; justify-content: flex-end; gap: 4px; }
+  .workspace-cards-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 14px; }
+  .workspace-card { background-color: var(--card); border: 1px solid var(--border); border-radius: var(--radius-lg); padding: 16px 18px; min-height: 118px; display: flex; flex-direction: column; justify-content: space-between; gap: 12px; cursor: pointer; transition: border-color 0.12s ease, background-color 0.12s ease, box-shadow 0.12s ease; }
+  .workspace-card:hover { background-color: var(--card-hover); background-image: none; border-color: var(--border-strong); }
+  .workspace-card:active:not(:has(button:active)) { background-image: linear-gradient(var(--state-press-veil), var(--state-press-veil)); }
+  .workspace-card.active { border-color: var(--accent-secondary); background-color: var(--card-selected); box-shadow: var(--shadow-card); }
+  .workspace-card.active:hover { background-color: var(--card-selected); background-image: linear-gradient(var(--state-hover-veil), var(--state-hover-veil)); border-color: var(--accent-secondary); }
+  .workspace-card-head { display: flex; align-items: flex-start; gap: 12px; min-width: 0; }
+  .workspace-card-head .avatar-wrap { width: 44px; height: 44px; }
+  .workspace-card-meta { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+  .workspace-card-name { font-weight: 700; font-size: 1.06em; color: var(--text-strong); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .workspace-card-desc { font-size: 0.9em; color: var(--muted); line-height: 1.45; white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .workspace-card-actions { display: flex; align-items: center; justify-content: flex-end; gap: 4px; padding-top: 8px; border-top: 1px solid var(--border); }
 
   /* Settings Page */
   .settings-page { flex: 1; display: flex; overflow: hidden; background: var(--bg); min-height: 0; }
-  .settings-nav { width: 210px; flex-shrink: 0; background: var(--panel); border-right: 1px solid var(--border); padding: 12px; display: flex; flex-direction: column; gap: 3px; }
+  .settings-nav { width: 210px; flex-shrink: 0; background: var(--panel); border-right: 1px solid var(--border); padding: 12px; display: flex; flex-direction: column; gap: 3px; overflow-y: auto; }
   .settings-back-btn, .settings-nav-btn { justify-content: flex-start; background: transparent; border-radius: var(--radius-sm); padding: 8px 12px; font-size: 0.96em; font-weight: 500; text-align: left; }
   .settings-back-btn { border: 1px solid var(--border); color: var(--text); margin-bottom: 8px; }
   .settings-nav-btn { border: 1px solid transparent; color: var(--muted); }
-  .settings-nav-btn:hover, .settings-back-btn:hover { background: var(--hover-bg); color: var(--text-strong); filter: none; }
-  .settings-nav-btn.active { background: light-dark(rgba(24, 20, 24, 0.06), var(--card-selected)); color: var(--on-selected); box-shadow: inset 3px 0 0 0 var(--accent-secondary); font-weight: 600; }
-  .settings-content { flex: 1; overflow-y: auto; padding: 24px 28px; }
-  .settings-section { max-width: 720px; display: flex; flex-direction: column; gap: 16px; }
+  .settings-nav-btn:hover:not(.active), .settings-back-btn:hover { background-color: var(--hover-bg); background-image: none; color: var(--text-strong); filter: none; }
+  .settings-nav-btn.active { background-color: light-dark(rgba(24, 20, 24, 0.06), var(--card-selected)); color: var(--on-selected); box-shadow: inset 3px 0 0 0 var(--accent-secondary); font-weight: 600; }
+  .settings-nav-btn.active:hover:not(:disabled) { background-color: light-dark(rgba(24, 20, 24, 0.06), var(--card-selected)); background-image: linear-gradient(var(--state-hover-veil), var(--state-hover-veil)); color: var(--on-selected); filter: none; }
+  .settings-content { flex: 1; overflow-y: auto; padding: 24px 32px; }
+  .settings-section { max-width: 1080px; width: 100%; display: flex; flex-direction: column; gap: 16px; }
   .settings-section h2 { font-size: 1.3em; font-weight: 700; color: var(--text-strong); margin: 0; padding-bottom: 10px; border-bottom: 1px solid var(--border); text-wrap: balance; }
   .settings-card { background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius-lg); padding: 18px; display: flex; flex-direction: column; gap: 14px; box-shadow: var(--shadow-card); }
   .settings-actions { display: flex; justify-content: flex-end; gap: 8px; }
   .theme-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
   .theme-swatch-card { background: var(--elevated); border: 1px solid var(--border); border-radius: var(--radius-md); color: var(--text); padding: 10px; display: flex; flex-direction: column; align-items: stretch; gap: 8px; font-weight: 500; font-size: 0.92em; text-align: left; }
-  .theme-swatch-card:hover { background: var(--elevated-hover); border-color: var(--border-strong); filter: none; }
-  .theme-swatch-card.active { border-color: var(--accent-secondary); background: var(--panel); color: var(--text-strong); box-shadow: 0 0 0 1px var(--accent-secondary); }
+  .theme-swatch-card:hover:not(.active) { background-color: var(--elevated-hover); background-image: none; border-color: var(--border-strong); filter: none; }
+  .theme-swatch-card.active { border-color: var(--accent-secondary); background-color: var(--panel); color: var(--text-strong); box-shadow: 0 0 0 1px var(--accent-secondary); }
+  .theme-swatch-card.active:hover:not(:disabled) { background-color: var(--panel); background-image: linear-gradient(var(--state-hover-veil), var(--state-hover-veil)); }
   .theme-preview-strip { height: 14px; display: grid; grid-template-columns: 2fr 2fr 1fr; border-radius: var(--radius-corner); overflow: hidden; }
   .segment-group { display: flex; flex-wrap: wrap; border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 2px; gap: 2px; overflow: hidden; background: var(--input-bg); }
   .segment-btn { flex: 1; min-width: 68px; background: transparent; border: none; border-radius: var(--radius-xs); color: var(--muted); padding: 6px 10px; font-size: 0.92em; font-weight: 500; }
-  .segment-btn:hover:not(:disabled) { background: var(--hover-bg); color: var(--text-strong); filter: none; }
-  .segment-btn.active { background: var(--card-selected); color: var(--on-selected); box-shadow: var(--shadow-card), inset 0 0 0 1px var(--border-strong); font-weight: 600; }
+  .segment-btn:hover:not(:disabled):not(.active) { background-color: var(--hover-bg); background-image: none; color: var(--text-strong); filter: none; }
+  .segment-btn.active { background-color: var(--card-selected); color: var(--on-selected); box-shadow: var(--shadow-card), inset 0 0 0 1px var(--border-strong); font-weight: 600; }
+  .segment-btn.active:hover:not(:disabled) { background-color: var(--card-selected); background-image: linear-gradient(var(--state-hover-veil), var(--state-hover-veil)); color: var(--on-selected); filter: none; }
   .slider-row { display: flex; align-items: center; gap: 12px; }
   .slider-row input[type="range"] { flex: 1; }
   .slider-value-pill { min-width: 48px; text-align: center; }
@@ -1006,11 +1075,18 @@ catch (ignoredError) {
   .member-list-name { font-weight: 500; color: var(--text-strong); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
   .member-list-controls { display: flex; align-items: center; gap: 5px; flex-shrink: 0; }
   .row-pill-btn { min-block-size: 24px; padding: 3px 9px; font-size: 0.85em; border-radius: var(--radius-sm); border: 1px solid var(--border-strong); background: var(--input-bg); color: var(--muted); }
-  .row-pill-btn:hover:not(:disabled) { background: var(--hover-bg); color: var(--text-strong); filter: none; }
-  .row-pill-btn.active-green { background: var(--wake-speakers-bg); border-color: var(--green); color: var(--green); }
-  .row-pill-btn.active-amber { background: var(--wake-user-bg); border-color: var(--warn); color: var(--warn); }
-  .row-pill-btn.active-mention { background: var(--wake-call-bg); border-color: var(--wake-call-fg); color: var(--wake-call-fg); }
-  .row-pill-btn.active-muted { background: var(--danger-bg); border-color: var(--danger); color: var(--danger-text); }
+  .row-pill-btn:hover:not(:disabled):not(.active-green):not(.active-amber):not(.active-mention):not(.active-muted) { background-color: var(--hover-bg); background-image: none; color: var(--text-strong); filter: none; }
+  .row-pill-btn.active-green { background-color: var(--wake-speakers-bg); border-color: var(--green); color: var(--green); }
+  .row-pill-btn.active-amber { background-color: var(--wake-user-bg); border-color: var(--warn); color: var(--warn); }
+  .row-pill-btn.active-mention { background-color: var(--wake-call-bg); border-color: var(--wake-call-fg); color: var(--wake-call-fg); }
+  .row-pill-btn.active-muted { background-color: var(--danger-bg); border-color: var(--danger); color: var(--danger-text); }
+  .row-pill-btn.active-green:hover:not(:disabled),
+  .row-pill-btn.active-amber:hover:not(:disabled),
+  .row-pill-btn.active-mention:hover:not(:disabled),
+  .row-pill-btn.active-muted:hover:not(:disabled) {
+    background-image: linear-gradient(var(--state-hover-veil), var(--state-hover-veil));
+    filter: none;
+  }
   .row-pill-btn.speaker-inactive { opacity: 0.45; }
 
   .stats-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius-xs); padding: 9px 11px; }
@@ -1027,7 +1103,63 @@ catch (ignoredError) {
   .media-preview-stage iframe { width: 100%; height: 60dvh; border: none; background: #fff; border-radius: var(--radius-xs); }
   .media-preview-stage pre { width: 100%; max-height: 60dvh; overflow: auto; margin: 0; white-space: pre-wrap; font-family: "JetBrains Mono", monospace; font-size: 0.92em; }
 
-  .status-bar { min-block-size: 28px; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 4px 16px; border-top: 1px solid var(--border); background: var(--statusbar); color: var(--muted); font-size: 0.85em; flex-shrink: 0; }
+  .status-bar { min-block-size: 28px; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 4px 16px; border-top: 1px solid var(--border); background: var(--statusbar); color: var(--muted); font-size: 0.85em; flex-shrink: 0; cursor: pointer; transition: background-color 0.12s ease, color 0.12s ease; }
+  .status-bar:hover { background-image: linear-gradient(var(--state-hover-veil), var(--state-hover-veil)); color: var(--text-strong); }
+  .status-bar:active { background-image: linear-gradient(var(--state-press-veil), var(--state-press-veil)); }
+  .status-bar:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
+
+  /* AI Guide multi-section layout */
+  .guide-header-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding-bottom: 10px; border-bottom: 1px solid var(--border); }
+  .guide-header-row h2 { border-bottom: none; padding-bottom: 0; }
+  .guide-container { display: flex; flex-direction: column; gap: 16px; }
+  .guide-step-badge { display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; border-radius: var(--radius-pill); background: var(--accent-soft); color: var(--on-accent-soft); font-size: 0.8em; font-weight: 700; flex-shrink: 0; }
+  .guide-title-row { display: flex; align-items: center; gap: 8px; }
+  .guide-client-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 10px; }
+  .guide-client-card { background: var(--elevated); border: 1px solid var(--border); border-radius: var(--radius-md); padding: 12px 14px; display: flex; flex-direction: column; gap: 8px; }
+  .guide-client-name { font-weight: 700; font-size: 0.96em; color: var(--text-strong); }
+  .guide-client-desc { font-size: 0.86em; color: var(--muted); line-height: 1.45; }
+  .guide-kv-list { display: flex; flex-direction: column; gap: 8px; }
+  .guide-kv-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; padding: 8px 12px; border-radius: var(--radius-sm); background: var(--elevated); border: 1px solid var(--border); }
+  .guide-kv-label { font-weight: 600; font-size: 0.9em; color: var(--text-strong); min-width: 120px; }
+  .guide-kv-cmd { flex: 1; min-width: 180px; font-family: "JetBrains Mono", ui-monospace, monospace; font-size: 0.85em; color: var(--text); word-break: break-all; }
+  .guide-pill-row { display: flex; flex-wrap: wrap; gap: 6px; }
+
+  /* Legion Server Dashboard */
+  .server-header-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding-bottom: 10px; border-bottom: 1px solid var(--border); }
+  .server-header-row h2 { border-bottom: none; padding-bottom: 0; }
+  .server-header-controls { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .server-kpi-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
+  .server-kpi-card { background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius-lg); padding: 14px 16px; display: flex; flex-direction: column; gap: 6px; box-shadow: var(--shadow-card); }
+  .server-kpi-label { font-size: 0.82em; font-weight: 600; color: var(--muted); }
+  .server-kpi-value { font-size: 1.55em; font-weight: 700; color: var(--text-strong); font-variant-numeric: tabular-nums; line-height: 1.2; }
+  .server-kpi-sub { font-size: 0.84em; color: var(--muted); line-height: 1.4; }
+  .server-sparkline { width: 100%; height: 34px; display: block; margin-top: 2px; }
+  .server-storage-bar { display: flex; width: 100%; height: 14px; border-radius: var(--radius-pill); overflow: hidden; background: var(--input-bg); border: 1px solid var(--border); }
+  .server-storage-seg { height: 100%; min-width: 0; transition: width 0.25s ease; }
+  .server-storage-seg.db { background: var(--accent); }
+  .server-storage-seg.channels { background: var(--accent-secondary); }
+  .server-storage-seg.files { background: var(--green); }
+  .server-storage-seg.logs { background: var(--warn); }
+  .server-storage-seg.other { background: var(--muted); }
+  .server-storage-legend { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; }
+  .server-legend-item { display: flex; align-items: center; gap: 8px; font-size: 0.88em; color: var(--text); }
+  .server-legend-dot { width: 10px; height: 10px; border-radius: 3px; flex-shrink: 0; }
+  .server-legend-dot.db { background: var(--accent); }
+  .server-legend-dot.channels { background: var(--accent-secondary); }
+  .server-legend-dot.files { background: var(--green); }
+  .server-legend-dot.logs { background: var(--warn); }
+  .server-legend-dot.other { background: var(--muted); }
+  .server-top-channels { display: flex; flex-direction: column; gap: 6px; }
+  .server-top-channel-row { display: grid; grid-template-columns: minmax(110px, 1.2fr) minmax(80px, 2fr) auto; gap: 10px; align-items: center; font-size: 0.88em; }
+  .server-top-channel-name { font-weight: 600; color: var(--text-strong); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .server-top-channel-track { height: 8px; border-radius: var(--radius-pill); background: var(--input-bg); overflow: hidden; border: 1px solid var(--border); }
+  .server-top-channel-fill { height: 100%; background: linear-gradient(90deg, var(--accent), var(--accent-secondary)); border-radius: var(--radius-pill); }
+  .server-top-channel-meta { color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; font-size: 0.86em; }
+  .server-slow-list { display: flex; flex-direction: column; gap: 6px; }
+  .server-slow-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 7px 10px; border-radius: var(--radius-xs); background: var(--elevated); border: 1px solid var(--border); font-size: 0.86em; flex-wrap: wrap; }
+  .server-slow-path { font-family: "JetBrains Mono", ui-monospace, monospace; color: var(--text-strong); word-break: break-all; flex: 1; min-width: 180px; }
+  .server-log-error-banner { padding: 9px 12px; border-radius: var(--radius-sm); background: var(--danger-bg); border: 1px solid var(--danger); color: var(--danger-text); font-family: "JetBrains Mono", ui-monospace, monospace; font-size: 0.84em; white-space: pre-wrap; word-break: break-all; }
+  .server-log-viewer { background: var(--code-bg); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 12px; font-family: "JetBrains Mono", ui-monospace, monospace; font-size: 0.82em; line-height: 1.5; max-height: 360px; overflow: auto; white-space: pre-wrap; word-break: break-all; margin: 0; color: var(--text); }
   .status-group { display: flex; align-items: center; gap: 10px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .status-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--muted); flex-shrink: 0; }
   .status-dot.connected { background: var(--green); }
@@ -1161,6 +1293,7 @@ catch (ignoredError) {
     <symbol id="ico-plug" viewBox="0 0 24 24"><path d="M12 22v-5"/><path d="M9 8V2"/><path d="M15 8V2"/><path d="M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8z"/></symbol>
     <symbol id="ico-upgrade" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><polyline points="16 12 12 8 8 12"/><line x1="12" y1="16" x2="12" y2="8"/></symbol>
     <symbol id="ico-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><line x1="12" y1="16" x2="12" y2="11"/><circle cx="12" cy="7.5" r="0.9" fill="currentColor" stroke="none"/></symbol>
+    <symbol id="ico-server" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="6" rx="1.5"/><rect x="3" y="14" width="18" height="6" rx="1.5"/><circle cx="7" cy="7" r="1" fill="currentColor" stroke="none"/><circle cx="7" cy="17" r="1" fill="currentColor" stroke="none"/><line x1="11" y1="7" x2="17" y2="7"/><line x1="11" y1="17" x2="17" y2="17"/></symbol>
   </defs>
 </svg>
 
@@ -1339,10 +1472,10 @@ catch (ignoredError) {
               <button type="button" data-export-format="csv" data-i18n="export_csv">CSV 내보내기</button>
             </div>
           </div>
-          <div class="feed-tabs">
-            <button id="tabMembersBtn" type="button" class="tab-btn"><svg class="ico-sm"><use href="#ico-person"/></svg><span id="tabMembersCount">멤버</span></button>
-            <button id="tabChatBtn" type="button" class="tab-btn active"><svg class="ico-sm"><use href="#ico-chat"/></svg><span data-i18n="tab_chat">대화</span></button>
-            <button id="tabFilesBtn" type="button" class="tab-btn"><svg class="ico-sm"><use href="#ico-paperclip"/></svg><span id="tabFilesCount">파일</span></button>
+          <div class="feed-tabs" role="tablist">
+            <button id="tabMembersBtn" type="button" class="tab-btn tab-icon-btn" role="tab" aria-selected="false" aria-label="멤버" title="멤버"><svg class="ico-sm"><use href="#ico-person"/></svg></button>
+            <button id="tabChatBtn" type="button" class="tab-btn tab-icon-btn active" role="tab" aria-selected="true" aria-label="대화" title="대화"><svg class="ico-sm"><use href="#ico-chat"/></svg></button>
+            <button id="tabFilesBtn" type="button" class="tab-btn tab-icon-btn" role="tab" aria-selected="false" aria-label="파일" title="파일"><svg class="ico-sm"><use href="#ico-paperclip"/></svg></button>
           </div>
           <button id="feedPaneMenuBtn" type="button" class="icon-btn-sm"><svg class="ico-sm"><use href="#ico-menu"/></svg></button>
         </div>
@@ -1365,6 +1498,7 @@ catch (ignoredError) {
           <button type="button" class="tab-btn" data-file-filter="audio" data-i18n="filter_audio">오디오</button>
           <button type="button" class="tab-btn" data-file-filter="video" data-i18n="filter_video">영상</button>
           <button type="button" class="tab-btn" data-file-filter="doc" data-i18n="filter_doc">문서</button>
+          <span id="filesViewCountBadge" class="pill files-view-count">0</span>
         </div>
         <div id="filesGrid" class="files-grid"></div>
       </div>
@@ -1406,6 +1540,7 @@ catch (ignoredError) {
       <button type="button" class="settings-nav-btn" data-settings-tab="security"><svg class="ico-sm"><use href="#ico-lock"/></svg><span data-i18n="settings_tab_security">보안</span></button>
       <button type="button" class="settings-nav-btn" data-settings-tab="guide"><svg class="ico-sm"><use href="#ico-doc"/></svg><span data-i18n="settings_tab_guide">AI 가이드</span></button>
       <button type="button" class="settings-nav-btn" data-settings-tab="plugins"><svg class="ico-sm"><use href="#ico-plug"/></svg><span data-i18n="settings_tab_plugins">플러그인</span></button>
+      <button type="button" class="settings-nav-btn" data-settings-tab="server"><svg class="ico-sm"><use href="#ico-server"/></svg><span data-i18n="settings_tab_server">서버 상태</span></button>
       <button type="button" class="settings-nav-btn" data-settings-tab="updates"><svg class="ico-sm"><use href="#ico-upgrade"/></svg><span data-i18n="settings_tab_updates">업데이트</span><span id="settingsUpdateDot" class="settings-nav-dot hidden"></span></button>
       <button type="button" class="settings-nav-btn" data-settings-tab="about"><svg class="ico-sm"><use href="#ico-info"/></svg><span data-i18n="settings_tab_about">정보</span></button>
     </nav>
@@ -1434,14 +1569,8 @@ catch (ignoredError) {
       <div id="settingsPanelWorkspaces" class="settings-section hidden">
         <h2 data-i18n="settings_workspaces_heading">워크스페이스 관리</h2>
         <div class="settings-card">
-          <div class="field-row-2">
-            <div class="modal-field"><label for="editLegionNameInput" data-i18n="label_workspace_name">워크스페이스 이름</label><input id="editLegionNameInput" name="legion_name" /></div>
-            <div class="modal-field"><label for="editLegionDescInput" data-i18n="label_workspace_desc">워크스페이스 설명</label><input id="editLegionDescInput" name="legion_description" /></div>
-          </div>
-        </div>
-        <div class="settings-card">
           <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
-            <strong data-i18n="settings_workspaces_heading">워크스페이스 관리</strong>
+            <strong data-i18n="workspaces_list_heading">워크스페이스 목록</strong>
             <button id="settingsAddWorkspaceBtn" type="button" class="secondary"><svg class="ico-sm"><use href="#ico-plus"/></svg><span data-i18n="btn_add_workspace">워크스페이스 추가</span></button>
           </div>
           <div id="settingsWorkspaceCards" class="workspace-cards-grid"></div>
@@ -1474,8 +1603,8 @@ catch (ignoredError) {
             <label data-i18n="label_color_theme">색상 테마</label>
             <div class="theme-grid">
               <button type="button" class="theme-swatch-card active" data-color-theme-choice="legion"><div class="theme-preview-strip"><span style="background:#1a181c;"></span><span style="background:#b91c2e;"></span><span style="background:#e2b448;"></span></div><span data-i18n="theme_legion">리전 시그니처</span></button>
-              <button type="button" class="theme-swatch-card" data-color-theme-choice="classic"><div class="theme-preview-strip"><span style="background:#151821;"></span><span style="background:#eceff5;"></span><span style="background:#2563eb;"></span></div><span data-i18n="theme_classic">클래식 슬레이트</span></button>
-              <button type="button" class="theme-swatch-card" data-color-theme-choice="emerald"><div class="theme-preview-strip"><span style="background:#131b17;"></span><span style="background:#e7efe9;"></span><span style="background:#047857;"></span></div><span data-i18n="theme_emerald">포레스트 에메랄드</span></button>
+              <button type="button" class="theme-swatch-card" data-color-theme-choice="classic"><div class="theme-preview-strip"><span style="background:#171a20;"></span><span style="background:#2b4c7e;"></span><span style="background:#d4b483;"></span></div><span data-i18n="theme_classic">클래식 슬레이트</span></button>
+              <button type="button" class="theme-swatch-card" data-color-theme-choice="emerald"><div class="theme-preview-strip"><span style="background:#171c19;"></span><span style="background:#1b5e4b;"></span><span style="background:#d8a760;"></span></div><span data-i18n="theme_emerald">포레스트 에메랄드</span></button>
             </div>
           </div>
           <div class="field-row-2">
@@ -1667,11 +1796,11 @@ catch (ignoredError) {
       </div>
 
       <div id="settingsPanelGuide" class="settings-section hidden">
-        <h2 data-i18n="settings_guide_heading">AI 가이드</h2>
-        <div class="settings-card">
-          <pre id="aiGuideContent" class="modal-readonly" style="white-space:pre-wrap;line-height:1.5;max-height:56vh;overflow:auto;margin:0;"></pre>
-          <div class="settings-actions"><button id="copyAiGuideBtn" type="button"><svg class="ico-sm"><use href="#ico-copy"/></svg><span data-i18n="btn_copy">복사</span></button></div>
+        <div class="guide-header-row">
+          <h2 data-i18n="settings_guide_heading">AI 가이드</h2>
+          <button id="copyAiGuideBtn" type="button" class="secondary"><svg class="ico-sm"><use href="#ico-copy"/></svg><span data-i18n="guide_copy_all">전체 복사</span></button>
         </div>
+        <div id="aiGuideContainer" class="guide-container"></div>
       </div>
 
       <div id="settingsPanelPlugins" class="settings-section hidden">
@@ -1694,6 +1823,82 @@ catch (ignoredError) {
             <h3 class="settings-card-title" data-i18n="plugins_list_heading">설치된 플러그인</h3>
           </div>
           <div id="pluginsListContainer" class="plugin-list"></div>
+        </div>
+      </div>
+
+      <div id="settingsPanelServer" class="settings-section hidden">
+        <div class="server-header-row">
+          <h2 data-i18n="settings_server_heading">서버 상태</h2>
+          <div class="server-header-controls">
+            <span id="serverStatusBadge" class="pill">-</span>
+            <label class="checkbox-row"><input id="serverAutoRefreshInput" type="checkbox" checked /><span data-i18n="server_auto_refresh">자동 갱신 (3초)</span></label>
+            <button id="serverRefreshBtn" type="button" class="secondary"><svg class="ico-sm"><use href="#ico-refresh"/></svg><span data-i18n="btn_refresh">새로고침</span></button>
+          </div>
+        </div>
+
+        <div class="server-kpi-grid">
+          <div class="server-kpi-card">
+            <span class="server-kpi-label" data-i18n="server_kpi_cpu">CPU 사용률 (legion)</span>
+            <span id="serverCpuValue" class="server-kpi-value">-</span>
+            <svg id="serverCpuSparkline" class="server-sparkline" viewBox="0 0 200 34" preserveAspectRatio="none" aria-hidden="true"></svg>
+          </div>
+          <div class="server-kpi-card">
+            <span class="server-kpi-label" data-i18n="server_kpi_memory">메모리 사용량 (RSS)</span>
+            <span id="serverRssValue" class="server-kpi-value">-</span>
+            <span id="serverCacheSub" class="server-kpi-sub">-</span>
+          </div>
+          <div class="server-kpi-card">
+            <span class="server-kpi-label" data-i18n="server_kpi_process">프로세스 정보</span>
+            <span id="serverUptimeValue" class="server-kpi-value">-</span>
+            <span id="serverProcessSub" class="server-kpi-sub">-</span>
+          </div>
+          <div class="server-kpi-card">
+            <span class="server-kpi-label" data-i18n="server_kpi_connections">연결 및 응답</span>
+            <span id="serverConnValue" class="server-kpi-value">-</span>
+            <span id="serverLatencySub" class="server-kpi-sub">-</span>
+          </div>
+        </div>
+
+        <div class="settings-card">
+          <div class="settings-card-header">
+            <h3 class="settings-card-title" data-i18n="server_storage_heading">저장소 사용량 (data/)</h3>
+            <strong id="serverStorageTotalText">-</strong>
+          </div>
+          <div id="serverStorageBar" class="server-storage-bar"></div>
+          <div id="serverStorageLegend" class="server-storage-legend"></div>
+          <div class="modal-field">
+            <label data-i18n="server_top_channels_heading">채널별 저장소 TOP</label>
+            <div id="serverTopChannelsList" class="server-top-channels"></div>
+          </div>
+        </div>
+
+        <div class="settings-card">
+          <div class="settings-card-header">
+            <h3 class="settings-card-title" data-i18n="server_slow_heading">최근 느린 요청 (300ms 이상)</h3>
+            <span id="serverSlowCountBadge" class="pill">0</span>
+          </div>
+          <div id="serverSlowList" class="server-slow-list"></div>
+        </div>
+
+        <div class="settings-card">
+          <div class="settings-card-header">
+            <h3 class="settings-card-title" data-i18n="server_logs_heading">서버 로그 (legion.log)</h3>
+            <span id="serverLogSummaryText" class="settings-card-desc">-</span>
+          </div>
+          <div id="serverLastErrorBanner" class="server-log-error-banner hidden"></div>
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+            <div class="segment-group" id="serverLogLevelGroup" style="max-width:360px;">
+              <button type="button" class="segment-btn active" data-server-log-level="all" data-i18n="filter_all">전체</button>
+              <button type="button" class="segment-btn" data-server-log-level="error">ERROR</button>
+              <button type="button" class="segment-btn" data-server-log-level="warn">WARN</button>
+              <button type="button" class="segment-btn" data-server-log-level="slow">SLOW</button>
+            </div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;">
+              <button id="serverLogRefreshBtn" type="button" class="secondary"><svg class="ico-sm"><use href="#ico-refresh"/></svg><span data-i18n="btn_refresh">새로고침</span></button>
+              <button id="serverLogDownloadBtn" type="button" class="secondary"><svg class="ico-sm"><use href="#ico-download"/></svg><span data-i18n="server_btn_download_log">로그 다운로드</span></button>
+            </div>
+          </div>
+          <pre id="serverLogViewer" class="server-log-viewer">-</pre>
         </div>
       </div>
 
@@ -1831,7 +2036,7 @@ catch (ignoredError) {
     </div>
   </section>
 
-  <footer id="statusBar" class="status-bar">
+  <footer id="statusBar" class="status-bar" role="button" tabindex="0" title="서버 상태 대시보드 열기">
     <div class="status-group">
       <span id="statusDot" class="status-dot connecting"></span>
       <span id="statusText">연결 중</span>
@@ -2517,7 +2722,31 @@ catch (ignoredError) {
       toast_message_not_found: '{id} 메시지를 찾을 수 없습니다.',
       members_empty: '소속된 멤버가 없습니다.',
       members_add_placeholder: '추가할 에이전트 선택',
-      btn_open_dm: '대화'
+      btn_open_dm: '대화',
+      ctx_jump_message: '원본 메시지로 이동',
+      ctx_copy_id: 'ID 복사',
+      ctx_preview: '미리보기',
+      ctx_download: '다운로드',
+      ctx_remove_member: '채널에서 내보내기',
+      workspaces_list_heading: '워크스페이스 목록',
+      settings_tab_server: '서버 상태',
+      settings_server_heading: '서버 상태',
+      server_auto_refresh: '자동 갱신 (3초)',
+      btn_refresh: '새로고침',
+      server_kpi_cpu: 'CPU 사용률 (legion)',
+      server_kpi_memory: '메모리 사용량 (RSS)',
+      server_kpi_process: '프로세스 정보',
+      server_kpi_connections: '연결 및 응답',
+      server_storage_heading: '저장소 사용량 (data/)',
+      server_top_channels_heading: '채널별 저장소 TOP',
+      server_slow_heading: '최근 느린 요청 (300ms 이상)',
+      server_logs_heading: '서버 로그 (legion.log)',
+      server_btn_download_log: '로그 다운로드',
+      server_no_slow: '최근 300ms 이상 지연된 요청이 없습니다.',
+      server_no_logs: '표시할 로그가 없습니다.',
+      server_no_channels: '저장된 채널 데이터가 없습니다.',
+      status_bar_tooltip: '클릭해 서버 상태 대시보드 열기',
+      guide_copy_all: '전체 복사'
     },
     en: {
       auth_login_badge: 'Sign In',
@@ -2862,7 +3091,31 @@ catch (ignoredError) {
       toast_message_not_found: 'Message {id} not found.',
       members_empty: 'No members assigned.',
       members_add_placeholder: 'Select agent to add',
-      btn_open_dm: 'DM'
+      btn_open_dm: 'DM',
+      ctx_jump_message: 'Jump to message',
+      ctx_copy_id: 'Copy ID',
+      ctx_preview: 'Preview',
+      ctx_download: 'Download',
+      ctx_remove_member: 'Remove from channel',
+      workspaces_list_heading: 'Workspaces',
+      settings_tab_server: 'Server Status',
+      settings_server_heading: 'Server Status',
+      server_auto_refresh: 'Auto-refresh (3s)',
+      btn_refresh: 'Refresh',
+      server_kpi_cpu: 'CPU Usage (legion)',
+      server_kpi_memory: 'Memory Usage (RSS)',
+      server_kpi_process: 'Process Info',
+      server_kpi_connections: 'Connections & Latency',
+      server_storage_heading: 'Storage Usage (data/)',
+      server_top_channels_heading: 'Top Channels by Storage',
+      server_slow_heading: 'Recent Slow Requests (>=300ms)',
+      server_logs_heading: 'Server Logs (legion.log)',
+      server_btn_download_log: 'Download Log',
+      server_no_slow: 'No requests slower than 300ms recently.',
+      server_no_logs: 'No log lines to display.',
+      server_no_channels: 'No channel storage data yet.',
+      status_bar_tooltip: 'Click to open Server Status dashboard',
+      guide_copy_all: 'Copy All'
     }
   };
 
@@ -3220,10 +3473,9 @@ catch (ignoredError) {
   const exportToggleBtn = document.getElementById('exportToggleBtn');
   const exportMenu = document.getElementById('exportMenu');
   const tabMembersBtn = document.getElementById('tabMembersBtn');
-  const tabMembersCount = document.getElementById('tabMembersCount');
   const tabChatBtn = document.getElementById('tabChatBtn');
   const tabFilesBtn = document.getElementById('tabFilesBtn');
-  const tabFilesCount = document.getElementById('tabFilesCount');
+  const filesViewCountBadge = document.getElementById('filesViewCountBadge');
   const channelLimitBanner = document.getElementById('channelLimitBanner');
   const logsElement = document.getElementById('logs');
   const newMsgPill = document.getElementById('newMsgPill');
@@ -3247,8 +3499,6 @@ catch (ignoredError) {
   const editUserNameInput = document.getElementById('editUserNameInput');
   const editUserTitleInput = document.getElementById('editUserTitleInput');
   const editUserDescInput = document.getElementById('editUserDescInput');
-  const editLegionNameInput = document.getElementById('editLegionNameInput');
-  const editLegionDescInput = document.getElementById('editLegionDescInput');
   const settingsWorkspaceCards = document.getElementById('settingsWorkspaceCards');
   const settingsAddWorkspaceBtn = document.getElementById('settingsAddWorkspaceBtn');
   const userAvatarPreview = document.getElementById('userAvatarPreview');
@@ -3303,7 +3553,44 @@ catch (ignoredError) {
   const wakeWebhookUrlInput = document.getElementById('wakeWebhookUrlInput');
   const wakeWebhookTokenInput = document.getElementById('wakeWebhookTokenInput');
   const optionsTestResult = document.getElementById('optionsTestResult');
-  const aiGuideContent = document.getElementById('aiGuideContent');
+  const aiGuideContainer = document.getElementById('aiGuideContainer');
+  const statusBarElement = document.getElementById('statusBar');
+  const serverStatusBadge = document.getElementById('serverStatusBadge');
+  const serverAutoRefreshInput = document.getElementById('serverAutoRefreshInput');
+  const serverRefreshBtn = document.getElementById('serverRefreshBtn');
+  const serverCpuValue = document.getElementById('serverCpuValue');
+  const serverCpuSparkline = document.getElementById('serverCpuSparkline');
+  const serverRssValue = document.getElementById('serverRssValue');
+  const serverCacheSub = document.getElementById('serverCacheSub');
+  const serverUptimeValue = document.getElementById('serverUptimeValue');
+  const serverProcessSub = document.getElementById('serverProcessSub');
+  const serverConnValue = document.getElementById('serverConnValue');
+  const serverLatencySub = document.getElementById('serverLatencySub');
+  const serverStorageTotalText = document.getElementById('serverStorageTotalText');
+  const serverStorageBar = document.getElementById('serverStorageBar');
+  const serverStorageLegend = document.getElementById('serverStorageLegend');
+  const serverTopChannelsList = document.getElementById('serverTopChannelsList');
+  const serverSlowCountBadge = document.getElementById('serverSlowCountBadge');
+  const serverSlowList = document.getElementById('serverSlowList');
+  const serverLogSummaryText = document.getElementById('serverLogSummaryText');
+  const serverLastErrorBanner = document.getElementById('serverLastErrorBanner');
+  const serverLogLevelGroup = document.getElementById('serverLogLevelGroup');
+  const serverLogRefreshBtn = document.getElementById('serverLogRefreshBtn');
+  const serverLogDownloadBtn = document.getElementById('serverLogDownloadBtn');
+  const serverLogViewer = document.getElementById('serverLogViewer');
+  const pendingAgentWakeMutations = new Map();
+  const pendingChannelWakeMutations = new Map();
+  let pointerDownInAgentsList = false;
+  let pointerDownInChannelsList = false;
+  let deferredAgentsRender = false;
+  let deferredChannelsRender = false;
+  let lastRenderedAgentsHtml = '';
+  let lastRenderedChannelsHtml = '';
+  let cachedAiGuideMarkdown = '';
+  let activeSettingsTab = 'profile';
+  let serverStatsPollTimer = null;
+  let activeServerLogLevel = 'all';
+  let serverCpuHistory = [];
   const passwordModalError = document.getElementById('passwordModalError');
   const passwordEnvNotice = document.getElementById('passwordEnvNotice');
   const passwordEditableFields = document.getElementById('passwordEditableFields');
@@ -4431,8 +4718,12 @@ catch (ignoredError) {
       orderedAgents = activeAgents.concat(inactiveAgents);
     }
     agentsPaneCountElement.textContent = String(orderedAgents.length);
+    if (pointerDownInAgentsList) {
+      deferredAgentsRender = true;
+      return;
+    }
 
-    agentsListElement.innerHTML = orderedAgents.map((agent) => {
+    const nextAgentsHtml = orderedAgents.map((agent) => {
       const selectedClass = (activeScope === 'dm' && activeDmAgent === agent.name) ? ' selected' : '';
       const inactiveClass = agent.is_active === false ? ' is-inactive' : '';
       const modeValue = effectiveWakeMode(agent);
@@ -4485,13 +4776,17 @@ catch (ignoredError) {
         + subLine
         + badgesHtml
         + '</div>'
-        + '<div class="card-actions">'
-        + '<button type="button" class="icon-btn-sm auto-toggle-btn' + wakeButtonClassForMode(modeValue) + '" data-action="toggle-agent-auto-wake" data-agent-name="' + escapeHtml(agent.name) + '" title="' + escapeHtml(wakeModeLabel(modeValue)) + '">' + boltIcon + '</button>'
-        + '<button type="button" class="icon-btn-sm" data-action="edit-agent" data-agent-name="' + escapeHtml(agent.name) + '" title="' + escapeHtml(t('ctx_edit')) + '">' + menuIcon + '</button>'
+        + '<div class="card-actions" draggable="false">'
+        + '<button type="button" draggable="false" class="icon-btn-sm auto-toggle-btn' + wakeButtonClassForMode(modeValue) + '" data-action="toggle-agent-auto-wake" data-agent-name="' + escapeHtml(agent.name) + '" title="' + escapeHtml(wakeModeLabel(modeValue)) + '">' + boltIcon + '</button>'
+        + '<button type="button" draggable="false" class="icon-btn-sm" data-action="edit-agent" data-agent-name="' + escapeHtml(agent.name) + '" title="' + escapeHtml(t('ctx_edit')) + '">' + menuIcon + '</button>'
         + '</div>'
         + '</div>'
         + '</div>';
     }).join('');
+    if (nextAgentsHtml !== lastRenderedAgentsHtml) {
+      agentsListElement.innerHTML = nextAgentsHtml;
+      lastRenderedAgentsHtml = nextAgentsHtml;
+    }
   }
 
   function renderChannels(channels) {
@@ -4519,9 +4814,13 @@ catch (ignoredError) {
       orderedChannels = activeChannels.concat(inactiveChannels);
     }
     channelsPaneCountElement.textContent = String(orderedChannels.length);
+    if (pointerDownInChannelsList) {
+      deferredChannelsRender = true;
+      return;
+    }
     const lightEffective = isLightModeEffective();
 
-    channelsListElement.innerHTML = orderedChannels.map((channel) => {
+    const nextChannelsHtml = orderedChannels.map((channel) => {
       const selectedClass = (activeScope === 'channel' && activeChannel === channel.name) ? ' selected' : '';
       const inactiveClass = channel.is_active === false ? ' is-inactive' : '';
       const modeValue = effectiveWakeMode(channel);
@@ -4571,13 +4870,17 @@ catch (ignoredError) {
         + subtitleHtml
         + badgesHtml
         + '</div>'
-        + '<div class="card-actions">'
-        + '<button type="button" class="icon-btn-sm auto-toggle-btn' + wakeButtonClassForMode(modeValue) + '" data-action="toggle-channel-auto-wake" data-channel-name="' + escapeHtml(channel.name) + '" title="' + escapeHtml(wakeModeLabel(modeValue)) + '">' + boltIcon + '</button>'
-        + '<button type="button" class="icon-btn-sm" data-action="edit-channel" data-channel-name="' + escapeHtml(channel.name) + '" title="' + escapeHtml(t('ctx_edit')) + '">' + menuIcon + '</button>'
+        + '<div class="card-actions" draggable="false">'
+        + '<button type="button" draggable="false" class="icon-btn-sm auto-toggle-btn' + wakeButtonClassForMode(modeValue) + '" data-action="toggle-channel-auto-wake" data-channel-name="' + escapeHtml(channel.name) + '" title="' + escapeHtml(wakeModeLabel(modeValue)) + '">' + boltIcon + '</button>'
+        + '<button type="button" draggable="false" class="icon-btn-sm" data-action="edit-channel" data-channel-name="' + escapeHtml(channel.name) + '" title="' + escapeHtml(t('ctx_edit')) + '">' + menuIcon + '</button>'
         + '</div>'
         + '</div>'
         + '</div>';
     }).join('');
+    if (nextChannelsHtml !== lastRenderedChannelsHtml) {
+      channelsListElement.innerHTML = nextChannelsHtml;
+      lastRenderedChannelsHtml = nextChannelsHtml;
+    }
     if (editingOriginalChannelName !== null && channelDialog.open) {
       const openChannel = channels.find((item) => item.name === editingOriginalChannelName);
       if (openChannel) {
@@ -5785,6 +6088,34 @@ catch (ignoredError) {
       deleteButton.addEventListener('click', () => deleteFileRecord(fileRecord));
       actionsElement.appendChild(deleteButton);
     }
+    cardElement.addEventListener('contextmenu', (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      const menuItems = [
+        { icon: 'ico-zoom', label: t('ctx_preview'), onClick: () => openMediaPreviewModal(fileRecord) },
+        { icon: 'ico-download', label: t('ctx_download'), onClick: () => downloadFileRecord(fileRecord) },
+      ];
+      if (fileRecord.message_id && Number(fileRecord.message_id) > 0) {
+        menuItems.push({
+          icon: 'ico-chat',
+          label: t('ctx_jump_message'),
+          onClick: () => jumpToMessageAcrossWorkspace(fileRecord.message_id)
+        });
+      }
+      menuItems.push({
+        icon: 'ico-copy',
+        label: t('ctx_copy_id'),
+        onClick: () => copyText(String(fileRecord.id || ''))
+      });
+      menuItems.push({ separator: true });
+      menuItems.push({
+        icon: 'ico-delete',
+        label: t('ctx_delete'),
+        danger: true,
+        onClick: () => deleteFileRecord(fileRecord)
+      });
+      openCardContextMenu(event.clientX, event.clientY, menuItems);
+    });
     cardElement.appendChild(actionsElement);
     return cardElement;
   }
@@ -5917,7 +6248,19 @@ catch (ignoredError) {
       }
       return true;
     }).length;
-    tabFilesCount.textContent = t('tab_files') + ' ' + visibleCount;
+    const filesLabelWithCount = t('tab_files') + ' (' + visibleCount + ')';
+    if (tabFilesBtn) {
+      tabFilesBtn.title = filesLabelWithCount;
+      tabFilesBtn.setAttribute('aria-label', filesLabelWithCount);
+    }
+    if (tabChatBtn) {
+      const chatLabel = t('tab_chat');
+      tabChatBtn.title = chatLabel;
+      tabChatBtn.setAttribute('aria-label', chatLabel);
+    }
+    if (filesViewCountBadge) {
+      filesViewCountBadge.textContent = t('tab_files') + ' ' + visibleCount;
+    }
   }
 
   function renderFilesArchive() {
@@ -6246,9 +6589,6 @@ catch (ignoredError) {
   }
 
   function updateMembersTabLabel() {
-    if (!tabMembersCount) {
-      return;
-    }
     let memberCount = 0;
     if (activeScope === 'channel' && activeChannel) {
       const channelRecord = cachedChannels.find((channel) => {
@@ -6262,7 +6602,12 @@ catch (ignoredError) {
     else {
       memberCount = cachedAgents.length;
     }
-    tabMembersCount.textContent = t('tab_members') + ' ' + memberCount;
+    if (tabMembersBtn) {
+      const membersLabelWithCount = t('tab_members') + ' (' + memberCount + ')';
+      tabMembersBtn.title = membersLabelWithCount;
+      tabMembersBtn.setAttribute('aria-label', membersLabelWithCount);
+    }
+    return memberCount;
   }
 
   function buildFeedMemberCard(agentRecord, channelRecord) {
@@ -6385,15 +6730,70 @@ catch (ignoredError) {
     actionsRow.appendChild(editButton);
 
     cardElement.appendChild(actionsRow);
+    cardElement.addEventListener('contextmenu', (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      const menuItems = [];
+      if (channelRecord) {
+        const currentAlertMode = getMemberAlertMode(channelRecord, agentName);
+        const currentAlertStyle = getMemberAlertButtonStyle(currentAlertMode);
+        const nextAlertMode = nextMemberAlertMode(currentAlertMode);
+        const nextAlertStyle = getMemberAlertButtonStyle(nextAlertMode);
+        menuItems.push({
+          icon: 'ico-bell',
+          label: currentAlertStyle.label + ' → ' + nextAlertStyle.label,
+          onClick: async () => {
+            await setChannelMemberActive(channelRecord.name, agentName, nextAlertMode);
+            renderFeedMembersView();
+          }
+        });
+        const memberSpeakerSet = new Set(channelRecord.speakers || []);
+        const isCurrentSpeaker = memberSpeakerSet.has(agentName);
+        if (effectiveWakeMode(channelRecord) === 'speakers' || isCurrentSpeaker) {
+          menuItems.push({
+            icon: 'ico-bolt',
+            label: isCurrentSpeaker ? t('member_speaker_off') : t('member_speaker_on'),
+            onClick: async () => {
+              await setChannelMemberSpeaker(channelRecord.name, agentName, !isCurrentSpeaker);
+              renderFeedMembersView();
+            }
+          });
+        }
+      }
+      menuItems.push({ icon: 'ico-bell', label: t('ctx_wake'), onClick: () => triggerManualWake({ agent: agentName }) });
+      menuItems.push({ icon: 'ico-chat', label: t('btn_open_dm'), onClick: () => selectAgentDmView(agentName) });
+      menuItems.push({ icon: 'ico-settings', label: t('ctx_edit'), onClick: () => openAgentDialog(agentName) });
+      if (channelRecord) {
+        menuItems.push({ separator: true });
+        menuItems.push({
+          icon: 'ico-delete',
+          label: t('ctx_remove_member'),
+          danger: true,
+          onClick: async () => {
+            await unassignAgentFromChannel(channelRecord.name, agentName);
+            renderFeedMembersView();
+          }
+        });
+      }
+      openCardContextMenu(event.clientX, event.clientY, menuItems);
+    });
     return cardElement;
   }
 
   function renderFeedMembersView() {
-    updateMembersTabLabel();
+    const totalMemberCount = updateMembersTabLabel();
     if (!membersView) {
       return;
     }
     membersView.replaceChildren();
+
+    const headerRow = document.createElement('div');
+    headerRow.className = 'members-view-header';
+    const countBadge = document.createElement('span');
+    countBadge.className = 'pill';
+    countBadge.textContent = t('tab_members') + ' ' + totalMemberCount;
+    headerRow.appendChild(countBadge);
+    membersView.appendChild(headerRow);
 
     if (activeScope === 'channel' && activeChannel) {
       const channelRecord = cachedChannels.find((channel) => {
@@ -6485,9 +6885,12 @@ catch (ignoredError) {
     activeFeedTab = tabName;
     if (tabMembersBtn) {
       tabMembersBtn.classList.toggle('active', tabName === 'members');
+      tabMembersBtn.setAttribute('aria-selected', tabName === 'members' ? 'true' : 'false');
     }
     tabChatBtn.classList.toggle('active', tabName === 'chat');
+    tabChatBtn.setAttribute('aria-selected', tabName === 'chat' ? 'true' : 'false');
     tabFilesBtn.classList.toggle('active', tabName === 'files');
+    tabFilesBtn.setAttribute('aria-selected', tabName === 'files' ? 'true' : 'false');
     if (membersView) {
       membersView.classList.toggle('hidden', tabName !== 'members');
     }
@@ -7428,6 +7831,24 @@ catch (ignoredError) {
     }
   }
 
+  function updateWakeBoltButtonInPlace(listElement, actionName, attrName, entityName, modeValue) {
+    if (!listElement) {
+      return;
+    }
+    const buttons = listElement.querySelectorAll('button[data-action="' + actionName + '"]');
+    for (const buttonElement of buttons) {
+      if (buttonElement.getAttribute(attrName) === entityName) {
+        buttonElement.classList.remove('wake-all', 'wake-user', 'wake-speakers', 'wake-call');
+        const nextModeClass = wakeButtonClassForMode(modeValue).trim();
+        if (nextModeClass) {
+          buttonElement.classList.add(nextModeClass);
+        }
+        buttonElement.title = wakeModeLabel(modeValue);
+        break;
+      }
+    }
+  }
+
   async function toggleAgentAutoWake(agentName) {
     const agent = cachedAgents.find((item) => item.name === agentName);
     if (!agent) {
@@ -7436,9 +7857,16 @@ catch (ignoredError) {
     const previousWakeMode = agent.wake_mode;
     const previousAutoWake = agent.auto_wake;
     const nextMode = nextWakeMode(effectiveWakeMode(agent), false);
+    const previousPending = pendingAgentWakeMutations.get(agentName);
+    const mutationSeq = previousPending ? (previousPending.seq + 1) : 1;
+    pendingAgentWakeMutations.set(agentName, {
+      seq: mutationSeq,
+      wake_mode: nextMode,
+      auto_wake: nextMode !== 'off'
+    });
     agent.wake_mode = nextMode;
     agent.auto_wake = nextMode !== 'off';
-    renderAgents(cachedAgents);
+    updateWakeBoltButtonInPlace(agentsListElement, 'toggle-agent-auto-wake', 'data-agent-name', agentName, nextMode);
     try {
       const response = await fetch('/api/user/agents/' + encodeURIComponent(agentName), {
         method: 'PUT',
@@ -7450,16 +7878,25 @@ catch (ignoredError) {
         throw new Error(errorData.error || ('HTTP ' + response.status));
       }
       const updatedAgent = await response.json().catch(() => null);
+      const latestPending = pendingAgentWakeMutations.get(agentName);
+      if (!latestPending || latestPending.seq !== mutationSeq) {
+        return;
+      }
+      pendingAgentWakeMutations.delete(agentName);
       if (updatedAgent && updatedAgent.name) {
         Object.assign(agent, updatedAgent);
-        renderAgents(cachedAgents);
+        updateWakeBoltButtonInPlace(agentsListElement, 'toggle-agent-auto-wake', 'data-agent-name', agentName, effectiveWakeMode(agent));
       }
     }
     catch (error) {
-      agent.wake_mode = previousWakeMode;
-      agent.auto_wake = previousAutoWake;
-      renderAgents(cachedAgents);
-      showStatusError(error.message);
+      const latestPending = pendingAgentWakeMutations.get(agentName);
+      if (latestPending && latestPending.seq === mutationSeq) {
+        pendingAgentWakeMutations.delete(agentName);
+        agent.wake_mode = previousWakeMode;
+        agent.auto_wake = previousAutoWake;
+        updateWakeBoltButtonInPlace(agentsListElement, 'toggle-agent-auto-wake', 'data-agent-name', agentName, effectiveWakeMode(agent));
+        showStatusError(error.message);
+      }
     }
   }
 
@@ -7471,9 +7908,16 @@ catch (ignoredError) {
     const previousWakeMode = channelInfo.wake_mode;
     const previousAutoWake = channelInfo.auto_wake;
     const nextMode = nextWakeMode(effectiveWakeMode(channelInfo), true);
+    const previousPending = pendingChannelWakeMutations.get(channelName);
+    const mutationSeq = previousPending ? (previousPending.seq + 1) : 1;
+    pendingChannelWakeMutations.set(channelName, {
+      seq: mutationSeq,
+      wake_mode: nextMode,
+      auto_wake: nextMode !== 'off'
+    });
     channelInfo.wake_mode = nextMode;
     channelInfo.auto_wake = nextMode !== 'off';
-    renderChannels(cachedChannels);
+    updateWakeBoltButtonInPlace(channelsListElement, 'toggle-channel-auto-wake', 'data-channel-name', channelName, nextMode);
     try {
       const response = await fetch('/api/user/channels/' + encodeURIComponent(channelName), {
         method: 'PUT',
@@ -7485,16 +7929,25 @@ catch (ignoredError) {
         throw new Error(errorData.error || ('HTTP ' + response.status));
       }
       const updatedChannel = await response.json().catch(() => null);
+      const latestPending = pendingChannelWakeMutations.get(channelName);
+      if (!latestPending || latestPending.seq !== mutationSeq) {
+        return;
+      }
+      pendingChannelWakeMutations.delete(channelName);
       if (updatedChannel && updatedChannel.name) {
         Object.assign(channelInfo, updatedChannel);
-        renderChannels(cachedChannels);
+        updateWakeBoltButtonInPlace(channelsListElement, 'toggle-channel-auto-wake', 'data-channel-name', channelName, effectiveWakeMode(channelInfo));
       }
     }
     catch (error) {
-      channelInfo.wake_mode = previousWakeMode;
-      channelInfo.auto_wake = previousAutoWake;
-      renderChannels(cachedChannels);
-      showStatusError(error.message);
+      const latestPending = pendingChannelWakeMutations.get(channelName);
+      if (latestPending && latestPending.seq === mutationSeq) {
+        pendingChannelWakeMutations.delete(channelName);
+        channelInfo.wake_mode = previousWakeMode;
+        channelInfo.auto_wake = previousAutoWake;
+        updateWakeBoltButtonInPlace(channelsListElement, 'toggle-channel-auto-wake', 'data-channel-name', channelName, effectiveWakeMode(channelInfo));
+        showStatusError(error.message);
+      }
     }
   }
 
@@ -7718,7 +8171,21 @@ catch (ignoredError) {
     deleteUserAvatarBtn.classList.toggle('hidden', !currentUserHasAvatar);
 
     cachedAgents = overview.agents || [];
+    for (const agentItem of cachedAgents) {
+      const pendingAgent = pendingAgentWakeMutations.get(agentItem.name);
+      if (pendingAgent) {
+        agentItem.wake_mode = pendingAgent.wake_mode;
+        agentItem.auto_wake = pendingAgent.auto_wake;
+      }
+    }
     cachedChannels = overview.channels || [];
+    for (const channelItem of cachedChannels) {
+      const pendingChannel = pendingChannelWakeMutations.get(channelItem.name);
+      if (pendingChannel) {
+        channelItem.wake_mode = pendingChannel.wake_mode;
+        channelItem.auto_wake = pendingChannel.auto_wake;
+      }
+    }
     allLogs = overview.messages || [];
     cachedFiles = overview.files || [];
 
@@ -7814,65 +8281,275 @@ catch (ignoredError) {
     }
   }
 
+  function createGuideCopyRow(commandText, copyLabel) {
+    const rowElement = document.createElement('div');
+    rowElement.className = 'modal-copy-row';
+    const textSpan = document.createElement('span');
+    textSpan.textContent = commandText;
+    const copyButton = document.createElement('button');
+    copyButton.type = 'button';
+    copyButton.className = 'secondary';
+    copyButton.innerHTML = svgIconMarkup('ico-copy', true) + '<span>' + escapeHtml(copyLabel) + '</span>';
+    copyButton.addEventListener('click', () => {
+      copyText(commandText, copyButton);
+    });
+    rowElement.appendChild(textSpan);
+    rowElement.appendChild(copyButton);
+    return rowElement;
+  }
+
   function populateAiGuideContent() {
     const serverOrigin = window.location.origin;
-    if (currentLanguage === 'en') {
-      aiGuideContent.textContent = [
-        '# Legion Multi-Agent Integration Guide',
-        '',
-        '## 1. Connect Setup (Run once in your project root)',
-        '- Providers: claude | antigravity | gemini | cursor | codex',
-        '  vexillum --server-host ' + serverOrigin + ' --agent-token <TOKEN> connect <provider>',
-        '  (vexillum automatically isolates profiles when multiple agents share a folder.)',
-        '',
-        '## 2. Launching Each AI Client',
-        '- Claude Code: claude --dangerously-load-development-channels server:legion',
-        '- Antigravity: Open the project in Antigravity (.agents/plugins/legion/ auto-loads) + background wait',
-        '- Gemini CLI: gemini (loads .gemini/settings.json & GEMINI.md)',
-        '- Cursor: cursor . (loads .cursor/mcp.json & .cursor/rules/legion.mdc)',
-        '- Codex: codex (loads .codex/config.toml & AGENTS.md)',
-        '- Remote HTTP MCP: ' + serverOrigin + '/mcp?token=<TOKEN>',
-        '',
-        '## 3. MCP Reconnect After Updating vexillum',
-        '- Claude Code: /mcp reconnect legion (or /mcp -> legion -> Reconnect)',
-        '- Gemini CLI: /mcp refresh',
-        '- Codex: /mcp (restart codex after binary update)',
-        '- Antigravity / Cursor: Refresh MCP / Plugins in settings',
-        '',
-        '## 4. Wake Loop & Token Efficiency',
-        '- Zero-token background wait: vexillum --server-host ' + serverOrigin + ' --agent-token <TOKEN> wait',
-        '- Messages tagged [no-reply] are read-only notifications.',
-        '- Use send(to, msg, reply_to?, call?, call_all?, no_reply?) for targeted wake.'
-      ].join('\n');
+    const isEnglish = currentLanguage === 'en';
+    const copyLabel = t('btn_copy');
+    const tokenPlaceholder = isEnglish ? '<TOKEN>' : '<토큰>';
+    const providerPlaceholder = isEnglish ? '<provider>' : '<공급자>';
+    const connectCommand = 'vexillum --server-host ' + serverOrigin + ' --agent-token ' + tokenPlaceholder + ' connect ' + providerPlaceholder;
+    const mcpEndpointUrl = serverOrigin + '/mcp?token=' + tokenPlaceholder;
+    const waitCommand = 'vexillum --server-host ' + serverOrigin + ' --agent-token ' + tokenPlaceholder + ' wait';
+
+    cachedAiGuideMarkdown = isEnglish
+      ? [
+          '# Legion Multi-Agent Integration Guide',
+          '',
+          '## 1. Connect Setup (Run once in your project root)',
+          '- Providers: claude | antigravity | gemini | cursor | codex',
+          '  ' + connectCommand,
+          '- Remote HTTP MCP: ' + mcpEndpointUrl,
+          '',
+          '## 2. Launching Each AI Client',
+          '- Claude Code: claude --dangerously-load-development-channels server:legion',
+          '- Antigravity: Open project (.agents/plugins/legion/ auto-loads) + background wait',
+          '- Gemini CLI: gemini (.gemini/settings.json & GEMINI.md)',
+          '- Cursor: cursor . (.cursor/mcp.json & .cursor/rules/legion.mdc)',
+          '- Codex: codex (.codex/config.toml & AGENTS.md)',
+          '',
+          '## 3. MCP Reconnect After Updating vexillum',
+          '- Claude Code: /mcp reconnect legion',
+          '- Gemini CLI: /mcp refresh',
+          '- Codex: /mcp',
+          '- Antigravity / Cursor: Refresh MCP / Plugins in settings',
+          '',
+          '## 4. Wake Loop & Token Efficiency',
+          '- Zero-token wait: ' + waitCommand,
+          '- Messages tagged [no-reply] are read-only notifications.',
+          '- Use send(to, msg, reply_to?, call?, call_all?, no_reply?) for targeted wake.'
+        ].join('\n')
+      : [
+          '# Legion 에이전트 연동 가이드',
+          '',
+          '## 1. 연결 등록 (프로젝트 루트 폴더에서 1회 실행)',
+          '- 지원 공급자: claude | antigravity | gemini | cursor | codex',
+          '  ' + connectCommand,
+          '- 원격 HTTP MCP: ' + mcpEndpointUrl,
+          '',
+          '## 2. AI 클라이언트별 실행 방법',
+          '- Claude Code: claude --dangerously-load-development-channels server:legion',
+          '- Antigravity: 프로젝트 폴더 열기 (.agents/plugins/legion/ 자동 로드) + 백그라운드 wait',
+          '- Gemini CLI: gemini (.gemini/settings.json 및 GEMINI.md 자동 로드)',
+          '- Cursor: cursor . (.cursor/mcp.json 및 .cursor/rules/legion.mdc 자동 로드)',
+          '- Codex: codex (.codex/config.toml 및 AGENTS.md 자동 로드)',
+          '',
+          '## 3. vexillum 업데이트 후 MCP 재연결',
+          '- Claude Code: /mcp reconnect legion',
+          '- Gemini CLI: /mcp refresh',
+          '- Codex: /mcp',
+          '- Antigravity / Cursor: 설정에서 MCP / 플러그인 새로고침',
+          '',
+          '## 4. 깨우기 정책 및 토큰 절약',
+          '- 제로 토큰 대기: ' + waitCommand,
+          '- [no-reply] 태그 메시지는 수신 전용 알림입니다.',
+          '- send(to, msg, reply_to?, call?, call_all?, no_reply?) 옵션으로 필요한 대상만 선택 호출하세요.'
+        ].join('\n');
+
+    if (!aiGuideContainer) {
       return;
     }
-    aiGuideContent.textContent = [
-      '# Legion 에이전트 연동 가이드',
-      '',
-      '## 1. 연결 등록 (프로젝트 루트 폴더에서 1회 실행)',
-      '- 지원 공급자: claude | antigravity | gemini | cursor | codex',
-      '  vexillum --server-host ' + serverOrigin + ' --agent-token <토큰> connect <공급자>',
-      '  (같은 폴더에 여러 에이전트를 붙여도 자동으로 프로필이 분리됩니다.)',
-      '',
-      '## 2. AI 클라이언트별 실행 방법',
-      '- Claude Code: claude --dangerously-load-development-channels server:legion',
-      '- Antigravity: 프로젝트 폴더 열기 (.agents/plugins/legion/ 자동 로드) + 백그라운드 wait',
-      '- Gemini CLI: gemini (.gemini/settings.json 및 GEMINI.md 자동 로드)',
-      '- Cursor: cursor . (.cursor/mcp.json 및 .cursor/rules/legion.mdc 자동 로드)',
-      '- Codex: codex (.codex/config.toml 및 AGENTS.md 자동 로드)',
-      '- 원격 HTTP MCP: ' + serverOrigin + '/mcp?token=<토큰>',
-      '',
-      '## 3. vexillum 업데이트 후 MCP 재연결',
-      '- Claude Code: /mcp reconnect legion (또는 /mcp → legion → Reconnect)',
-      '- Gemini CLI: /mcp refresh',
-      '- Codex: /mcp (바이너리 업데이트 후에는 codex 재실행)',
-      '- Antigravity / Cursor: 설정에서 MCP / 플러그인 새로고침',
-      '',
-      '## 4. 깨우기 정책 및 토큰 절약',
-      '- 제로 토큰 대기: vexillum --server-host ' + serverOrigin + ' --agent-token <토큰> wait',
-      '- [no-reply] 태그 메시지는 수신 전용 알림이므로 불필요한 자동 회신을 보내지 마세요.',
-      '- send(to, msg, reply_to?, call?, call_all?, no_reply?) 옵션으로 필요한 대상만 선택 호출하세요.'
-    ].join('\n');
+    aiGuideContainer.replaceChildren();
+
+    const makeSectionCard = (stepNumber, titleText, descText) => {
+      const cardElement = document.createElement('div');
+      cardElement.className = 'settings-card';
+      const headerElement = document.createElement('div');
+      headerElement.className = 'guide-title-row';
+      const badgeElement = document.createElement('span');
+      badgeElement.className = 'guide-step-badge';
+      badgeElement.textContent = String(stepNumber);
+      const titleElement = document.createElement('h3');
+      titleElement.className = 'settings-card-title';
+      titleElement.textContent = titleText;
+      headerElement.appendChild(badgeElement);
+      headerElement.appendChild(titleElement);
+      cardElement.appendChild(headerElement);
+      if (descText) {
+        const descElement = document.createElement('p');
+        descElement.className = 'settings-card-desc';
+        descElement.textContent = descText;
+        cardElement.appendChild(descElement);
+      }
+      return cardElement;
+    };
+
+    const connectCard = makeSectionCard(
+      1,
+      isEnglish ? 'Quick Connect Setup' : '빠른 연결 등록 (connect)',
+      isEnglish
+        ? 'Run once in your project root. Multiple agents sharing a folder are automatically isolated.'
+        : '프로젝트 루트 폴더에서 1회 실행합니다. 같은 폴더에 여러 에이전트를 붙여도 프로필이 자동 분리됩니다.'
+    );
+    const providerRow = document.createElement('div');
+    providerRow.className = 'guide-pill-row';
+    ['claude', 'antigravity', 'gemini', 'cursor', 'codex'].forEach((providerName) => {
+      const pillElement = document.createElement('span');
+      pillElement.className = 'pill';
+      pillElement.textContent = providerName;
+      providerRow.appendChild(pillElement);
+    });
+    connectCard.appendChild(providerRow);
+    const connectField = document.createElement('div');
+    connectField.className = 'modal-field';
+    const connectLabel = document.createElement('label');
+    connectLabel.textContent = isEnglish ? 'CLI Connect Command' : 'CLI 등록 명령어';
+    connectField.appendChild(connectLabel);
+    connectField.appendChild(createGuideCopyRow(connectCommand, copyLabel));
+    connectCard.appendChild(connectField);
+    const mcpField = document.createElement('div');
+    mcpField.className = 'modal-field';
+    const mcpLabel = document.createElement('label');
+    mcpLabel.textContent = isEnglish ? 'Remote HTTP MCP Endpoint' : '원격 HTTP MCP 주소';
+    mcpField.appendChild(mcpLabel);
+    mcpField.appendChild(createGuideCopyRow(mcpEndpointUrl, copyLabel));
+    connectCard.appendChild(mcpField);
+    aiGuideContainer.appendChild(connectCard);
+
+    const clientsCard = makeSectionCard(
+      2,
+      isEnglish ? 'Launching Each AI Client' : 'AI 클라이언트별 실행 방법',
+      isEnglish
+        ? 'Start each client in the connected project directory.'
+        : '연결 등록을 마친 프로젝트 폴더에서 각 AI 클라이언트를 실행합니다.'
+    );
+    const clientsGrid = document.createElement('div');
+    clientsGrid.className = 'guide-client-grid';
+    const clientEntries = [
+      {
+        name: 'Claude Code',
+        desc: isEnglish ? 'Loads MCP channel server directly.' : 'MCP 채널 서버를 직접 로드해 실시간 웨이크를 수신합니다.',
+        cmd: 'claude --dangerously-load-development-channels server:legion'
+      },
+      {
+        name: 'Antigravity',
+        desc: isEnglish ? 'Auto-loads .agents/plugins/legion/ with background wait.' : '.agents/plugins/legion/ 자동 로드 + 백그라운드 wait 루프',
+        cmd: waitCommand
+      },
+      {
+        name: 'Gemini CLI',
+        desc: isEnglish ? 'Loads .gemini/settings.json and GEMINI.md automatically.' : '.gemini/settings.json 및 GEMINI.md 자동 로드',
+        cmd: 'gemini'
+      },
+      {
+        name: 'Cursor',
+        desc: isEnglish ? 'Loads .cursor/mcp.json and .cursor/rules/legion.mdc.' : '.cursor/mcp.json 및 .cursor/rules/legion.mdc 자동 로드',
+        cmd: 'cursor .'
+      },
+      {
+        name: 'Codex',
+        desc: isEnglish ? 'Loads .codex/config.toml and AGENTS.md automatically.' : '.codex/config.toml 및 AGENTS.md 자동 로드',
+        cmd: 'codex'
+      }
+    ];
+    for (const clientEntry of clientEntries) {
+      const itemCard = document.createElement('div');
+      itemCard.className = 'guide-client-card';
+      const nameDiv = document.createElement('div');
+      nameDiv.className = 'guide-client-name';
+      nameDiv.textContent = clientEntry.name;
+      const descDiv = document.createElement('div');
+      descDiv.className = 'guide-client-desc';
+      descDiv.textContent = clientEntry.desc;
+      itemCard.appendChild(nameDiv);
+      itemCard.appendChild(descDiv);
+      itemCard.appendChild(createGuideCopyRow(clientEntry.cmd, copyLabel));
+      clientsGrid.appendChild(itemCard);
+    }
+    clientsCard.appendChild(clientsGrid);
+    aiGuideContainer.appendChild(clientsCard);
+
+    const reconnectCard = makeSectionCard(
+      3,
+      isEnglish ? 'MCP Reconnect After Updating vexillum' : 'vexillum 업데이트 후 MCP 재연결',
+      isEnglish
+        ? 'Reconnect active sessions so they load the updated binary.'
+        : '바이너리 업데이트 후 활성 세션이 새 MCP 서버를 다시 읽도록 재연결합니다.'
+    );
+    const reconnectList = document.createElement('div');
+    reconnectList.className = 'guide-kv-list';
+    const reconnectEntries = [
+      { label: 'Claude Code', cmd: '/mcp reconnect legion' },
+      { label: 'Gemini CLI', cmd: '/mcp refresh' },
+      { label: 'Codex', cmd: '/mcp' },
+      { label: 'Antigravity / Cursor', cmd: isEnglish ? 'Refresh MCP / Plugins in Settings' : '설정에서 MCP / 플러그인 새로고침', noCopy: true }
+    ];
+    for (const reconnectEntry of reconnectEntries) {
+      const row = document.createElement('div');
+      row.className = 'guide-kv-row';
+      const labelSpan = document.createElement('span');
+      labelSpan.className = 'guide-kv-label';
+      labelSpan.textContent = reconnectEntry.label;
+      const cmdSpan = document.createElement('span');
+      cmdSpan.className = 'guide-kv-cmd';
+      cmdSpan.textContent = reconnectEntry.cmd;
+      row.appendChild(labelSpan);
+      row.appendChild(cmdSpan);
+      if (!reconnectEntry.noCopy) {
+        const copyButton = document.createElement('button');
+        copyButton.type = 'button';
+        copyButton.className = 'secondary';
+        copyButton.innerHTML = svgIconMarkup('ico-copy', true) + '<span>' + escapeHtml(copyLabel) + '</span>';
+        copyButton.addEventListener('click', () => {
+          copyText(reconnectEntry.cmd, copyButton);
+        });
+        row.appendChild(copyButton);
+      }
+      reconnectList.appendChild(row);
+    }
+    reconnectCard.appendChild(reconnectList);
+    aiGuideContainer.appendChild(reconnectCard);
+
+    const wakeCard = makeSectionCard(
+      4,
+      isEnglish ? 'Zero-Token Wake Loop & Message Options' : '무토큰 대기 루프 & 메시지 옵션',
+      isEnglish
+        ? 'Use background waiting instead of LLM polling, and target only needed agents.'
+        : 'LLM 폴링 대신 백그라운드 wait로 대기하고, 필요한 대상만 호출해 토큰을 절약합니다.'
+    );
+    wakeCard.appendChild(createGuideCopyRow(waitCommand, copyLabel));
+    const tipGrid = document.createElement('div');
+    tipGrid.className = 'guide-client-grid';
+    const tipEntries = isEnglish
+      ? [
+          { title: '[no-reply] Tag', body: 'Read-only notification message. Receiving agents do not need to send an automatic reply.' },
+          { title: 'send(...) Options', body: 'send(to, msg, reply_to?, call?, call_all?, no_reply?) lets you wake specific targets cleanly.' }
+        ]
+      : [
+          { title: '[no-reply] 태그', body: '수신 전용 알림 메시지입니다. 불필요한 자동 회신을 보내지 않도록 처리합니다.' },
+          { title: 'send(...) 옵션', body: 'send(to, msg, reply_to?, call?, call_all?, no_reply?) 인자로 필요한 대상만 정확히 호출할 수 있습니다.' }
+        ];
+    for (const tipEntry of tipEntries) {
+      const tipCard = document.createElement('div');
+      tipCard.className = 'guide-client-card';
+      const titleDiv = document.createElement('div');
+      titleDiv.className = 'guide-client-name';
+      titleDiv.textContent = tipEntry.title;
+      const bodyDiv = document.createElement('div');
+      bodyDiv.className = 'guide-client-desc';
+      bodyDiv.textContent = tipEntry.body;
+      tipCard.appendChild(titleDiv);
+      tipCard.appendChild(bodyDiv);
+      tipGrid.appendChild(tipCard);
+    }
+    wakeCard.appendChild(tipGrid);
+    aiGuideContainer.appendChild(wakeCard);
   }
 
   function updateAboutPanel() {
@@ -7901,7 +8578,249 @@ catch (ignoredError) {
     }
   }
 
+  function formatDurationCompact(totalSeconds) {
+    const safeSeconds = Math.max(0, Math.floor(Number(totalSeconds || 0)));
+    const days = Math.floor(safeSeconds / 86400);
+    const hours = Math.floor((safeSeconds % 86400) / 3600);
+    const minutes = Math.floor((safeSeconds % 3600) / 60);
+    const seconds = safeSeconds % 60;
+    if (days > 0) {
+      return days + 'd ' + hours + 'h ' + minutes + 'm';
+    }
+    if (hours > 0) {
+      return hours + 'h ' + minutes + 'm';
+    }
+    if (minutes > 0) {
+      return minutes + 'm ' + seconds + 's';
+    }
+    return seconds + 's';
+  }
+
+  function renderCpuSparkline(values) {
+    if (!serverCpuSparkline) {
+      return;
+    }
+    const width = 200;
+    const height = 34;
+    if (!values.length) {
+      serverCpuSparkline.innerHTML = '';
+      return;
+    }
+    const maxValue = Math.max(10, ...values);
+    const stepX = values.length > 1 ? (width / (values.length - 1)) : width;
+    const points = values.map((sampleValue, index) => {
+      const pointX = (index * stepX).toFixed(1);
+      const normalized = Math.min(1, Math.max(0, sampleValue / maxValue));
+      const pointY = (height - 3 - (normalized * (height - 6))).toFixed(1);
+      return pointX + ',' + pointY;
+    });
+    const lastX = values.length > 1 ? width : width;
+    const areaPoints = '0,' + height + ' ' + points.join(' ') + ' ' + lastX + ',' + height;
+    serverCpuSparkline.innerHTML = '<polygon points="' + areaPoints + '" fill="var(--accent-soft)" />'
+      + '<polyline points="' + points.join(' ') + '" fill="none" stroke="var(--accent)" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" />';
+  }
+
+  async function loadServerStats() {
+    if (!userPassword || !serverCpuValue) {
+      return;
+    }
+    try {
+      const response = await fetch('/api/user/server-stats', { headers: buildAuthOnlyHeaders() });
+      if (!response.ok) {
+        if (serverStatusBadge) {
+          serverStatusBadge.className = 'pill danger';
+          serverStatusBadge.textContent = 'HTTP ' + response.status;
+        }
+        return;
+      }
+      const stats = await response.json();
+      const processInfo = stats.process || {};
+      const cacheInfo = stats.memory_cache || {};
+      const connInfo = stats.connections || {};
+      const reqInfo = stats.requests || {};
+      const storageInfo = stats.storage || {};
+      const logInfo = stats.logs || {};
+
+      if (serverStatusBadge) {
+        serverStatusBadge.className = 'pill green';
+        serverStatusBadge.textContent = 'v' + (stats.version || '-') + ' · ' + (stats.service_kind || 'standalone');
+      }
+
+      const cpuPercent = Number(processInfo.cpu_percent || 0);
+      serverCpuValue.textContent = cpuPercent.toFixed(1) + '%';
+      serverCpuHistory.push(cpuPercent);
+      if (serverCpuHistory.length > 20) {
+        serverCpuHistory.shift();
+      }
+      renderCpuSparkline(serverCpuHistory);
+
+      serverRssValue.textContent = formatBytes(processInfo.rss_bytes || 0);
+      serverCacheSub.textContent = (cacheInfo.stream_count || 0) + ' streams · '
+        + (cacheInfo.indexed_messages || 0).toLocaleString() + ' idx · '
+        + (cacheInfo.tail_cached_messages || 0).toLocaleString() + ' tail';
+
+      serverUptimeValue.textContent = formatDurationCompact(processInfo.uptime_seconds || 0);
+      const fdText = (typeof processInfo.open_fds === 'number')
+        ? (processInfo.open_fds + (typeof processInfo.max_fds === 'number' ? ('/' + processInfo.max_fds) : ''))
+        : '-';
+      serverProcessSub.textContent = 'PID ' + (processInfo.pid || '-') + ' · FD ' + fdText;
+
+      serverConnValue.textContent = 'SSE ' + (connInfo.sse_clients || 0) + ' · Wake ' + (connInfo.wake_connected_agents || 0);
+      serverLatencySub.textContent = 'avg ' + (reqInfo.avg_latency_ms || 0) + 'ms · p95 ' + (reqInfo.p95_latency_ms || 0)
+        + 'ms · 5xx ' + (reqInfo.error_5xx || 0);
+
+      const totalStorageBytes = Number(storageInfo.total_bytes || 0);
+      serverStorageTotalText.textContent = formatBytes(totalStorageBytes);
+      const segments = [
+        { key: 'db', label: 'DB', bytes: Number(storageInfo.db_bytes || 0) },
+        { key: 'channels', label: currentLanguage === 'en' ? 'Segments' : '채널 세그먼트', bytes: Number(storageInfo.channels_bytes || 0) },
+        { key: 'files', label: (currentLanguage === 'en' ? 'Files' : '첨부 파일') + ' (' + (storageInfo.files_count || 0) + ')', bytes: Number(storageInfo.files_bytes || 0) },
+        { key: 'logs', label: (currentLanguage === 'en' ? 'Logs' : '로그') + ' (' + (storageInfo.logs_file_count || 0) + ')', bytes: Number(storageInfo.logs_bytes || 0) },
+        { key: 'other', label: currentLanguage === 'en' ? 'Other' : '기타', bytes: Number(storageInfo.other_bytes || 0) }
+      ];
+      if (totalStorageBytes > 0) {
+        serverStorageBar.innerHTML = segments.map((seg) => {
+          const pct = (seg.bytes / totalStorageBytes) * 100;
+          if (pct <= 0) {
+            return '';
+          }
+          return '<div class="server-storage-seg ' + seg.key + '" style="width:' + pct.toFixed(2) + '%" title="' + escapeHtml(seg.label + ': ' + formatBytes(seg.bytes)) + '"></div>';
+        }).join('');
+      }
+      else {
+        serverStorageBar.innerHTML = '';
+      }
+      serverStorageLegend.innerHTML = segments.map((seg) => {
+        return '<div class="server-legend-item"><span class="server-legend-dot ' + seg.key + '"></span><span>' + escapeHtml(seg.label) + '</span><strong>' + escapeHtml(formatBytes(seg.bytes)) + '</strong></div>';
+      }).join('');
+
+      const topChannels = Array.isArray(storageInfo.top_channels) ? storageInfo.top_channels : [];
+      if (!topChannels.length) {
+        serverTopChannelsList.innerHTML = '<div class="hint">' + escapeHtml(t('server_no_channels')) + '</div>';
+      }
+      else {
+        const maxChannelBytes = Math.max(1, ...topChannels.map((item) => Number(item.total_bytes || 0)));
+        serverTopChannelsList.innerHTML = topChannels.map((item) => {
+          const pct = Math.max(2, (Number(item.total_bytes || 0) / maxChannelBytes) * 100);
+          const metaText = formatBytes(item.total_bytes || 0) + ' · ' + (item.message_count || 0) + ' msg · ' + (item.file_count || 0) + ' file';
+          return '<div class="server-top-channel-row">'
+            + '<span class="server-top-channel-name">' + escapeHtml(item.name || '-') + '</span>'
+            + '<div class="server-top-channel-track"><div class="server-top-channel-fill" style="width:' + pct.toFixed(1) + '%"></div></div>'
+            + '<span class="server-top-channel-meta">' + escapeHtml(metaText) + '</span>'
+            + '</div>';
+        }).join('');
+      }
+
+      const slowEntries = Array.isArray(reqInfo.recent_slow) ? reqInfo.recent_slow : [];
+      serverSlowCountBadge.textContent = String(reqInfo.slow_count || slowEntries.length);
+      if (!slowEntries.length) {
+        serverSlowList.innerHTML = '<div class="hint">' + escapeHtml(t('server_no_slow')) + '</div>';
+      }
+      else {
+        serverSlowList.innerHTML = slowEntries.slice(0, 12).map((entry) => {
+          const statusClass = Number(entry.status || 0) >= 500 ? 'danger' : 'warn';
+          return '<div class="server-slow-row">'
+            + '<span class="pill ' + statusClass + '">' + escapeHtml(String(entry.duration_ms || 0)) + 'ms</span>'
+            + '<span class="server-slow-path">' + escapeHtml((entry.method || '') + ' ' + (entry.path || '')) + '</span>'
+            + '<span class="hint">' + escapeHtml(String(entry.status || '') + ' · ' + (entry.timestamp || '')) + '</span>'
+            + '</div>';
+        }).join('');
+      }
+
+      serverLogSummaryText.textContent = formatBytes(logInfo.size_bytes || 0)
+        + ' · ERROR ' + (logInfo.error_count || 0)
+        + ' · WARN ' + (logInfo.warn_count || 0);
+      if (logInfo.last_error_line) {
+        serverLastErrorBanner.textContent = logInfo.last_error_line;
+        serverLastErrorBanner.classList.remove('hidden');
+      }
+      else {
+        serverLastErrorBanner.textContent = '';
+        serverLastErrorBanner.classList.add('hidden');
+      }
+    }
+    catch (error) {
+      if (serverStatusBadge) {
+        serverStatusBadge.className = 'pill danger';
+        serverStatusBadge.textContent = error ? error.message : 'Error';
+      }
+    }
+  }
+
+  async function loadServerLogs() {
+    if (!userPassword || !serverLogViewer) {
+      return;
+    }
+    try {
+      const response = await fetch(
+        '/api/user/server-logs?limit=150&level=' + encodeURIComponent(activeServerLogLevel),
+        { headers: buildAuthOnlyHeaders() }
+      );
+      if (!response.ok) {
+        serverLogViewer.textContent = 'HTTP ' + response.status;
+        return;
+      }
+      const data = await response.json();
+      const lines = Array.isArray(data.lines) ? data.lines : [];
+      serverLogViewer.textContent = lines.length ? lines.join('\n') : t('server_no_logs');
+      serverLogViewer.scrollTop = serverLogViewer.scrollHeight;
+    }
+    catch (error) {
+      serverLogViewer.textContent = error ? error.message : 'Error';
+    }
+  }
+
+  async function downloadServerLogsFile() {
+    try {
+      const response = await fetch('/api/user/server-logs/download', { headers: buildAuthOnlyHeaders() });
+      if (!response.ok) {
+        throw new Error('HTTP ' + response.status);
+      }
+      const blob = await response.blob();
+      const objectUrl = URL.createObjectURL(blob);
+      const anchor = document.createElement('a');
+      anchor.href = objectUrl;
+      anchor.download = 'legion.log';
+      document.body.appendChild(anchor);
+      anchor.click();
+      anchor.remove();
+      setTimeout(() => {
+        URL.revokeObjectURL(objectUrl);
+      }, 60000);
+    }
+    catch (error) {
+      showStatusError(error ? error.message : 'Download failed');
+    }
+  }
+
+  function stopServerStatsPolling() {
+    if (serverStatsPollTimer) {
+      clearInterval(serverStatsPollTimer);
+      serverStatsPollTimer = null;
+    }
+  }
+
+  function startServerStatsPolling() {
+    stopServerStatsPolling();
+    if (!settingsOpen || activeSettingsTab !== 'server') {
+      return;
+    }
+    if (serverAutoRefreshInput && !serverAutoRefreshInput.checked) {
+      return;
+    }
+    serverStatsPollTimer = setInterval(() => {
+      if (document.hidden || !settingsOpen || activeSettingsTab !== 'server') {
+        return;
+      }
+      if (serverAutoRefreshInput && !serverAutoRefreshInput.checked) {
+        return;
+      }
+      loadServerStats();
+    }, 3000);
+  }
+
   function switchSettingsTab(tabName) {
+    activeSettingsTab = tabName;
     document.querySelectorAll('.settings-nav-btn').forEach((button) => {
       button.classList.toggle('active', button.getAttribute('data-settings-tab') === tabName);
     });
@@ -7913,6 +8832,7 @@ catch (ignoredError) {
       security: 'settingsPanelSecurity',
       guide: 'settingsPanelGuide',
       plugins: 'settingsPanelPlugins',
+      server: 'settingsPanelServer',
       updates: 'settingsPanelUpdates',
       about: 'settingsPanelAbout'
     };
@@ -7921,6 +8841,14 @@ catch (ignoredError) {
       if (panelElement) {
         panelElement.classList.toggle('hidden', key !== tabName);
       }
+    }
+    if (tabName === 'server') {
+      loadServerStats();
+      loadServerLogs();
+      startServerStatsPolling();
+    }
+    else {
+      stopServerStatsPolling();
     }
     if (tabName === 'about') {
       updateAboutPanel();
@@ -8635,8 +9563,6 @@ catch (ignoredError) {
         editUserNameInput.value = configData.user_name || currentUserName;
         editUserTitleInput.value = configData.user_title || '';
         editUserDescInput.value = configData.user_description || '';
-        editLegionNameInput.value = currentLegionName || configData.legion_name || '';
-        editLegionDescInput.value = currentLegionDescription || configData.legion_description || '';
         passwordEnvNotice.classList.toggle('hidden', !configData.password_from_env);
         passwordEditableFields.classList.toggle('hidden', Boolean(configData.password_from_env));
         savePasswordBtn.disabled = Boolean(configData.password_from_env);
@@ -8654,6 +9580,7 @@ catch (ignoredError) {
 
   function closeSettingsPage() {
     settingsOpen = false;
+    stopServerStatsPolling();
     settingsPage.classList.add('hidden');
     mainWorkspace.classList.remove('hidden');
     if (userBadgeBtn) {
@@ -8673,29 +9600,15 @@ catch (ignoredError) {
       return;
     }
     try {
-      const legionName = editLegionNameInput.value.trim();
-      const legionDescription = editLegionDescInput.value.trim();
       const response = await fetch('/api/user/config', {
         method: 'PUT',
         headers: buildHeaders(),
         body: JSON.stringify({
           user_name: trimmedUserName,
           user_title: editUserTitleInput.value.trim(),
-          user_description: editUserDescInput.value.trim(),
-          legion_name: legionName,
-          legion_description: legionDescription
+          user_description: editUserDescInput.value.trim()
         })
       });
-      if (activeWorkspaceId && legionName) {
-        await fetch('/api/user/workspaces/' + encodeURIComponent(activeWorkspaceId), {
-          method: 'PUT',
-          headers: buildHeaders(),
-          body: JSON.stringify({
-            name: legionName,
-            description: legionDescription
-          })
-        });
-      }
       if (response.ok) {
         await refreshAll();
         showInfoToast(t('toast_saved'));
@@ -10423,7 +11336,7 @@ catch (ignoredError) {
       showInfoToast(t('toast_saved'));
     });
 
-    [editUserNameInput, editUserTitleInput, editUserDescInput, editLegionNameInput, editLegionDescInput].forEach((inputElement) => {
+    [editUserNameInput, editUserTitleInput, editUserDescInput].forEach((inputElement) => {
       inputElement.addEventListener('change', saveProfileSettingsAuto);
     });
     [wakeWebhookUrlInput, wakeWebhookTokenInput].forEach((inputElement) => {
@@ -10662,7 +11575,36 @@ catch (ignoredError) {
       ]);
     });
 
+    agentsListElement.addEventListener('pointerdown', () => {
+      pointerDownInAgentsList = true;
+    });
+    channelsListElement.addEventListener('pointerdown', () => {
+      pointerDownInChannelsList = true;
+    });
+    const releasePointerDownGuards = () => {
+      if (pointerDownInAgentsList) {
+        pointerDownInAgentsList = false;
+        if (deferredAgentsRender) {
+          deferredAgentsRender = false;
+          renderAgents(cachedAgents);
+        }
+      }
+      if (pointerDownInChannelsList) {
+        pointerDownInChannelsList = false;
+        if (deferredChannelsRender) {
+          deferredChannelsRender = false;
+          renderChannels(cachedChannels);
+        }
+      }
+    };
+    window.addEventListener('pointerup', releasePointerDownGuards);
+    window.addEventListener('pointercancel', releasePointerDownGuards);
+
     agentsListElement.addEventListener('dragstart', (event) => {
+      if (event.target.closest('.card-actions, button')) {
+        event.preventDefault();
+        return;
+      }
       const card = event.target.closest('.agent-card');
       if (!card) {
         return;
@@ -10704,6 +11646,10 @@ catch (ignoredError) {
     });
 
     channelsListElement.addEventListener('dragstart', (event) => {
+      if (event.target.closest('.card-actions, button')) {
+        event.preventDefault();
+        return;
+      }
       const card = event.target.closest('.channel-card');
       if (!card) {
         return;
@@ -11068,7 +12014,55 @@ catch (ignoredError) {
       copyText(textToCopy, copyMessageInfoBtn);
     });
     document.getElementById('closeMediaPreviewBtn').addEventListener('click', () => closeDialogModal(mediaPreviewDialog));
-    document.getElementById('copyAiGuideBtn').addEventListener('click', () => copyText(aiGuideContent.textContent, document.getElementById('copyAiGuideBtn')));
+    document.getElementById('copyAiGuideBtn').addEventListener('click', () => copyText(cachedAiGuideMarkdown, document.getElementById('copyAiGuideBtn')));
+    if (statusBarElement) {
+      statusBarElement.title = t('status_bar_tooltip');
+      statusBarElement.addEventListener('click', () => {
+        if (userPassword) {
+          openSettingsPage('server');
+        }
+      });
+      statusBarElement.addEventListener('keydown', (event) => {
+        if ((event.key === 'Enter' || event.key === ' ') && userPassword) {
+          event.preventDefault();
+          openSettingsPage('server');
+        }
+      });
+    }
+    if (serverRefreshBtn) {
+      serverRefreshBtn.addEventListener('click', () => {
+        loadServerStats();
+        loadServerLogs();
+      });
+    }
+    if (serverAutoRefreshInput) {
+      serverAutoRefreshInput.addEventListener('change', () => {
+        if (serverAutoRefreshInput.checked) {
+          loadServerStats();
+          startServerStatsPolling();
+        }
+        else {
+          stopServerStatsPolling();
+        }
+      });
+    }
+    if (serverLogRefreshBtn) {
+      serverLogRefreshBtn.addEventListener('click', () => loadServerLogs());
+    }
+    if (serverLogDownloadBtn) {
+      serverLogDownloadBtn.addEventListener('click', () => downloadServerLogsFile());
+    }
+    if (serverLogLevelGroup) {
+      serverLogLevelGroup.querySelectorAll('[data-server-log-level]').forEach((buttonElement) => {
+        buttonElement.addEventListener('click', () => {
+          activeServerLogLevel = buttonElement.getAttribute('data-server-log-level') || 'all';
+          serverLogLevelGroup.querySelectorAll('.segment-btn').forEach((segmentButton) => {
+            segmentButton.classList.toggle('active', segmentButton === buttonElement);
+          });
+          loadServerLogs();
+        });
+      });
+    }
 
     document.getElementById('editPasswordForm').addEventListener('submit', async (event) => {
       event.preventDefault();
