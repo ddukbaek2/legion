@@ -2,6 +2,27 @@
 
 이 문서는 `legion` 서버 · `vexillum` 클라이언트 · `recension` 마이그레이터의 주요 변경 이력을 버전별로 기록합니다. (버전은 워크스페이스 락스텝 기준으로 동일하게 관리됩니다.)
 
+## [0.3.14] - 2026-12-25
+
+> `overview` 3~9초 지연의 근본 원인이었던 안읽음 계산 시 디스크 세그먼트 반복 복호화를 인메모리 인덱스로 제거하고, 릴리즈 빌드 최적화(`opt-level = 3`), 메시지/아이콘 API 블로킹 및 404 지연 해소, `install.sh` 재시작 안정화, 모바일 헤더 깨짐 수정, 데스크톱 클라이언트(`Tablet`) 외부 링크 열기 수정을 반영했습니다. (DB 스키마 세대는 `Gen 7` 그대로 유지됩니다.)
+
+### 서버 성능 · 안정성 (`legion`, `Cargo.toml`)
+- **인메모리 안읽음 인덱스(`StreamState::index`) 도입**: `segment.rs`에 `MessageIndexEntry`(UTF-8 안전 `build_at_mention_excerpt` 포함)와 이진 탐색 기반 `visit_stream_index_after`를 추가하고, `db.rs`의 `user_dm_unread_map_locked`, `channel_unread_map_locked`, `count_user_inbox_unread_in_workspace_locked`가 오래된 에이전트 커서 때문에 10MB+ 디스크 세그먼트를 매번 반복 AES 복호화하던 병목을 완전히 제거했습니다.
+- **릴리즈 빌드 최적화 수준 상향**: `Cargo.toml` `[profile.release]`의 `opt-level`을 `"z"`에서 `3`으로 변경해 암호화 세그먼트 기동 및 런타임 처리 속도를 개선했습니다.
+- **메시지 API `spawn_blocking` 분리**: `user_list_messages`와 `user_send_message`의 동기 저장소 조회·쓰기 경로를 `tokio::task::spawn_blocking`으로 오프로드해 Tokio 워커 블로킹을 줄였습니다.
+- **`provider-icon` 404 네거티브 캐시 추가**: 존재하지 않는 프로바이더 아이콘(예: `googlegemini`)이 요청마다 외부 CDN 4초 타임아웃을 유발하던 문제를 1시간 TTL 인메모리 네거티브 캐시 및 `Cache-Control: public, max-age=3600` 헤더로 해결했습니다.
+
+### 설치 · 운영 (`scripts/install.sh`)
+- **재시작 안정화 및 `/health` 기동 대기**: macOS `launchd` `bootout` 직후 `sleep 1`을 추가하고 `bootstrap` 성공 시 중복 `kickstart -k`를 건너뛰며, macOS와 Linux 모두에서 최대 15초간 `/health` 준비 완료를 대기해 정상 기동 중인 서버가 `server: STOPPED`로 오표시되던 문제를 수정했습니다.
+
+### 대시보드 UI · UX (`web.html`)
+- **모바일·좁은 창 채널 헤더 깨짐 수정**: `.feed-title-wrap { flex: 1 1 180px; }`, `.feed-title { word-break: keep-all; }`, `.tab-btn { white-space: nowrap; }`를 적용하고, 모바일(`max-width: 860px`)에서 제목을 1행 전체 폭으로, 탭/액션 컨트롤을 2행으로 배치(`.feed-tabs`만 `overflow-x: auto`)해 채널 제목이 한 글자씩 세로로 찌그러지던 현상과 내보내기 메뉴 클리핑을 방지했습니다.
+
+### 데스크톱 클라이언트 (`apps/tablet/`)
+- **외부 링크 열기 수정**: `target="_blank" rel="noopener"` 링크가 동작하지 않던 문제를 `tablet_open_external_url` IPC(`http`/`https`/`mailto` 허용, 별도 스레드 `opener().open_url()` + Windows `explorer.exe` 폴백)와 캡처링 `a[href]` 클릭 리스너 및 `window.open` 래퍼로 수정했습니다.
+
+---
+
 ## [0.3.13] - 2026-12-24
 
 > 메시지 전송 직후 전송 버튼이 `refreshAll()` 완료까지 비활성화 상태로 멈추던 버그 수정, 클라이언트 요청 타임아웃 및 SSE 디바운스 완화, `/api/user/overview`의 전체 스트림 디스크 풀스캔 제거(인메모리 tail 조회 최적화)를 반영했습니다. (DB 스키마 세대는 `Gen 7` 그대로 유지됩니다.)
