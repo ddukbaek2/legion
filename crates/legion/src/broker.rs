@@ -22,7 +22,7 @@ use std::fs;
 use std::path::PathBuf;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::task::{Context, Poll};
 use std::time::{Duration, Instant};
 use tokio::sync::broadcast;
@@ -2968,100 +2968,97 @@ async fn user_list_messages(
         Err(error) => return store_error_json(error),
     };
     let clamped_limit = query.limit.clamp(1, 500) as usize;
-    if let Some(target_message_id) = query.id {
-        return match state
-            .store
-            .get_message_by_id_in_workspace(&workspace_id, target_message_id)
-        {
-            Ok(Some(message)) => (StatusCode::OK, Json(serde_json::to_value(vec![message]).unwrap())),
-            Ok(None) => (
-                StatusCode::OK,
-                Json(serde_json::to_value(Vec::<MessageRecord>::new()).unwrap()),
-            ),
-            Err(error) => store_error_json(error),
-        };
-    }
-    if let Some(search_query) = query.q.as_deref().map(str::trim).filter(|value| !value.is_empty()) {
-        let search_scope = if query.inbox.unwrap_or(false) {
-            UserMessageSearchScope::Inbox
-        }
-        else if let Some(agent_name) = query.agent.as_deref().map(str::trim).filter(|value| !value.is_empty()) {
-            UserMessageSearchScope::AgentDm(agent_name)
-        }
-        else if let Some(channel_name) = query.channel.as_deref().map(str::trim).filter(|value| !value.is_empty()) {
-            UserMessageSearchScope::Channel(channel_name)
-        }
-        else {
-            UserMessageSearchScope::All
-        };
-        return match state.store.search_user_messages_in_workspace(
-            &workspace_id,
-            search_scope,
-            search_query,
-            clamped_limit,
-        ) {
-            Ok(messages) => (StatusCode::OK, Json(serde_json::to_value(messages).unwrap())),
-            Err(error) => store_error_json(error),
-        };
-    }
-    if let Some(around_message_id) = query.around {
-        let context_scope = if query.inbox.unwrap_or(false) {
-            UserMessageSearchScope::Inbox
-        }
-        else if let Some(agent_name) = query.agent.as_deref().map(str::trim).filter(|value| !value.is_empty()) {
-            UserMessageSearchScope::AgentDm(agent_name)
-        }
-        else if let Some(channel_name) = query.channel.as_deref().map(str::trim).filter(|value| !value.is_empty()) {
-            UserMessageSearchScope::Channel(channel_name)
-        }
-        else {
-            UserMessageSearchScope::All
-        };
-        return match state.store.list_messages_around_id_in_workspace(
-            &workspace_id,
-            context_scope,
-            around_message_id,
-            clamped_limit,
-        ) {
-            Ok(messages) => (StatusCode::OK, Json(serde_json::to_value(messages).unwrap())),
-            Err(error) => store_error_json(error),
-        };
-    }
-    if query.inbox.unwrap_or(false) {
-        return match state
-            .store
-            .list_user_inbox_messages_in_workspace(&workspace_id, clamped_limit)
-        {
-            Ok(messages) => (StatusCode::OK, Json(serde_json::to_value(messages).unwrap())),
-            Err(error) => store_error_json(error),
-        };
-    }
-    if let Some(agent_name) = query.agent.as_deref().map(str::trim).filter(|value| !value.is_empty()) {
-        return match state
-            .store
-            .list_dm_messages_for_agent_in_workspace(&workspace_id, agent_name, clamped_limit)
-        {
-            Ok(messages) => (StatusCode::OK, Json(serde_json::to_value(messages).unwrap())),
-            Err(error) => store_error_json(error),
-        };
-    }
-    if let Some(channel_name) = query.channel.as_deref().map(str::trim).filter(|value| !value.is_empty()) {
-        if query.after == 0 {
-            return match state
+    let state_clone = state.clone();
+    let blocking_result = tokio::task::spawn_blocking(move || -> Result<Value, StoreError> {
+        if let Some(target_message_id) = query.id {
+            let found_message = state_clone
                 .store
-                .list_channel_messages_in_workspace(&workspace_id, channel_name, clamped_limit)
-            {
-                Ok(messages) => (StatusCode::OK, Json(serde_json::to_value(messages).unwrap())),
-                Err(error) => store_error_json(error),
+                .get_message_by_id_in_workspace(&workspace_id, target_message_id)?;
+            return match found_message {
+                Some(message) => {
+                    Ok(serde_json::to_value(vec![message]).unwrap_or_else(|_| json!([])))
+                }
+                None => {
+                    Ok(serde_json::to_value(Vec::<MessageRecord>::new()).unwrap_or_else(|_| json!([])))
+                }
             };
         }
-    }
-    match state
-        .store
-        .recent_logs_in_workspace(&workspace_id, clamped_limit as i64, query.after)
-    {
-        Ok(logs) => (StatusCode::OK, Json(serde_json::to_value(logs).unwrap())),
-        Err(error) => store_error_json(error),
+        if let Some(search_query) = query.q.as_deref().map(str::trim).filter(|value| !value.is_empty()) {
+            let search_scope = if query.inbox.unwrap_or(false) {
+                UserMessageSearchScope::Inbox
+            }
+            else if let Some(agent_name) = query.agent.as_deref().map(str::trim).filter(|value| !value.is_empty()) {
+                UserMessageSearchScope::AgentDm(agent_name)
+            }
+            else if let Some(channel_name) = query.channel.as_deref().map(str::trim).filter(|value| !value.is_empty()) {
+                UserMessageSearchScope::Channel(channel_name)
+            }
+            else {
+                UserMessageSearchScope::All
+            };
+            let messages = state_clone.store.search_user_messages_in_workspace(
+                &workspace_id,
+                search_scope,
+                search_query,
+                clamped_limit,
+            )?;
+            return Ok(serde_json::to_value(messages).unwrap_or_else(|_| json!([])));
+        }
+        if let Some(around_message_id) = query.around {
+            let context_scope = if query.inbox.unwrap_or(false) {
+                UserMessageSearchScope::Inbox
+            }
+            else if let Some(agent_name) = query.agent.as_deref().map(str::trim).filter(|value| !value.is_empty()) {
+                UserMessageSearchScope::AgentDm(agent_name)
+            }
+            else if let Some(channel_name) = query.channel.as_deref().map(str::trim).filter(|value| !value.is_empty()) {
+                UserMessageSearchScope::Channel(channel_name)
+            }
+            else {
+                UserMessageSearchScope::All
+            };
+            let messages = state_clone.store.list_messages_around_id_in_workspace(
+                &workspace_id,
+                context_scope,
+                around_message_id,
+                clamped_limit,
+            )?;
+            return Ok(serde_json::to_value(messages).unwrap_or_else(|_| json!([])));
+        }
+        if query.inbox.unwrap_or(false) {
+            let messages = state_clone
+                .store
+                .list_user_inbox_messages_in_workspace(&workspace_id, clamped_limit)?;
+            return Ok(serde_json::to_value(messages).unwrap_or_else(|_| json!([])));
+        }
+        if let Some(agent_name) = query.agent.as_deref().map(str::trim).filter(|value| !value.is_empty()) {
+            let messages = state_clone
+                .store
+                .list_dm_messages_for_agent_in_workspace(&workspace_id, agent_name, clamped_limit)?;
+            return Ok(serde_json::to_value(messages).unwrap_or_else(|_| json!([])));
+        }
+        if let Some(channel_name) = query.channel.as_deref().map(str::trim).filter(|value| !value.is_empty()) {
+            if query.after == 0 {
+                let messages = state_clone
+                    .store
+                    .list_channel_messages_in_workspace(&workspace_id, channel_name, clamped_limit)?;
+                return Ok(serde_json::to_value(messages).unwrap_or_else(|_| json!([])));
+            }
+        }
+        let logs = state_clone
+            .store
+            .recent_logs_in_workspace(&workspace_id, clamped_limit as i64, query.after)?;
+        Ok(serde_json::to_value(logs).unwrap_or_else(|_| json!([])))
+    })
+    .await;
+
+    match blocking_result {
+        Ok(Ok(messages_json)) => (StatusCode::OK, Json(messages_json)),
+        Ok(Err(error)) => store_error_json(error),
+        Err(join_error) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({"error": format!("list messages task failed: {}", join_error)})),
+        ),
     }
 }
 
@@ -3376,6 +3373,49 @@ fn resolve_provider_icon_candidates(slug: &str) -> (&'static str, Vec<String>) {
     }
 }
 
+const PROVIDER_ICON_MISS_TTL_SECS: u64 = 3600;
+static PROVIDER_ICON_MISS_CACHE: OnceLock<Mutex<HashMap<String, Instant>>> = OnceLock::new();
+
+fn lock_provider_icon_miss_cache(
+) -> std::sync::MutexGuard<'static, HashMap<String, Instant>> {
+    let cache = PROVIDER_ICON_MISS_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    match cache.lock() {
+        Ok(guard) => guard,
+        Err(poisoned) => {
+            eprintln!("[legion] WARNING: recovered poisoned mutex (broker.provider_icon_miss_cache)");
+            poisoned.into_inner()
+        }
+    }
+}
+
+fn is_provider_icon_miss_cached(cache_name: &str) -> bool {
+    let ttl = Duration::from_secs(PROVIDER_ICON_MISS_TTL_SECS);
+    let mut cache_map = lock_provider_icon_miss_cache();
+    if let Some(recorded_at) = cache_map.get(cache_name).copied() {
+        if recorded_at.elapsed() < ttl {
+            return true;
+        }
+        cache_map.remove(cache_name);
+    }
+    false
+}
+
+fn record_provider_icon_miss(cache_name: &str) {
+    let ttl = Duration::from_secs(PROVIDER_ICON_MISS_TTL_SECS);
+    let mut cache_map = lock_provider_icon_miss_cache();
+    cache_map.retain(|_, recorded_at| recorded_at.elapsed() < ttl);
+    cache_map.insert(cache_name.to_string(), Instant::now());
+}
+
+fn provider_icon_not_found_response() -> Response {
+    let mut response = StatusCode::NOT_FOUND.into_response();
+    response.headers_mut().insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static("public, max-age=3600"),
+    );
+    response
+}
+
 async fn user_provider_icon(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
@@ -3420,6 +3460,10 @@ async fn user_provider_icon(
         }
     }
 
+    if is_provider_icon_miss_cached(&cache_name) {
+        return provider_icon_not_found_response();
+    }
+
     let fetch_client = reqwest::Client::builder()
         .timeout(Duration::from_secs(4))
         .build()
@@ -3461,7 +3505,8 @@ async fn user_provider_icon(
         }
     }
 
-    StatusCode::NOT_FOUND.into_response()
+    record_provider_icon_miss(&cache_name);
+    provider_icon_not_found_response()
 }
 
 async fn user_get_config(
@@ -3643,33 +3688,43 @@ async fn user_send_message(
         Ok(ws_id) => ws_id,
         Err(error) => return store_error_json(error),
     };
-    let resolved_sender = request
-        .sender
-        .as_deref()
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .map(str::to_string)
-        .unwrap_or_else(|| {
-            state
-                .store
-                .get_user_name()
-                .unwrap_or_else(|_| "human".to_string())
-        });
-    let options = MessageSendOptions {
-        file_ids: &request.file_ids,
-        reply_to: request.reply_to,
-        call_targets: &request.call_targets,
-        call_all: request.call_all,
-        no_reply: request.no_reply,
-    };
-    match state.store.insert_message_in_workspace(
-        &workspace_id,
-        &resolved_sender,
-        &request.target,
-        &request.payload,
-        &options,
-    ) {
-        Ok(message) => {
+    let state_clone = state.clone();
+    let workspace_id_clone = workspace_id.clone();
+    let blocking_result = tokio::task::spawn_blocking(
+        move || -> Result<(String, MessageRecord), StoreError> {
+            let resolved_sender = request
+                .sender
+                .as_deref()
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+                .map(str::to_string)
+                .unwrap_or_else(|| {
+                    state_clone
+                        .store
+                        .get_user_name()
+                        .unwrap_or_else(|_| "human".to_string())
+                });
+            let options = MessageSendOptions {
+                file_ids: &request.file_ids,
+                reply_to: request.reply_to,
+                call_targets: &request.call_targets,
+                call_all: request.call_all,
+                no_reply: request.no_reply,
+            };
+            let message = state_clone.store.insert_message_in_workspace(
+                &workspace_id_clone,
+                &resolved_sender,
+                &request.target,
+                &request.payload,
+                &options,
+            )?;
+            Ok((resolved_sender, message))
+        },
+    )
+    .await;
+
+    match blocking_result {
+        Ok(Ok((resolved_sender, message))) => {
             let _ = state.tx.send(message.id);
             spawn_auto_wake_for_message_with_options(
                 state.clone(),
@@ -3683,7 +3738,11 @@ async fn user_send_message(
             );
             (StatusCode::OK, Json(json!({"id": message.id})))
         }
-        Err(error) => store_error_json(error),
+        Ok(Err(error)) => store_error_json(error),
+        Err(join_error) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({"error": format!("send message task failed: {}", join_error)})),
+        ),
     }
 }
 

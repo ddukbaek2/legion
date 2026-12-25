@@ -43,6 +43,54 @@ pub struct StoredMessage {
 }
 
 #[derive(Debug, Clone)]
+pub struct MessageIndexEntry {
+    pub id: i64,
+    pub sender_id: Option<String>,
+    pub sender: String,
+    pub target_id: Option<String>,
+    pub target: String,
+    pub at_mention_excerpt: Option<String>,
+}
+
+fn build_at_mention_excerpt(payload: &str) -> Option<String> {
+    if !payload.contains('@') {
+        return None;
+    }
+    let mut excerpt = String::new();
+    for (at_byte_index, _) in payload.match_indices('@') {
+        let start_byte_index = payload[..at_byte_index]
+            .char_indices()
+            .next_back()
+            .map(|(byte_pos, _)| byte_pos)
+            .unwrap_or(0);
+        let after_at_slice = &payload[at_byte_index..];
+        let end_offset = after_at_slice
+            .char_indices()
+            .nth(80)
+            .map(|(byte_pos, _)| byte_pos)
+            .unwrap_or(after_at_slice.len());
+        if !excerpt.is_empty() {
+            excerpt.push(' ');
+        }
+        excerpt.push_str(&payload[start_byte_index..at_byte_index + end_offset]);
+    }
+    Some(excerpt.to_lowercase())
+}
+
+impl MessageIndexEntry {
+    pub fn from_message(message: &StoredMessage) -> Self {
+        Self {
+            id: message.id,
+            sender_id: message.sender_id.clone(),
+            sender: message.sender.clone(),
+            target_id: message.target_id.clone(),
+            target: message.target.clone(),
+            at_mention_excerpt: build_at_mention_excerpt(&message.payload),
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
 struct SegmentMeta {
     number: u32,
     path: PathBuf,
@@ -54,6 +102,7 @@ struct SegmentMeta {
 struct StreamState {
     segments: Vec<SegmentMeta>,
     tail_cache: VecDeque<StoredMessage>,
+    index: Vec<MessageIndexEntry>,
     has_older_segments: bool,
     max_id: i64,
     conv_count: usize,
@@ -199,6 +248,7 @@ impl SegmentStore {
             active_segment.count += 1;
         }
 
+        state.index.push(MessageIndexEntry::from_message(&message));
         state.tail_cache.push_back(message.clone());
         if self.disk.is_some() && state.tail_cache.len() > TAIL_CACHE_LIMIT {
             state.tail_cache.pop_front();
@@ -230,6 +280,24 @@ impl SegmentStore {
             .get(stream_key)
             .map(|state| state.max_id)
             .unwrap_or(0)
+    }
+
+    /// Visits every indexed message entry strictly after `after_id` in ascending ID order without touching disk.
+    pub fn visit_stream_index_after<F>(&self, stream_key: &str, after_id: i64, mut visitor: F)
+    where
+        F: FnMut(&MessageIndexEntry),
+    {
+        let streams_guard = self.lock_streams();
+        let Some(state) = streams_guard.get(stream_key) else {
+            return;
+        };
+        if state.max_id <= after_id || state.index.is_empty() {
+            return;
+        }
+        let start_index = state.index.partition_point(|entry| entry.id <= after_id);
+        for entry in &state.index[start_index..] {
+            visitor(entry);
+        }
     }
 
     /// Reads messages strictly after `after_id` from one stream in ascending ID order.
@@ -580,6 +648,7 @@ fn load_stream_state(stream_key: &str, stream_directory: &Path, key: &[u8; 32]) 
         .collect();
 
     let mut reverse_chunks: Vec<Vec<StoredMessage>> = Vec::new();
+    let mut reverse_index_chunks: Vec<Vec<MessageIndexEntry>> = Vec::new();
     let mut cached_count: usize = 0;
     let mut has_older_segments = false;
     let mut max_id: i64 = 0;
@@ -589,12 +658,15 @@ fn load_stream_state(stream_key: &str, stream_directory: &Path, key: &[u8; 32]) 
         let is_active = index + 1 == total_segments;
         let path = &segment_metas[index].path;
         let (mut records, valid_size) = read_segment_file(path, key, is_active)?;
+        let mut index_chunk: Vec<MessageIndexEntry> = Vec::with_capacity(records.len());
         for record in &mut records {
             fill_missing_channel_target_id(stream_key, record);
             if record.sender != "system" {
                 conv_count += 1;
             }
+            index_chunk.push(MessageIndexEntry::from_message(record));
         }
+        reverse_index_chunks.push(index_chunk);
         segment_metas[index].size_bytes = valid_size;
         segment_metas[index].count = records.len();
 
@@ -623,6 +695,12 @@ fn load_stream_state(stream_key: &str, stream_directory: &Path, key: &[u8; 32]) 
         combined.extend(chunk);
     }
 
+    reverse_index_chunks.reverse();
+    let mut message_index: Vec<MessageIndexEntry> = Vec::new();
+    for index_chunk in reverse_index_chunks {
+        message_index.extend(index_chunk);
+    }
+
     if combined.len() > TAIL_CACHE_LIMIT {
         let trim_count = combined.len() - TAIL_CACHE_LIMIT;
         combined.drain(0..trim_count);
@@ -633,6 +711,7 @@ fn load_stream_state(stream_key: &str, stream_directory: &Path, key: &[u8; 32]) 
     Ok(StreamState {
         segments: segment_metas,
         tail_cache,
+        index: message_index,
         has_older_segments,
         max_id,
         conv_count,

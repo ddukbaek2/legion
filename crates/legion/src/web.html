@@ -702,12 +702,12 @@ catch (ignoredError) {
     flex-wrap: wrap;
     flex-shrink: 0;
   }
-  .feed-title-wrap { display: flex; align-items: center; gap: 10px; min-width: 0; flex: 1; }
-  .feed-title { font-size: 1.15em; font-weight: 600; color: var(--text-strong); overflow-wrap: break-word; text-wrap: balance; }
+  .feed-title-wrap { display: flex; align-items: center; gap: 10px; min-width: 0; flex: 1 1 180px; }
+  .feed-title { font-size: 1.15em; font-weight: 600; color: var(--text-strong); overflow-wrap: break-word; word-break: keep-all; text-wrap: balance; }
   .feed-subtitle { font-size: 0.88em; color: var(--muted); margin-top: 2px; overflow-wrap: break-word; word-break: keep-all; text-wrap: pretty; }
-  .feed-controls { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-  .feed-tabs { display: inline-flex; border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 2px; gap: 2px; background: var(--input-bg); }
-  .tab-btn { min-block-size: 28px; background: transparent; border: none; border-radius: var(--radius-xs); color: var(--muted); padding: 4px 12px; font-size: 0.9em; font-weight: 500; }
+  .feed-controls { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; flex-shrink: 0; max-width: 100%; }
+  .feed-tabs { display: inline-flex; border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 2px; gap: 2px; background: var(--input-bg); max-width: 100%; }
+  .tab-btn { min-block-size: 28px; background: transparent; border: none; border-radius: var(--radius-xs); color: var(--muted); padding: 4px 12px; font-size: 0.9em; font-weight: 500; white-space: nowrap; }
   .tab-btn:hover { background: var(--hover-bg); color: var(--text-strong); filter: none; }
   .tab-btn.active { background: var(--card-selected); color: var(--on-selected); box-shadow: var(--shadow-card), inset 0 0 0 1px var(--border-strong); font-weight: 600; }
 
@@ -1085,7 +1085,12 @@ catch (ignoredError) {
     .field-row-2 { grid-template-columns: 1fr; }
     .msg-info-grid { grid-template-columns: 1fr; }
     .about-kv-grid { grid-template-columns: 1fr; }
-    .feed-header { padding: 8px 12px; }
+    .feed-header { padding: 8px 12px; gap: 6px; }
+    .feed-title-wrap { flex: 1 1 100%; width: 100%; gap: 8px; }
+    .feed-title { font-size: 1.05em; }
+    .feed-controls { width: 100%; justify-content: space-between; gap: 4px; flex-wrap: nowrap; }
+    .feed-tabs { flex: 1 1 auto; min-width: 0; justify-content: space-between; overflow-x: auto; scrollbar-width: none; }
+    .feed-tabs .tab-btn { flex: 1 1 auto; justify-content: center; padding: 4px 7px; font-size: 0.84em; }
     #logs { padding: 10px 12px; }
     form.composer { padding: 6px 10px 8px; }
     .mobile-bottom-nav { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); border-top: 1px solid var(--border); background: var(--statusbar); padding-bottom: env(safe-area-inset-bottom, 0px); flex-shrink: 0; }

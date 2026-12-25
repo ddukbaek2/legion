@@ -4,11 +4,11 @@ members = ["crates/legion", "crates/vexillum", "crates/recension"]
 exclude = ["apps/tablet"]
 
 [workspace.package]
-version = "0.3.13"
+version = "0.3.14"
 edition = "2021"
 
 [profile.release]
-opt-level = "z"
+opt-level = 3
 lto = true
 codegen-units = 1
 strip = true

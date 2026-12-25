@@ -260,11 +260,43 @@ fn reload_main_window(app_handle: &AppHandle) {
     show_and_focus_main_window(app_handle);
 }
 
+fn open_external_url_detached(app_handle: &AppHandle, raw_url: &str) -> Result<(), String> {
+    let trimmed_url = raw_url.trim();
+    if trimmed_url.is_empty() {
+        return Err("URL is empty".to_string());
+    }
+    let parsed_url = Url::parse(trimmed_url)
+        .map_err(|parse_error| format!("Invalid URL: {}", parse_error))?;
+    let scheme = parsed_url.scheme();
+    if scheme != "http" && scheme != "https" && scheme != "mailto" {
+        return Err("Unsupported URL scheme".to_string());
+    }
+    let validated_url = parsed_url.to_string();
+    let app_handle_clone = app_handle.clone();
+    std::thread::spawn(move || {
+        let opener_result = app_handle_clone
+            .opener()
+            .open_url(&validated_url, None::<&str>);
+        if opener_result.is_err() {
+            #[cfg(target_os = "windows")]
+            {
+                let _ = std::process::Command::new("explorer.exe")
+                    .arg(&validated_url)
+                    .spawn();
+            }
+        }
+    });
+    Ok(())
+}
+
 fn should_allow_in_app_navigation(
     app_handle: &AppHandle,
     target_url: &Url,
     is_new_window: bool,
 ) -> bool {
+    if is_new_window && target_url.scheme() == "about" {
+        return false;
+    }
     if is_internal_launcher_url(target_url) {
         return true;
     }
@@ -277,8 +309,8 @@ fn should_allow_in_app_navigation(
         }
     }
     let scheme = target_url.scheme();
-    if scheme == "http" || scheme == "https" {
-        let _ = app_handle.opener().open_url(target_url.as_str(), None::<&str>);
+    if scheme == "http" || scheme == "https" || scheme == "mailto" {
+        let _ = open_external_url_detached(app_handle, target_url.as_str());
         return false;
     }
     !is_new_window
@@ -467,6 +499,11 @@ fn tablet_window_reload(app_handle: AppHandle) {
 }
 
 #[tauri::command]
+fn tablet_open_external_url(app_handle: AppHandle, url: String) -> Result<(), String> {
+    open_external_url_detached(&app_handle, &url)
+}
+
+#[tauri::command]
 fn tablet_open_server_switcher(window: WebviewWindow) {
     let _ = window.set_title("Tablet");
     let _ = window.navigate(launcher_url());
@@ -599,6 +636,7 @@ fn main() {
             tablet_window_close,
             tablet_window_is_maximized,
             tablet_window_reload,
+            tablet_open_external_url,
             tablet_open_server_switcher,
             tablet_take_bootstrap_password
         ])

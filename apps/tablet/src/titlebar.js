@@ -257,7 +257,84 @@
     }
   }
 
+  function resolveExternalHttpUrl(rawUrl) {
+    if (typeof rawUrl !== "string") {
+      return null;
+    }
+    const trimmedUrl = rawUrl.trim();
+    if (!trimmedUrl) {
+      return null;
+    }
+    if (trimmedUrl.startsWith("#")) {
+      return null;
+    }
+    const lowerUrl = trimmedUrl.toLowerCase();
+    if (lowerUrl.startsWith("javascript:")) {
+      return null;
+    }
+    try {
+      const parsedUrl = new URL(trimmedUrl, window.location.href);
+      const protocol = parsedUrl.protocol;
+      if (protocol === "http:" || protocol === "https:" || protocol === "mailto:") {
+        return parsedUrl;
+      }
+    }
+    catch (urlParseError) {
+      return null;
+    }
+    return null;
+  }
+
+  function attachExternalLinkInterceptors() {
+    document.addEventListener("click", function handleExternalLinkClick(clickEvent) {
+      if (clickEvent.button !== 0) {
+        return;
+      }
+      const targetNode = clickEvent.target;
+      const anchorElement = (targetNode instanceof Element) ? targetNode.closest("a[href]") : null;
+      if (!anchorElement) {
+        return;
+      }
+      if (anchorElement.classList.contains("msg-ref-link")) {
+        return;
+      }
+      if (anchorElement.hasAttribute("download")) {
+        return;
+      }
+      const rawHref = anchorElement.getAttribute("href") || "";
+      const parsedUrl = resolveExternalHttpUrl(rawHref);
+      if (!parsedUrl) {
+        return;
+      }
+      const isExternalOrigin = parsedUrl.protocol === "mailto:" || parsedUrl.origin !== window.location.origin;
+      const opensNewTab = anchorElement.target === "_blank";
+      if (isExternalOrigin || opensNewTab) {
+        clickEvent.preventDefault();
+        clickEvent.stopPropagation();
+        invokeShellCommand("tablet_open_external_url", { url: parsedUrl.href });
+      }
+    }, true);
+
+    if (typeof window.open === "function") {
+      const originalWindowOpen = window.open.bind(window);
+      window.open = function tabletWindowOpen(urlArgument, targetArgument, featuresArgument) {
+        if (typeof urlArgument === "string") {
+          const parsedUrl = resolveExternalHttpUrl(urlArgument);
+          if (parsedUrl) {
+            const isExternalOrigin = parsedUrl.protocol === "mailto:" || parsedUrl.origin !== window.location.origin;
+            if (isExternalOrigin) {
+              invokeShellCommand("tablet_open_external_url", { url: parsedUrl.href });
+              return null;
+            }
+          }
+        }
+        return originalWindowOpen(urlArgument, targetArgument, featuresArgument);
+      };
+    }
+  }
+
   applyBootstrapPassword();
+  attachExternalLinkInterceptors();
 
   function startChromeObserver() {
     ensureDashboardChromeMounted();
