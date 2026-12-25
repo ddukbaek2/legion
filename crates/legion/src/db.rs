@@ -1,4 +1,4 @@
-use crate::segment::{SegmentStore, StoredMessage, DEFAULT_SEGMENT_MAX_BYTES};
+use crate::segment::{MessageIndexEntry, SegmentStore, StoredMessage, DEFAULT_SEGMENT_MAX_BYTES};
 use aes_gcm::aead::{Aead, AeadCore, KeyInit, OsRng, Payload};
 use aes_gcm::{Aes256Gcm, Key, Nonce};
 use chrono::{DateTime, Local, NaiveDate, NaiveDateTime, TimeZone, Utc};
@@ -2452,34 +2452,34 @@ impl Store {
             .map(|agent_id| cursors.get(agent_id).copied().unwrap_or(0))
             .min()
             .unwrap_or(0);
-        let dm_messages = self.segments.read_stream_after(STREAM_DM, min_cursor, None)?;
         let mut counts: HashMap<String, i64> = HashMap::new();
         let allow_name_fallback = workspace_filter.map_or(true, |ws_id| ws_id == default_ws_id);
-        for message in dm_messages {
-            if message.target_id.is_some() || !message.target.eq_ignore_ascii_case(&user_name) {
-                continue;
-            }
-            let sender_id = if let Some(ref sid) = message.sender_id {
-                if agent_name_by_id.contains_key(sid) {
-                    Some(sid.clone())
+        self.segments
+            .visit_stream_index_after(STREAM_DM, min_cursor, |entry| {
+                if entry.target_id.is_some() || !entry.target.eq_ignore_ascii_case(&user_name) {
+                    return;
+                }
+                let sender_id = if let Some(ref sid) = entry.sender_id {
+                    if agent_name_by_id.contains_key(sid) {
+                        Some(sid.clone())
+                    }
+                    else {
+                        None
+                    }
+                }
+                else if allow_name_fallback {
+                    agent_id_by_name.get(&entry.sender).cloned()
                 }
                 else {
                     None
+                };
+                if let Some(agent_id) = sender_id {
+                    let cursor = cursors.get(&agent_id).copied().unwrap_or(0);
+                    if entry.id > cursor {
+                        *counts.entry(agent_id).or_insert(0) += 1;
+                    }
                 }
-            }
-            else if allow_name_fallback {
-                agent_id_by_name.get(&message.sender).cloned()
-            }
-            else {
-                None
-            };
-            if let Some(agent_id) = sender_id {
-                let cursor = cursors.get(&agent_id).copied().unwrap_or(0);
-                if message.id > cursor {
-                    *counts.entry(agent_id).or_insert(0) += 1;
-                }
-            }
-        }
+            });
         Ok(counts)
     }
 
@@ -2704,11 +2704,13 @@ impl Store {
         let cursors = self.agent_channel_cursors_locked(connection, agent_id)?;
         let mut counts = HashMap::new();
         for (channel_id, channel_name, cursor_id) in cursors {
-            let messages = self.segments.read_stream_after(&channel_id, cursor_id, None)?;
-            let unread_count = messages
-                .into_iter()
-                .filter(|message| !is_message_from_agent(message, agent_id, agent_name))
-                .count() as i64;
+            let mut unread_count: i64 = 0;
+            self.segments
+                .visit_stream_index_after(&channel_id, cursor_id, |entry| {
+                    if !is_index_entry_from_agent(entry, agent_id, agent_name) {
+                        unread_count += 1;
+                    }
+                });
             counts.insert(channel_name, unread_count);
         }
         Ok(counts)
@@ -5555,40 +5557,42 @@ impl Store {
         let mut count: i64 = 0;
         for stream_key in self.segments.stream_keys() {
             if stream_key == STREAM_DM {
-                for message in self.segments.read_stream_after(&stream_key, cursor, None)? {
-                    if message.sender == SYSTEM_SENDER
-                        || message.sender.eq_ignore_ascii_case(&user_name)
-                    {
-                        continue;
-                    }
-                    let to_user = message.target_id.is_none()
-                        && message.target.eq_ignore_ascii_case(&user_name)
-                        && message
-                            .sender_id
-                            .as_deref()
-                            .map_or(is_default_ws, |sid| ws_agent_ids.contains(sid));
-                    let from_user = message.sender_id.is_none()
-                        && message.sender.eq_ignore_ascii_case(&user_name)
-                        && message
-                            .target_id
-                            .as_deref()
-                            .map_or(is_default_ws, |tid| ws_agent_ids.contains(tid));
-                    if to_user || from_user {
-                        count += 1;
-                    }
-                }
+                self.segments
+                    .visit_stream_index_after(&stream_key, cursor, |entry| {
+                        if entry.sender == SYSTEM_SENDER
+                            || entry.sender.eq_ignore_ascii_case(&user_name)
+                        {
+                            return;
+                        }
+                        let to_user = entry.target_id.is_none()
+                            && entry.target.eq_ignore_ascii_case(&user_name)
+                            && entry
+                                .sender_id
+                                .as_deref()
+                                .map_or(is_default_ws, |sid| ws_agent_ids.contains(sid));
+                        let from_user = entry.sender_id.is_none()
+                            && entry.sender.eq_ignore_ascii_case(&user_name)
+                            && entry
+                                .target_id
+                                .as_deref()
+                                .map_or(is_default_ws, |tid| ws_agent_ids.contains(tid));
+                        if to_user || from_user {
+                            count += 1;
+                        }
+                    });
             }
             else if ws_channel_ids.contains(&stream_key)
                 || ((stream_key == STREAM_BROADCAST || stream_key == STREAM_MISC) && is_default_ws)
             {
-                for message in self.segments.read_stream_after(&stream_key, cursor, None)? {
-                    if message.sender != SYSTEM_SENDER
-                        && !message.sender.eq_ignore_ascii_case(&user_name)
-                        && payload_mentions_user(&message.payload, &user_name)
-                    {
-                        count += 1;
-                    }
-                }
+                self.segments
+                    .visit_stream_index_after(&stream_key, cursor, |entry| {
+                        if entry.sender != SYSTEM_SENDER
+                            && !entry.sender.eq_ignore_ascii_case(&user_name)
+                            && index_entry_mentions_user(entry, &user_name)
+                        {
+                            count += 1;
+                        }
+                    });
             }
         }
         Ok(count)
@@ -6827,6 +6831,19 @@ fn payload_mentions_user(payload: &str, user_name: &str) -> bool {
     false
 }
 
+fn index_entry_mentions_user(entry: &MessageIndexEntry, user_name: &str) -> bool {
+    let Some(ref lower_excerpt) = entry.at_mention_excerpt else {
+        return false;
+    };
+    let targets = [user_name.to_lowercase(), "human".to_string()];
+    for name_lower in targets {
+        if find_mention_token(lower_excerpt, &name_lower) {
+            return true;
+        }
+    }
+    false
+}
+
 fn strip_leading_reply_directive(raw_payload: &str) -> (Option<i64>, String) {
     let trimmed_start = raw_payload.trim_start();
     if let Some(after_gt) = trimmed_start.strip_prefix('>') {
@@ -6925,6 +6942,15 @@ fn is_message_from_agent(message: &StoredMessage, agent_id: &str, agent_name: &s
         }
     }
     message.sender == agent_name
+}
+
+fn is_index_entry_from_agent(entry: &MessageIndexEntry, agent_id: &str, agent_name: &str) -> bool {
+    if !agent_id.is_empty() {
+        if let Some(ref sender_id) = entry.sender_id {
+            return sender_id == agent_id;
+        }
+    }
+    entry.sender == agent_name
 }
 
 fn is_direct_message_to_agent(message: &StoredMessage, agent_id: &str, agent_name: &str) -> bool {
@@ -9826,5 +9852,47 @@ pub(crate) mod tests {
         }));
         assert!(panic_result.is_err());
         assert!(store.get_legion_info().is_ok());
+    }
+
+    #[test]
+    fn test_unread_index_across_rolled_disk_segments_and_korean_mentions() {
+        let unique_suffix = Uuid::new_v4().to_string();
+        let data_directory = std::env::temp_dir().join(format!("legion_idx_{}", unique_suffix));
+        let data_directory_text = data_directory.to_string_lossy().to_string();
+
+        {
+            let store = Store::open_encrypted_with_segment_bytes(&data_directory_text, None, 512).unwrap();
+            store.set_user_name("뚝백이").unwrap();
+            store.create_channel("#room", "Index test").unwrap();
+            store.create_agent("alpha", "Worker").unwrap();
+            store.assign_agent_channel("#room", "alpha").unwrap();
+
+            for message_number in 1..=26 {
+                let message_text = format!("rolled segment payload message number {}", message_number);
+                store.insert_message("뚝백이", "#room", &message_text).unwrap();
+            }
+            store.insert_message("alpha", "#room", "@뚝백이 확인 부탁합니다").unwrap();
+            store.insert_message("alpha", "#room", "이메일은 test@human.com 입니다").unwrap();
+            store.insert_message("alpha", "#room", "전원 참고 @human 내용입니다").unwrap();
+            store.insert_message("alpha", "#room", "일반 에이전트 보고").unwrap();
+            store.insert_message("alpha", "뚝백이", "DM 테스트 1").unwrap();
+            store.insert_message("alpha", "뚝백이", "DM 테스트 2").unwrap();
+        }
+
+        let reopened_store = Store::open_encrypted_with_segment_bytes(&data_directory_text, None, 512).unwrap();
+        let default_workspace_id = reopened_store.default_workspace_id().unwrap();
+        let agents = reopened_store.list_agents_in_workspace(&default_workspace_id).unwrap();
+        assert_eq!(agents.len(), 1);
+        let alpha_agent = &agents[0];
+        let channel_unread = alpha_agent.channel_unread.get("#room").copied().unwrap_or(-1);
+        assert_eq!(channel_unread, 26);
+        assert_eq!(alpha_agent.user_dm_unread, 2);
+
+        let inbox_unread = reopened_store
+            .count_user_inbox_unread_in_workspace(&default_workspace_id)
+            .unwrap();
+        assert_eq!(inbox_unread, 4);
+
+        let _ = fs::remove_dir_all(&data_directory);
     }
 }

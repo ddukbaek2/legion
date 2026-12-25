@@ -412,6 +412,7 @@ register_and_start_service() {
     uid_num="$(id -u)"
     if [ -f "${LAUNCHD_PLIST}" ]; then
       launchctl bootout "gui/${uid_num}/${LAUNCHD_LABEL}" 2>/dev/null || launchctl unload -w "${LAUNCHD_PLIST}" 2>/dev/null || true
+      sleep 1
     fi
 
     cat <<EOF > "${LAUNCHD_PLIST}"
@@ -453,10 +454,18 @@ EOF
 
     if ! launchctl bootstrap "gui/${uid_num}" "${LAUNCHD_PLIST}" 2>/dev/null; then
       launchctl load -w "${LAUNCHD_PLIST}"
+      launchctl kickstart -k "gui/${uid_num}/${LAUNCHD_LABEL}" 2>/dev/null || true
     fi
-    launchctl kickstart -k "gui/${uid_num}/${LAUNCHD_LABEL}" 2>/dev/null || true
     log_info "Registered and started launchd service: ${LAUNCHD_PLIST}"
-    sleep 1
+    bind_port="${BIND_ADDR##*:}"
+    wait_attempt=0
+    while [ "${wait_attempt}" -lt 15 ]; do
+      if curl -fsS --max-time 1 "http://127.0.0.1:${bind_port}/health" >/dev/null 2>&1; then
+        break
+      fi
+      wait_attempt=$((wait_attempt + 1))
+      sleep 1
+    done
     "${BIN_DIR}/legion" --status --bind "${BIND_ADDR}" --data-dir "${DATA_DIR}" || true
     return
   fi
@@ -481,7 +490,15 @@ EOF
       systemctl --user daemon-reload
       systemctl --user enable --now legion.service
       log_info "Registered and started systemd user service: ${SYSTEMD_UNIT_FILE}"
-      sleep 1
+      bind_port="${BIND_ADDR##*:}"
+      wait_attempt=0
+      while [ "${wait_attempt}" -lt 15 ]; do
+        if curl -fsS --max-time 1 "http://127.0.0.1:${bind_port}/health" >/dev/null 2>&1; then
+          break
+        fi
+        wait_attempt=$((wait_attempt + 1))
+        sleep 1
+      done
       "${BIN_DIR}/legion" --status --bind "${BIND_ADDR}" --data-dir "${DATA_DIR}" || true
     else
       log_info "systemd --user is not available in this environment (e.g. Synology DSM / container)."
